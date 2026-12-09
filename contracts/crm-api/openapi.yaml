@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Fake-CRM service API for Fake-CSP
-  version: 1.0.0-draft
+  version: 1.0.0
   summary: "What the CSP needs from the CRM. DRAFT: not implemented in Fake-CRM yet (guide Phase 3)."
   description: |
     Status: **draft for Phase 1 review.** Fake-CRM implements this in guide Phase 3 through

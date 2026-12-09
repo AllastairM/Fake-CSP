@@ -9,4 +9,8 @@ pymongo==4.20.2
 mongomock==4.3.0
 Authlib==1.9.11
 httpx==0.29.0
+# Guide Phase 3: Ed25519 assertions, and checking CRM responses and events against contracts/
+cryptography==51.0.1
+jsonschema==4.26.0
+PyYAML==6.0.4
 tzdata==2026.6  # IANA time zones for zoneinfo; Windows has no system database

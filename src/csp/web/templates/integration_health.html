@@ -1,0 +1,91 @@
+{% extends "base.html" %}
+{% block title %}Integration health{% endblock %}
+{% block content %}
+{% set can_write = can('integration_health', 'write') %}
+<div class="page-head"><div><h1>Integration health</h1>
+  <p class="muted">CRM sync, change events and write-backs. Counts and ids only; record content stays in the CRM pages.</p></div></div>
+
+<div class="grid g2">
+  <div class="card">
+    <h2>CRM connection</h2>
+    {% set crm = info.crm %}
+    <p><span class="badge {{ 'good' if crm.ok else 'warn' }}"><span aria-hidden="true">{{ '✓' if crm.ok else '!' }}</span> {{ 'Connected' if crm.ok else 'Not connected' }}</span>
+      <span class="muted">mode: {{ crm.mode }}</span></p>
+    <p>{{ crm.detail }}</p>
+    <dl class="kv">
+      <dt>Contract version</dt><dd>{{ crm.contract_version or '—' }}</dd>
+      {% if crm.ownership %}<dt>Ownership</dt><dd>{% for k, v in crm.ownership.items() %}{{ k }}: {{ v }}{% if not loop.last %} · {% endif %}{% endfor %}</dd>{% endif %}
+      <dt>Event receiver</dt><dd>{{ 'ready' if receiver_ready else 'not configured (CRM_EVENT_SECRET)' }}</dd>
+      <dt>Background worker</dt><dd>{{ 'running in this process' if worker_enabled else 'off here (WORKER_ENABLED)' }}</dd>
+    </dl>
+  </div>
+  <div class="card">
+    <h2>Events and write-backs</h2>
+    <dl class="kv">
+      <dt>Event inbox</dt><dd>{% for k, v in info.inbox.items() %}{{ k }} {{ v }}{% if not loop.last %} · {% endif %}{% else %}empty{% endfor %}</dd>
+      <dt>Rejected events (24h)</dt><dd>{{ info.rejections_24h }}</dd>
+      <dt>Write-backs</dt><dd>{% for k, v in info.outbox.items() %}{{ k }} {{ v }}{% if not loop.last %} · {% endif %}{% else %}none{% endfor %}</dd>
+    </dl>
+    {% if info.alerts %}<h3>Open alerts</h3><ul>{% for a in info.alerts %}<li><span class="badge warn"><span aria-hidden="true">!</span> {{ a.kind }}</span> {{ a.detail }} <span class="small muted">{{ fdt(a.at) }}</span></li>{% endfor %}</ul>{% endif %}
+  </div>
+</div>
+
+<div class="card">
+  <h2>Jobs</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Job</th><th scope="col">Last run</th><th scope="col">Result</th><th scope="col">Next run</th>{% if can_write %}<th scope="col"><span class="sr-only">Action</span></th>{% endif %}</tr></thead>
+    <tbody>
+    {% for j in info.jobs %}
+      <tr><td>{{ j.label }}</td><td>{{ fdt(j.last_finished_at) if j.last_finished_at else 'never' }}</td>
+        <td>{{ j.last_status or '—' }}{% if j.last_error %} ({{ j.last_error }}){% endif %}</td>
+        <td>{{ fdt(j.next_run_at) if j.next_run_at else '—' }}</td>
+        {% if can_write %}<td><form method="post" action="/integration-health/jobs/{{ j._id }}"><input type="hidden" name="csrf_token" value="{{ csrf }}"><button class="btn small" type="submit">Run now</button></form></td>{% endif %}</tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+</div>
+
+<div class="card">
+  <h2>Sync checkpoints</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Object</th><th scope="col">Watermark</th><th scope="col">Pass in progress</th><th scope="col">Last success</th><th scope="col">Cached (live / deleted)</th><th scope="col">Last error</th></tr></thead>
+    <tbody>
+    {% for cp in info.checkpoints %}
+      {% set c = info.cache.get(cp._id, {}) %}
+      <tr><td class="mono">{{ cp._id }}</td><td class="mono">{{ cp.watermark or '—' }}</td><td>{{ 'yes, resumable' if cp.cursor else 'no' }}</td>
+        <td>{{ fdt(cp.last_success_at) if cp.last_success_at else 'never' }}</td><td>{{ c.live or 0 }} / {{ c.deleted or 0 }}</td><td>{{ cp.last_error or '' }}</td></tr>
+    {% else %}<tr><td colspan="6" class="muted">No sync has run yet.</td></tr>{% endfor %}
+    </tbody>
+  </table></div>
+</div>
+
+<div class="card">
+  <h2>Recent runs</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Started</th><th scope="col">Kind</th><th scope="col">Object</th><th scope="col">Status</th><th scope="col">Records</th><th scope="col">Detail</th></tr></thead>
+    <tbody>
+    {% for r in info.runs %}
+      <tr><td>{{ fdt(r.started_at) }}</td><td>{{ r.kind }}</td><td class="mono">{{ r.object }}</td><td>{{ r.status }}</td><td>{{ r['items'] }}</td>
+        <td class="small">{% if r.reconcile %}drift {{ r.reconcile.drift_pct }}%, repaired {{ r.reconcile.repaired }}{% elif r.error %}{{ r.error }}{% else %}{{ r.inserted }} new · {{ r.updated }} updated · {{ r.stale }} unchanged{% if r.resumed_from_cursor %} · resumed{% endif %}{% endif %}</td></tr>
+    {% else %}<tr><td colspan="6" class="muted">No runs yet.</td></tr>{% endfor %}
+    </tbody>
+  </table></div>
+</div>
+
+<div class="grid g2">
+  <div class="card">
+    <h2>Dead-lettered events</h2>
+    {% if info.dead_letters %}<ul class="plain">{% for e in info.dead_letters %}
+      <li><span class="mono">{{ e.type }}</span> {{ e.record.object }} <span class="mono">{{ e.record.id }}</span> · {{ e.attempts }} attempts · {{ e.last_error }}
+        {% if can_write %}<form method="post" action="/integration-health/events/{{ e._id }}/retry" class="inline"><input type="hidden" name="csrf_token" value="{{ csrf }}"><button class="btn small" type="submit">Retry</button></form>{% endif %}</li>
+    {% endfor %}</ul>{% else %}<p class="muted">None.</p>{% endif %}
+  </div>
+  <div class="card">
+    <h2>Failed write-backs</h2>
+    {% if info.outbox_failed %}<ul class="plain">{% for o in info.outbox_failed %}
+      <li>{{ o.kind }} <span class="mono">{{ o.account_id }}</span> · {{ o.attempts }} attempts · {{ o.last_error }}
+        {% if can_write %}<form method="post" action="/integration-health/outbox/{{ o._id }}/retry" class="inline"><input type="hidden" name="csrf_token" value="{{ csrf }}"><button class="btn small" type="submit">Retry</button></form>{% endif %}</li>
+    {% endfor %}</ul>{% else %}<p class="muted">None.</p>{% endif %}
+  </div>
+</div>
+{% endblock %}

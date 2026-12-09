@@ -20,10 +20,10 @@ from datetime import datetime, timedelta, timezone
 from functools import cache
 from pathlib import Path
 
-from . import INTEGRATION_USER_ID, Acting, CrmForbidden, CrmNotFound, CrmNotLinked, scrub
+from . import INTEGRATION_USER_ID, Acting, CrmConflict, CrmForbidden, CrmNotFound, CrmNotLinked, CrmRejected, scrub
 
 FIXTURE = Path(__file__).parent / "fixtures" / "crm_fixture.json"
-CONTRACT_VERSION = "1.0.0-draft"
+CONTRACT_VERSION = "1.0.0"
 
 ALL, ASSIGNED = "all", "assigned"
 
@@ -192,3 +192,144 @@ class FakeCrmClient:
         if user is not INTEGRATION_USER:
             raise CrmForbidden("The CRM user directory is available to the integration context only.")
         return [scrub(copy.deepcopy(u)) for u in self._data["users"]]
+
+    # ---- guide Phase 3: sync, more reads and the three writes ------------------------------
+    # The fixture has no contracts, ARR movements, onboarding or products; those reads return
+    # empty results after the same visibility checks. Writes are kept in memory and follow the
+    # CRM's rules: integration context only, ownership flags, versions and idempotency.
+
+    def _integration_only(self, acting) -> None:
+        if self._user(acting) is not INTEGRATION_USER:
+            raise CrmForbidden("This CRM endpoint is for the integration context only.")
+
+    def list_hierarchy(self, acting, account_id) -> list[dict]:
+        user = self._user(acting)
+        acc = self._account_or_404(user, account_id)
+        visible = self._visible(user, "account")
+        edges = []
+        for child in self._accounts.values():
+            if child.get("parent_id") and account_id in (child["id"], child["parent_id"]):
+                if visible is None or (child["id"] in visible and child["parent_id"] in visible):
+                    edges.append({"id": f"hie_{child['id']}", "parent_id": child["parent_id"], "child_id": child["id"],
+                                  "type": "Site", "effective_from": None, "effective_to": None, "version": 1,
+                                  "updated_at": child.get("updated_at") or acc["updated_at"]})
+        return edges
+
+    def list_contracts(self, acting, account_id) -> list[dict]:
+        return self._children(self._user(acting), "subscription", account_id, [])
+
+    def list_arr_movements(self, acting, account_id, start=None, end=None) -> list[dict]:
+        return self._children(self._user(acting), "subscription", account_id, [])
+
+    def get_support_summary(self, acting, account_id) -> dict:
+        self._account_or_404(self._user(acting), account_id)
+        return {"account_id": account_id, "open_by_severity": {"Critical": 0, "High": 0, "Medium": 0, "Low": 0},
+                "escalations_open": 0, "sla_breaches_90d": 0, "median_resolution_hours_90d": None, "csat_90d": None,
+                "as_of": self._data.get("as_of") or "2026-12-08T00:00:00Z"}
+
+    def list_onboarding(self, acting, account_id) -> list[dict]:
+        self._account_or_404(self._user(acting), account_id)
+        return []
+
+    def list_products(self, acting) -> list[dict]:
+        self._user(acting)
+        return []
+
+    def _sync_rows(self, obj: str) -> list[dict]:
+        source = {"account": "accounts", "contact": "contacts", "renewal": "renewals", "subscription": "subscriptions",
+                  "user": "users"}.get(obj)
+        if obj == "usage_summary":
+            acc = self._accounts
+            return [{"id": u["account_id"], "version": acc[u["account_id"]]["version"],
+                     "updated_at": acc[u["account_id"]]["updated_at"], "record": u}
+                    for u in self._data.get("usage", []) if u["account_id"] in acc]
+        rows = self._data.get(source, []) if source else []
+        return [{"id": r["id"], "version": r.get("version", 1), "updated_at": r.get("updated_at"), "record": r}
+                for r in rows]
+
+    def sync_page(self, acting, obj, updated_since=None, cursor=None, ids=None, limit=200) -> dict:
+        self._integration_only(acting)
+        rows = sorted(self._sync_rows(obj), key=lambda r: (r["updated_at"] or "", r["id"]))
+        snapshot = datetime.now(timezone.utc)
+        if ids:
+            rows = [r for r in rows if r["id"] in set(ids)]
+            start, limit = 0, len(rows) or 1
+        else:
+            if updated_since:
+                rows = [r for r in rows if (r["updated_at"] or "") >= updated_since]
+            start = int(cursor) if cursor and str(cursor).isdigit() else 0
+        page = rows[start:start + limit]
+        more = not ids and start + limit < len(rows)
+        return {"object": obj, "next_cursor": str(start + limit) if more else None,
+                "high_watermark": None if more else (snapshot - timedelta(seconds=5)).isoformat().replace("+00:00", "Z"),
+                "snapshot_at": snapshot.isoformat().replace("+00:00", "Z"),
+                "items": [{"id": r["id"], "version": r["version"], "updated_at": r["updated_at"], "deleted": False,
+                           "record": scrub(copy.deepcopy(r["record"]))} for r in page]}
+
+    def sync_ids(self, acting, obj, cursor=None, limit=1000) -> dict:
+        self._integration_only(acting)
+        rows = sorted(self._sync_rows(obj), key=lambda r: r["id"])
+        start = int(cursor) if cursor and str(cursor).isdigit() else 0
+        page = rows[start:start + limit]
+        return {"object": obj, "items": [{"id": r["id"], "version": r["version"]} for r in page],
+                "next_cursor": str(start + limit) if start + limit < len(rows) else None}
+
+    # writes ------------------------------------------------------------------------------
+    @property
+    def ownership(self) -> dict:
+        if not hasattr(self, "_ownership"):
+            self._ownership = {"csm_assignment": "crm", "health": "crm", "success_plans": "crm", "risk_plays": "crm"}
+        return self._ownership
+
+    def _store(self) -> dict:
+        if not hasattr(self, "_writes"):
+            self._writes = {"idem": {}, "csm": {}, "health": {}, "csql": {}}
+        return self._writes
+
+    def _projection(self, kind: str, flag: str, version_field: str, acting, account_id, body, key) -> dict:
+        self._integration_only(acting)
+        if account_id not in self._accounts:
+            raise CrmNotFound("No such account.")
+        store = self._store()
+        digest = json.dumps(body, sort_keys=True)
+        prior = store["idem"].get((kind, account_id, key))
+        if prior:
+            if prior[0] != digest:
+                raise CrmConflict("This Idempotency-Key was used with a different body", "idempotency_mismatch")
+            return {**prior[1], "replayed": True}
+        if self.ownership[flag] != "csp":
+            raise CrmConflict(f"The CRM still owns {flag}", "not_owner")
+        stored = store[kind].get(account_id, {}).get(version_field, 0)
+        if body[version_field] <= stored:
+            raise CrmConflict("A newer version is already stored", "version_conflict", stored)
+        store[kind][account_id] = body
+        result = {"account_id": account_id, "stored_version": body[version_field],
+                  "stored_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"), "replayed": False}
+        store["idem"][(kind, account_id, key)] = (digest, result)
+        return result
+
+    def put_csm_assignment(self, acting, account_id, body, idempotency_key) -> dict:
+        return self._projection("csm", "csm_assignment", "assignment_version", acting, account_id, body,
+                                idempotency_key)
+
+    def put_health_summary(self, acting, account_id, body, idempotency_key) -> dict:
+        return self._projection("health", "health", "summary_version", acting, account_id, body, idempotency_key)
+
+    def create_expansion(self, acting, body) -> dict:
+        self._integration_only(acting)
+        store = self._store()
+        digest = json.dumps(body, sort_keys=True)
+        if body["csql_id"] in store["csql"]:
+            prior_digest, result = store["csql"][body["csql_id"]]
+            if prior_digest != digest:
+                raise CrmConflict("This csql_id was used with a different body", "idempotency_mismatch")
+            return {**result, "replayed": True}
+        acc = self._accounts.get(body["account_id"])
+        if not acc or acc["account_type"] != "Customer":
+            raise CrmRejected("A CSQL must be linked to an existing customer account")
+        n = len(store["csql"]) + 1
+        result = {"opportunity_id": f"opp_fake{n:05d}", "lead_id": f"led_fake{n:05d}", "csql_id": body["csql_id"],
+                  "owner_id": acc.get("ae_id"), "stage": "Qualification",
+                  "created_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"), "replayed": False}
+        store["csql"][body["csql_id"]] = (digest, result)
+        return result

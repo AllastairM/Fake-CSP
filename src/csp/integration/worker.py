@@ -1,0 +1,149 @@
+"""Job scheduler for the integration (guide Phase 3).
+
+Job state lives in the `jobs` collection (next run, lease, last result), so any
+number of workers can run and a restart picks up where it left off. Each job is
+claimed with a lease before it runs, so two workers never run the same job at once.
+
+Run it:
+* inside the web process: WORKER_ENABLED=true (a daemon thread);
+* on its own: `python -m csp.integration.worker loop`;
+* once, or one job: `python -m csp.integration.worker once` / `... job sync`.
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import socket
+import threading
+from collections.abc import Callable
+from datetime import datetime, timedelta
+
+from pymongo import ReturnDocument
+from pymongo.database import Database
+
+from .. import log
+from ..crm_client import CrmClient
+from ..db import utcnow
+from . import inbox, outbox, sync
+
+logger = log.get_logger("csp_worker")
+
+
+def _inbox(db, crm, worker, now_fn):
+    return dict(inbox.run(db, crm, worker, now_fn))
+
+
+def _outbox(db, crm, worker, now_fn):
+    return outbox.deliver(db, crm, worker, now_fn)
+
+
+def _sync(db, crm, worker, now_fn):
+    return sync.sync_all(db, crm, worker, now_fn)
+
+
+def _reconcile(db, crm, worker, now_fn):
+    return sync.reconcile_all(db, crm, worker, now_fn)
+
+
+# name: (interval, function, what the health page calls it)
+JOBS: dict[str, tuple[timedelta, Callable, str]] = {
+    "inbox": (timedelta(seconds=10), _inbox, "Process CRM change events"),
+    "outbox": (timedelta(seconds=10), _outbox, "Deliver write-backs to the CRM"),
+    "sync": (timedelta(minutes=15), _sync, "Incremental sync from the CRM"),
+    "reconcile": (timedelta(hours=24), _reconcile, "Reconcile the cache with the CRM"),
+}
+LEASE = timedelta(minutes=30)
+
+
+def worker_name() -> str:
+    return f"{socket.gethostname()}:{os.getpid()}:{threading.get_ident()}"
+
+
+def _ensure(db: Database, now: datetime) -> None:
+    for name in JOBS:
+        db.jobs.update_one({"_id": name}, {"$setOnInsert": {
+            "next_run_at": now, "lease_owner": None, "lease_expires_at": None, "last_status": None,
+            "last_started_at": None, "last_finished_at": None, "last_error": None, "last_result": None}}, upsert=True)
+
+
+def run_job(db: Database, crm: CrmClient, name: str, worker: str | None = None, now_fn=utcnow,
+            force: bool = False) -> dict | None:
+    """Run job `name` if it is due (or `force`) and no other worker holds it. Returns the job document."""
+    worker = worker or worker_name()
+    interval, fn, _ = JOBS[name]
+    now = now_fn()
+    _ensure(db, now)
+    due = {} if force else {"next_run_at": {"$lte": now}}
+    job = db.jobs.find_one_and_update(
+        {"_id": name, **due, "$or": [{"lease_owner": None}, {"lease_expires_at": {"$lt": now}}]},
+        {"$set": {"lease_owner": worker, "lease_expires_at": now + LEASE, "last_started_at": now}},
+        return_document=ReturnDocument.AFTER)
+    if job is None:
+        return None
+    status, error, result = "succeeded", None, None
+    try:
+        result = fn(db, crm, worker, now_fn)
+    except Exception as exc:  # noqa: BLE001 - a failed job is recorded and tried again next interval
+        logger.exception("job_failed", extra={"event": name})
+        status, error = "failed", type(exc).__name__
+    finished = now_fn()
+    return db.jobs.find_one_and_update({"_id": name, "lease_owner": worker}, {"$set": {
+        "lease_owner": None, "lease_expires_at": None, "last_status": status, "last_error": error,
+        "last_result": {str(k): str(v) for k, v in (result or {}).items()}, "last_finished_at": finished,
+        "next_run_at": finished + interval}}, return_document=ReturnDocument.AFTER)
+
+
+def run_due(db: Database, crm: CrmClient, worker: str | None = None, now_fn=utcnow) -> list[str]:
+    ran = []
+    for name in JOBS:
+        if run_job(db, crm, name, worker, now_fn) is not None:
+            ran.append(name)
+    return ran
+
+
+def start_background(db: Database, crm: CrmClient, every_s: float = 5.0) -> threading.Event:
+    """Daemon thread for WORKER_ENABLED=true. Set the returned event to stop it."""
+    stop = threading.Event()
+
+    def loop():
+        name = worker_name()
+        while not stop.is_set():
+            try:
+                run_due(db, crm, name)
+            except Exception:  # noqa: BLE001 - keep the loop alive; each job records its own failure
+                logger.exception("worker_loop_error")
+            stop.wait(every_s)
+
+    threading.Thread(target=loop, name="csp-integration-worker", daemon=True).start()
+    return stop
+
+
+def main(argv: list[str] | None = None) -> None:
+    from ..config import load_settings
+    from ..crm_client import make_client
+    from ..db import connect, ensure_schema
+    parser = argparse.ArgumentParser(prog="python -m csp.integration.worker")
+    parser.add_argument("command", choices=["loop", "once", "job"])
+    parser.add_argument("name", nargs="?", choices=sorted(JOBS))
+    args = parser.parse_args(argv)
+    settings = load_settings()
+    log.configure(settings.log_level)
+    db = connect(settings.mongodb_uri, settings.db_name)
+    ensure_schema(db, real=not settings.uses_mock_db)
+    crm = make_client(settings)
+    if args.command == "job":
+        if not args.name:
+            parser.error("job needs a name")
+        print(run_job(db, crm, args.name, force=True))  # noqa: T201 - CLI output
+    elif args.command == "once":
+        print(run_due(db, crm))  # noqa: T201 - CLI output
+    else:
+        stop = start_background(db, crm)
+        try:
+            stop.wait()
+        except KeyboardInterrupt:
+            stop.set()
+
+
+if __name__ == "__main__":
+    main()

@@ -24,7 +24,21 @@ INDEXES: dict[str, list[tuple[list[tuple[str, int]], dict]]] = {
     "users": [([("email", 1)], {"unique": True}), ([("crm_user_id", 1)], {"unique": True, "sparse": True})],
     "crm_users": [([("email", 1)], {"unique": True})],
     "audit_log": [([("at", -1)], {}), ([("record_id", 1)], {}), ([("actor_id", 1)], {}), ([("request_id", 1)], {})],
+    # guide Phase 3: CRM integration
+    "event_inbox": [([("status", 1), ("next_attempt_at", 1)], {}), ([("received_at", -1)], {}),
+                    ([("expires_at", 1)], {"expireAfterSeconds": 0})],
+    "event_rejections": [([("received_at", -1)], {}), ([("expires_at", 1)], {"expireAfterSeconds": 0})],
+    "crm_outbox": [([("kind", 1), ("idempotency_key", 1)], {"unique": True}),
+                   ([("status", 1), ("next_attempt_at", 1)], {}), ([("account_id", 1)], {})],
+    "sync_runs": [([("started_at", -1)], {}), ([("object", 1), ("started_at", -1)], {})],
+    "sync_errors": [([("run_id", 1)], {}), ([("expires_at", 1)], {"expireAfterSeconds": 0})],
+    "integration_alerts": [([("resolved", 1), ("at", -1)], {})],
 }
+
+
+def _integration_indexes() -> None:
+    from .integration.cache import INDEXES as CACHE_INDEXES
+    INDEXES.update(CACHE_INDEXES)
 
 # Minimal $jsonSchema validators applied on a real MongoDB (mongomock ignores them).
 VALIDATORS: dict[str, dict] = {
@@ -68,6 +82,7 @@ def get_db() -> Database:
 
 
 def ensure_schema(db: Database, real: bool) -> None:
+    _integration_indexes()
     for coll, specs in INDEXES.items():
         for keys, opts in specs:
             db[coll].create_index(keys, **opts)

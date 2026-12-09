@@ -101,8 +101,8 @@ users = [{"id": u["_id"], "email": u["email"], "name": u["name"], "role": u["rol
           "synthetic": True}
          for u in db.users.find().sort("_id", 1)]
 out = {"_comment": "Synthetic fixture exported from the Fake-CRM seed (SEED_VERSION 4, seed day 2026-12-08). "
-                   "Shapes follow contracts/crm-api/openapi.yaml 1.0.0-draft. Contains no real data.",
-       "as_of": AS_OF, "contract_version": "1.0.0-draft", "accounts": [acct(a) for a in picked],
+                   "Shapes follow contracts/crm-api/openapi.yaml 1.0.0. Contains no real data.",
+       "as_of": AS_OF, "contract_version": "1.0.0", "accounts": [acct(a) for a in picked],
        "contacts": list(contacts.values()), "renewals": renewals, "subscriptions": subs, "usage": usage,
        "users": users}
 json.dump(out, open(sys.argv[1], "w", encoding="utf-8"), indent=1, sort_keys=False)

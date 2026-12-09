@@ -3,11 +3,11 @@ import pytest
 
 from csp.config import ConfigError, load_settings, validate
 
-from .conftest import make_settings
+from .conftest import TEST_SIGNING_KEY, make_settings
 
 PROD_OK = dict(env="production", auth_mode="google", google_client_id="id", google_client_secret="secret",
                mongodb_uri="mongodb://db.example:27017", seed_on_start=False, allow_synthetic=False, crm_mode="http",
-               crm_base_url="https://crm.example/api/service/v1", crm_service_key="key", crm_assertion_key="pem",
+               crm_base_url="https://crm.example/api/service/v1", crm_service_key="key", crm_assertion_key=TEST_SIGNING_KEY,
                crm_event_secret="evt")
 
 
@@ -39,7 +39,7 @@ def test_http_crm_mode_needs_url_service_key_and_assertion_key():
     with pytest.raises(ConfigError, match="CRM_ASSERTION_PRIVATE_KEY"):
         validate(make_settings(crm_mode="http", crm_base_url="http://localhost:8000", crm_service_key="k"))
     validate(make_settings(crm_mode="http", crm_base_url="http://localhost:8000", crm_service_key="k",
-                           crm_assertion_key="pem"))
+                           crm_assertion_key=TEST_SIGNING_KEY))
 
 
 def test_log_level_is_validated():
@@ -60,3 +60,8 @@ def test_defaults_are_safe_for_development(monkeypatch, tmp_path):
         monkeypatch.delenv(key, raising=False)
     s = load_settings()
     assert (s.env, s.auth_mode, s.crm_mode, s.uses_mock_db, s.seed_on_start) == ("development", "dev", "fake", True, True)
+
+
+def test_unusable_assertion_key_is_refused():
+    with pytest.raises(ConfigError, match="Ed25519"):
+        validate(make_settings(**{**PROD_OK, "crm_assertion_key": "not-a-key"}))

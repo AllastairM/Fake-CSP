@@ -1,6 +1,27 @@
 # Release notes
 
-## 0.2.0: guide Phase 2, application foundation (unreleased)
+## 0.3.0: guide Phase 3, CRM integration enablement (unreleased)
+
+**New**
+- **Real CRM client** (`CRM_MODE=http`): service key and a fresh Ed25519-signed assertion on every request, request ids passed through, retries with backoff, and every response and write body checked against contract 1.0.0.
+- **Change events:** `POST /integrations/crm/events` verifies the signature (with secret rotation), timestamp, size and schema, then stores the event in a durable inbox. A worker processes it once, with retries, a dead letter and an operator retry.
+- **Batch sync and reconciliation:** checkpointed per object, resumable after failure, with run history and a drift alert above 1%.
+- **CRM cache:** versioned copies of CRM records (integration scope, no restricted fields), not yet shown on pages.
+- **Write-back outbox** for CSM assignment, health summary and CSQL expansion opportunities: versioned, idempotent, retried and audited.
+- **Job scheduler:** in-process with `WORKER_ENABLED=true`, or `python -m csp.integration.worker`.
+- **Integration health page** for CS leaders (read) and CS Ops (Run now, Retry).
+
+**Changed**
+- Contract 1.0.0 is final; Fake-CRM implements it and publishes the same files.
+- New settings: `CRM_ASSERTION_KEY_ID`, `CRM_EVENT_SECRET_PREVIOUS`, `WORKER_ENABLED`. `CRM_ASSERTION_PRIVATE_KEY` accepts PEM or the base64url key printed by Fake-CRM's credentials script, and must be Ed25519.
+- `cryptography`, `jsonschema` and `PyYAML` are runtime dependencies.
+
+**Known limits**
+- Pages still read the CRM live; the cache is filled but not shown until Phase 4.
+- Nothing in the UI queues a write-back yet; the outbox is used by Phases 4 (assignment), 5 (health) and 7 (CSQL).
+- The live tests against Fake-CRM run locally only; CI skips them.
+
+## 0.2.0: guide Phase 2, application foundation
 
 Reworks the 0.1.0 skeleton to match the approved Phase 1 architecture and contracts.
 
