@@ -1,0 +1,32 @@
+# Technical decisions
+
+Architecture decisions are in [phase-0/CSP_REPOSITORY_STRATEGY.md](phase-0/CSP_REPOSITORY_STRATEGY.md) (Q1–Q7) and [phase-1/ARCHITECTURE_DECISIONS.md](phase-1/ARCHITECTURE_DECISIONS.md) (P1-AD-01..21). Where they differ from an entry below, the Phase 1 decision wins. This file records implementation decisions.
+
+| ID | Decision | Rationale | Status |
+| --- | --- | --- | --- |
+| CSP-D-001 | Separate app and database in `Fake-CSP`; same stack as Fake-CRM (Python 3.12+, FastAPI, Jinja, MongoDB/mongomock, pytest, ruff) | Approved in Phase 0 (recommendations 1–2). One maintainer, one set of habits | Accepted |
+| CSP-D-002 | All CRM access goes through `csp.crm_client`, one interface with two implementations: `FakeCrmClient` (fixture) and `HttpCrmClient` (service API) | One boundary to test and secure. The app can be built before the CRM API exists (Phase 0 risk R1) | Accepted |
+| CSP-D-003 | Every CRM call names the acting CRM user. The CRM applies its own scope and redaction | Keeps CRM permission rules in one place (Phase 0 risk R3). The CSP never copies or re-implements them for real data | Accepted; transport changed by P1-AD-01 (signed assertion) and implemented as `Acting` in CSP-D-016 |
+| CSP-D-004 | The fake client imitates the CRM's read rules (account, contact, renewal and subscription scope; COMMERCIAL redaction) | Development and tests need realistic per-role results. It is a stand-in for the CRM, not a second policy | Accepted for dev/test |
+| CSP-D-005 | The CRM fixture is exported from the Fake-CRM synthetic seed (`scripts/export_crm_fixture.py`, seed day 2026-12-08): 33 accounts covering 5 CSMs, a mix of Green, Yellow and Red, plus child sites | Same ids and emails as the CRM, so CSP users work unchanged against the real CRM later | Accepted |
+| CSP-D-006 | CSP roles: executive, cs_leader, csm, onboarding, support, sales (read-only), cs_ops. Admin is the `is_admin` flag | CSP-owned objects need CS-specific roles. Mirrors the CRM's separation of admin from role | Accepted; `cs_manager` added by the Phase 1 approval (ROLE_MAPPING) |
+| CSP-D-007 | CSP users are provisioned in the CSP (seeded for now) and matched to CRM users by email; `crm_user_id` stores the link | Approved Q7 (shared Google sign-in, match by email). No self-sign-up | Accepted; matching at sign-in is CSP-D-017 |
+| CSP-D-008 | The CSP administrator has no CRM identity and therefore sees no CRM records | Admin rights in the CSP must not grant CRM data access | Accepted |
+| CSP-D-009 | Contract in `contracts/`: OpenAPI 3.1 for the CRM service API, JSON Schema for change events. Restricted CRM fields can never appear (contract test) | Approved recommendation 5. Machine-checkable, so the fake and the future CRM implementation are held to the same shapes | Accepted (contract 1.0.0-draft approved in Phase 1) |
+| CSP-D-010 | Change events carry a record reference only; the CSP re-reads the record through the API. HMAC-SHA256 over `timestamp.body`, 5-minute window, dedupe on event id | No record data (or restricted data) in transit outside the API's scope checks; replay-safe | Superseded by WEBHOOK_EVENT_CONTRACTS.md (Phase 1) |
+| CSP-D-011 | Production refuses dev sign-in, the mock DB, a generated secret, unapproved seed data, the fake CRM, a non-https CRM URL and a missing event secret | Same fail-closed approach as Fake-CRM's `config.validate()` | Accepted |
+| CSP-D-012 | `tzdata` is a runtime dependency | Windows has no IANA time-zone database, so `zoneinfo` fails without it. (Fake-CRM has the same gap: its venv has `tzdata` installed, but `requirements.txt` does not list it) | Accepted |
+| CSP-D-013 | The CSP runs on port 8100 locally | Runs beside Fake-CRM on 8000 | Accepted |
+| CSP-D-014 | CSP roles cs_leader, csm, onboarding and cs_ops have **write** permission on accounts (`security.WRITE_ROLES["account"]`). This changes the Phase 0 decision that accounts are read-only in the CSP | Decided at the Phase 1 review. Account editing from the CSP is wanted, limited to specific fields. Nothing uses it yet: the field allow-list, a CRM write endpoint in the contract, and the CRM's own write check all come later | Superseded by P1-AD-21: CRM-owned fields are read-only; CSP-owned account fields follow the ROLE_MAPPING matrix |
+
+| CSP-D-015 | Phases are numbered as in the implementation guide. The 0.1.0 skeleton (Fake-CSP PR #3) is reworked as guide Phase 2 on a fresh branch from main, not merged | Q8 resolved. A fresh branch avoids conflicts with the merged Phase 1 contracts | Accepted |
+| CSP-D-016 | CRM calls take an `Acting(crm_user_id, email, ctx, csp_user_id)`. Pages use `ctx="user"`; only background work uses `ctx="integration"` (the CSP integration user). The HTTP client stays a stub until guide Phase 3 | Maps one-to-one onto the assertion claims `sub`, `email`, `ctx`, `act` (P1-AD-01), so Phase 3 changes the transport only | Accepted |
+| CSP-D-017 | `crm_user_id` is set only by matching the verified email against the CRM user directory at sign-in: one active match links, none or several do not, a lost match unlinks, a CRM outage keeps the stored link | ROLE_MAPPING section 2. Nobody can hand a person another user's CRM scope | Accepted |
+| CSP-D-018 | The CRM user directory is cached in `crm_users` (built here, planned for Phase 3) | Matching needs it, and owner names on Customer 360 should not call the integration-only `GET /users` while a person waits | Accepted |
+| CSP-D-019 | Navigation and module pages come from one registry (`services/modules.py`) with each module's permission object and guide phase | One place to grow modules phase by phase; the nav and the page check can't disagree | Accepted |
+| CSP-D-020 | Structured JSON logs to stdout with an allow-list of fields; the request id goes on log lines, audit entries and `X-Request-Id` | SECURITY_AND_DATA_BOUNDARIES section 2: logs carry ids and outcomes only | Accepted |
+| CSP-D-021 | The seeded team lead (Erik Lund) is a `cs_manager` in the CSP while still `csm` in the CRM | Exercises ROLE_MAPPING R3: the CSP role is set by an administrator, not copied from the CRM | Accepted |
+
+## Open items
+- **CRM dependency C14 (manager scope):** until the CRM gives CS team leads team scope, a `cs_manager` sees only the CRM's csm scope for CRM records.
+- Whether `support` and `sales` keep read access to CSP health once the CSP owns it (ROLE_MAPPING keeps it; revisit in Phase 5).

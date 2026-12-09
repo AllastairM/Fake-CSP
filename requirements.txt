@@ -1,0 +1,12 @@
+# Runtime dependencies (pinned; Dependabot proposes updates through pull requests)
+fastapi==0.165.2
+starlette==1.10.0
+uvicorn==0.56.0
+Jinja2==3.1.6
+python-multipart==0.0.34
+itsdangerous==2.2.0
+pymongo==4.20.2
+mongomock==4.3.0
+Authlib==1.9.11
+httpx==0.29.0
+tzdata==2026.6  # IANA time zones for zoneinfo; Windows has no system database

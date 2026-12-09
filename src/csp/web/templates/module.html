@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% from "_macros.html" import placeholder with context %}
+{% block title %}{{ module.title }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>{{ module.title }}</h1>
+    <p class="muted">{{ module.summary }}</p></div>
+</div>
+{{ placeholder(module.title, module.phase, 'This module is part of the navigation shell; its features are built in a later phase.') }}
+{% endblock %}

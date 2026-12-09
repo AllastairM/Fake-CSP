@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}Audit log{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Audit log</h1><p class="muted">Latest 200 entries. Restricted values are never recorded.</p></div></div>
+<div class="card">
+  {% if entries %}
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">When</th><th scope="col">Who</th><th scope="col">Action</th><th scope="col">Object</th><th scope="col">Record</th><th scope="col">Detail</th></tr></thead>
+    <tbody>
+    {% for e in entries %}
+      <tr><td>{{ fdt(e.at) }}</td><td>{{ e.actor_name or e.actor_id }}</td><td>{{ e.action }}</td><td>{{ e.object }}</td>
+          <td class="mono">{{ e.record_id or '—' }}</td>
+          <td class="small">{% for k, v in (e.detail or {}).items() %}{{ k }}: {{ v }}{% if not loop.last %}, {% endif %}{% endfor %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}<p class="empty">No entries yet.</p>{% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% from "_macros.html" import health with context %}
+{% block title %}Dashboard{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Welcome, {{ user.name.split(' ')[0] }}</h1>
+    <p class="muted">Your portfolio as the CRM shows it to you.</p></div>
+</div>
+
+{% if summary.error %}
+  <div class="flash warning" role="status">{{ summary.error }}</div>
+{% else %}
+  {% set s = summary.statuses %}
+  <div class="grid g4">
+    <div class="stat"><div class="label">Customers you can see</div><div class="value">{{ summary.total }}</div><div class="sub"><a href="/accounts">View customers</a></div></div>
+    <div class="stat"><div class="label"><span aria-hidden="true">✓</span> Green</div><div class="value">{{ s.get('Green', 0) }}</div><div class="sub">CRM health</div></div>
+    <div class="stat"><div class="label"><span aria-hidden="true">!</span> Yellow</div><div class="value">{{ s.get('Yellow', 0) }}</div><div class="sub">CRM health</div></div>
+    <div class="stat"><div class="label"><span aria-hidden="true">✕</span> Red</div><div class="value">{{ s.get('Red', 0) }}</div><div class="sub">{{ s.get('Not scored', 0) }} not scored (mostly child sites)</div></div>
+  </div>
+  <p class="source">Health shown here is still computed by the CRM (Green, Yellow, Red). The CSP takes it over in guide Phase 5, on the PRD scale Healthy, Monitor, At Risk, Critical.</p>
+
+  <div class="card">
+    <h2>Red customers</h2>
+    {% if summary.at_risk %}
+    <div class="table-wrap"><table>
+      <thead><tr><th scope="col">Customer</th><th scope="col">Health</th><th scope="col">Lifecycle</th><th scope="col">Industry</th></tr></thead>
+      <tbody>
+      {% for a in summary.at_risk %}
+        <tr><td><a href="/accounts/{{ a.id }}">{{ a.display_name }}</a></td><td>{{ health(a.health) }}</td>
+            <td>{{ a.lifecycle_stage or '—' }}</td><td>{{ a.industry or '—' }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+    {% else %}<p class="empty">No Red customers in your portfolio.</p>{% endif %}
+  </div>
+{% endif %}
+
+<h2>Coming next</h2>
+<div class="roadmap">
+  {% for m in upcoming if can(m.permission) %}
+  <div class="item"><span class="badge info">Phase {{ m.phase }}</span><h3>{{ m.title }}</h3><p class="small muted">{{ m.summary }}</p></div>
+  {% endfor %}
+</div>
+{% endblock %}
