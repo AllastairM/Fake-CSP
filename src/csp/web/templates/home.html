@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% from "_macros.html" import health with context %}
+{% block title %}Home{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Welcome, {{ user.name.split(' ')[0] }}</h1>
+    <p class="muted">Your portfolio as the CRM shows it to you.</p></div>
+</div>
+
+{% if crm_error %}
+  <div class="flash warning" role="status">{{ crm_error }}</div>
+{% elif portfolio %}
+  {% set s = portfolio.statuses %}
+  <div class="grid g4">
+    <div class="stat"><div class="label">Accounts you can see</div><div class="value">{{ portfolio.total }}</div><div class="sub"><a href="/accounts">View accounts</a></div></div>
+    <div class="stat"><div class="label"><span aria-hidden="true">✓</span> Green</div><div class="value">{{ s.get('Green', 0) }}</div><div class="sub">CRM health</div></div>
+    <div class="stat"><div class="label"><span aria-hidden="true">!</span> Yellow</div><div class="value">{{ s.get('Yellow', 0) }}</div><div class="sub">CRM health</div></div>
+    <div class="stat"><div class="label"><span aria-hidden="true">✕</span> Red</div><div class="value">{{ s.get('Red', 0) }}</div><div class="sub">{{ s.get('Not scored', 0) }} not scored (mostly child sites)</div></div>
+  </div>
+  <p class="source">Health shown here is still computed by the CRM. The CSP takes it over in phase 4.</p>
+
+  <div class="card">
+    <h2>Red accounts</h2>
+    {% if portfolio.red %}
+    <div class="table-wrap"><table>
+      <thead><tr><th>Account</th><th>Health</th><th>Lifecycle</th><th>Industry</th></tr></thead>
+      <tbody>
+      {% for a in portfolio.red %}
+        <tr><td><a href="/accounts/{{ a.id }}">{{ a.display_name }}</a></td><td>{{ health(a.health) }}</td>
+            <td>{{ a.lifecycle_stage or '—' }}</td><td>{{ a.industry or '—' }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+    {% else %}<p class="empty">No Red accounts in your portfolio.</p>{% endif %}
+  </div>
+{% endif %}
+
+<h2>Coming next</h2>
+<div class="roadmap">
+  {% for r in roadmap %}
+  <div class="item"><span class="badge info">Phase {{ r.phase }}</span><h3>{{ r.title }}</h3><p class="small muted">{{ r.body }}</p></div>
+  {% endfor %}
+</div>
+{% endblock %}

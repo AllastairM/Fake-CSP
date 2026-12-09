@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf_input with context %}
+{% block title %}Sign in{% endblock %}
+{% block public %}
+<div class="login">
+  <div class="card">
+    <h1>Fake-CSP</h1>
+    <p class="muted">Customer Success Platform. Account and contract data comes from Fake-CRM; health, success plans and playbooks live here.</p>
+    {% if settings.auth_mode == 'google' %}
+      <a class="btn" href="/auth/google">Sign in with Google</a>
+      <p class="small muted">Only provisioned, active employees can sign in. Use the same Google account as the CRM.</p>
+    {% else %}
+      <div class="flash warning">Development sign-in: Google authentication is not configured, so you can sign in as any
+        seeded synthetic user to test role-based access. This mode is refused in production.</div>
+      {% set groups = dev_users | groupby('role') %}
+      {% for role, people in groups %}
+        <h3>{{ ROLES[role] }}</h3>
+        <div class="users">
+          {% for u in people %}
+          <form method="post" action="/auth/dev">{{ csrf_input() }}
+            <input type="hidden" name="user_id" value="{{ u._id }}"><input type="hidden" name="next" value="{{ next }}">
+            <button type="submit"><strong>{{ u.name }}</strong>{% if u.is_admin %} <span class="badge dark">Admin</span>{% endif %}<br>
+              <span class="small muted">{{ u.department }} · {{ u.email }}{% if not u.crm_user_id %} · no CRM link{% endif %}</span></button>
+          </form>
+          {% endfor %}
+        </div>
+      {% endfor %}
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

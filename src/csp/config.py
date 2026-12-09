@@ -1,0 +1,112 @@
+"""Environment-specific configuration. Secrets stay out of source control.
+
+Values come from environment variables, optionally loaded from a local `.env`
+file that is git-ignored. Nothing in this module holds a real secret.
+"""
+from __future__ import annotations
+
+import os
+import secrets
+from dataclasses import dataclass
+from pathlib import Path
+
+
+def _load_dotenv(path: Path) -> None:
+    if not path.exists():
+        return
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+
+
+class ConfigError(RuntimeError):
+    pass
+
+
+CRM_MODES = {"fake", "http"}
+
+
+@dataclass(frozen=True)
+class Settings:
+    env: str
+    mongodb_uri: str | None
+    db_name: str
+    secret_key: str
+    auth_mode: str  # "google" or "dev"
+    google_client_id: str | None
+    google_client_secret: str | None
+    google_allowed_domain: str | None
+    session_idle_minutes: int
+    seed_on_start: bool
+    allow_synthetic: bool
+    default_timezone: str
+    crm_mode: str  # "fake" or "http"
+    crm_base_url: str | None
+    crm_service_token: str | None
+    crm_event_secret: str | None
+
+    @property
+    def is_production(self) -> bool:
+        return self.env == "production"
+
+    @property
+    def uses_mock_db(self) -> bool:
+        return not self.mongodb_uri
+
+
+def load_settings() -> Settings:
+    _load_dotenv(Path.cwd() / ".env")
+    env = os.environ.get("CSP_ENV", "development").lower()
+    google_id = os.environ.get("GOOGLE_CLIENT_ID") or None
+    auth_mode = os.environ.get("AUTH_MODE") or ("google" if google_id else "dev")
+    secret = os.environ.get("SECRET_KEY")
+    settings = Settings(
+        env=env,
+        mongodb_uri=os.environ.get("MONGODB_URI") or None,
+        db_name=os.environ.get("MONGODB_DB", "fake_csp"),
+        secret_key=secret or secrets.token_urlsafe(32),
+        auth_mode=auth_mode,
+        google_client_id=google_id,
+        google_client_secret=os.environ.get("GOOGLE_CLIENT_SECRET") or None,
+        google_allowed_domain=os.environ.get("GOOGLE_ALLOWED_DOMAIN") or None,
+        session_idle_minutes=int(os.environ.get("SESSION_IDLE_MINUTES", "30")),
+        seed_on_start=os.environ.get("SEED_ON_START", "true" if env != "production" else "false").lower() == "true",
+        allow_synthetic=os.environ.get("CSP_ALLOW_SYNTHETIC", "false").lower() == "true",
+        default_timezone=os.environ.get("DEFAULT_TIMEZONE", "America/New_York"),
+        crm_mode=(os.environ.get("CRM_MODE") or "fake").lower(),
+        crm_base_url=(os.environ.get("CRM_BASE_URL") or "").rstrip("/") or None,
+        crm_service_token=os.environ.get("CRM_SERVICE_TOKEN") or None,
+        crm_event_secret=os.environ.get("CRM_EVENT_SECRET") or None,
+    )
+    validate(settings, secret_provided=bool(secret))
+    return settings
+
+
+def validate(s: Settings, secret_provided: bool = True) -> None:
+    """Refuse unsafe combinations before the app starts."""
+    if s.auth_mode not in {"google", "dev"}:
+        raise ConfigError("AUTH_MODE must be 'google' or 'dev'")
+    if s.auth_mode == "google" and not (s.google_client_id and s.google_client_secret):
+        raise ConfigError("AUTH_MODE=google requires GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET")
+    if s.crm_mode not in CRM_MODES:
+        raise ConfigError("CRM_MODE must be 'fake' or 'http'")
+    if s.crm_mode == "http" and not (s.crm_base_url and s.crm_service_token):
+        raise ConfigError("CRM_MODE=http requires CRM_BASE_URL and CRM_SERVICE_TOKEN")
+    if s.is_production:
+        if s.auth_mode != "google":
+            raise ConfigError("Production requires Google authentication; dev sign-in is disabled")
+        if not s.mongodb_uri:
+            raise ConfigError("Production requires MONGODB_URI; the in-memory mock database is dev/test only")
+        if not secret_provided:
+            raise ConfigError("Production requires SECRET_KEY from the secrets manager")
+        if s.seed_on_start and not s.allow_synthetic:
+            raise ConfigError("Synthetic seed data is blocked in production (set CSP_ALLOW_SYNTHETIC only with approval)")
+        if s.crm_mode != "http":
+            raise ConfigError("Production requires CRM_MODE=http; the fake CRM client serves synthetic fixtures only")
+        if not (s.crm_base_url or "").startswith("https://"):
+            raise ConfigError("Production requires an https:// CRM_BASE_URL")
+        if not s.crm_event_secret:
+            raise ConfigError("Production requires CRM_EVENT_SECRET to verify CRM change events")

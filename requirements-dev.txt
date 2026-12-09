@@ -1,0 +1,7 @@
+-r requirements.txt
+pytest==9.2.0
+ruff==0.14.10
+pip-audit==2.9.0
+# Contract tests: validate fixtures and payloads against contracts/
+jsonschema==4.26.0
+PyYAML==6.0.4

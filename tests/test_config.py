@@ -1,0 +1,53 @@
+"""Unsafe configurations are refused before the app starts."""
+import pytest
+
+from csp.config import ConfigError, load_settings, validate
+
+from .conftest import make_settings
+
+PROD_OK = dict(env="production", auth_mode="google", google_client_id="id", google_client_secret="secret",
+               mongodb_uri="mongodb://db.example:27017", seed_on_start=False, allow_synthetic=False, crm_mode="http",
+               crm_base_url="https://crm.example/api/service/v1", crm_service_token="tok", crm_event_secret="evt")
+
+
+def test_valid_production_settings_pass():
+    validate(make_settings(**PROD_OK))
+
+
+@pytest.mark.parametrize("override, message", [
+    ({"auth_mode": "dev", "google_client_id": None, "google_client_secret": None}, "Google authentication"),
+    ({"mongodb_uri": None}, "MONGODB_URI"),
+    ({"seed_on_start": True}, "Synthetic seed"),
+    ({"crm_mode": "fake"}, "CRM_MODE=http"),
+    ({"crm_base_url": "http://crm.example"}, "https://"),
+    ({"crm_event_secret": None}, "CRM_EVENT_SECRET"),
+])
+def test_production_refuses_unsafe_settings(override, message):
+    with pytest.raises(ConfigError, match=message):
+        validate(make_settings(**{**PROD_OK, **override}))
+
+
+def test_production_requires_explicit_secret_key():
+    with pytest.raises(ConfigError, match="SECRET_KEY"):
+        validate(make_settings(**PROD_OK), secret_provided=False)
+
+
+def test_http_crm_mode_needs_url_and_token():
+    with pytest.raises(ConfigError, match="CRM_BASE_URL"):
+        validate(make_settings(crm_mode="http"))
+    validate(make_settings(crm_mode="http", crm_base_url="http://localhost:8000", crm_service_token="t"))
+
+
+def test_unknown_modes_are_refused():
+    with pytest.raises(ConfigError):
+        validate(make_settings(crm_mode="database"))
+    with pytest.raises(ConfigError):
+        validate(make_settings(auth_mode="none"))
+
+
+def test_defaults_are_safe_for_development(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)  # no .env
+    for key in ("CSP_ENV", "AUTH_MODE", "GOOGLE_CLIENT_ID", "CRM_MODE", "MONGODB_URI", "SEED_ON_START"):
+        monkeypatch.delenv(key, raising=False)
+    s = load_settings()
+    assert (s.env, s.auth_mode, s.crm_mode, s.uses_mock_db, s.seed_on_start) == ("development", "dev", "fake", True, True)

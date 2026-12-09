@@ -1,0 +1,333 @@
+openapi: 3.1.0
+info:
+  title: Fake-CRM service API for Fake-CSP
+  version: 0.1.0-draft
+  summary: "What the CSP needs from the CRM. DRAFT: not implemented in Fake-CRM yet (phase 2)."
+  description: |
+    Status: **draft**, written in Fake-CSP phase 1. Fake-CRM implements it in phase 2
+    through its own pull requests; until then the CSP uses `FakeCrmClient`, which
+    returns these shapes from a synthetic fixture.
+
+    Rules every endpoint follows:
+
+    * **Two credentials on every call.** A service token identifies the CSP
+      (`Authorization: Bearer ...`). `X-Acting-User` names the CRM user the call is made
+      for. The CRM applies that user's record scope and field redaction, exactly as in
+      its own UI. A call without `X-Acting-User` is refused.
+    * **Restricted classes are never returned**: PHI (`phi_notes`), support content,
+      engineering notes, call content and quota. Commercial fields (`arr_usd`,
+      `billing_status`) are returned as `null` and listed in `redacted_fields` when the
+      acting user may not see them.
+    * **Incremental sync.** List endpoints accept `updated_since` (RFC 3339) and return
+      an opaque `next_cursor`.
+    * **Errors** use the `Error` schema: 401 bad token, 403 acting user may not see the
+      record, 404 no such record, 422 invalid input.
+    * **Versioning.** Breaking changes get a new path prefix (`/api/service/v2`).
+servers:
+  - url: https://fake-crm.example/api/service/v1
+    description: Placeholder; set CRM_BASE_URL in the CSP
+security:
+  - serviceToken: []
+paths:
+  /accounts:
+    get:
+      operationId: listAccounts
+      summary: Accounts the acting user may see
+      parameters:
+        - $ref: "#/components/parameters/ActingUser"
+        - {name: q, in: query, schema: {type: string}, description: Name contains (case-insensitive)}
+        - $ref: "#/components/parameters/UpdatedSince"
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: One page of accounts
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AccountPage"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+  /accounts/{account_id}:
+    get:
+      operationId: getAccount
+      parameters:
+        - $ref: "#/components/parameters/ActingUser"
+        - $ref: "#/components/parameters/AccountId"
+      responses:
+        "200":
+          description: The account
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Account"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /accounts/{account_id}/contacts:
+    get:
+      operationId: listAccountContacts
+      parameters:
+        - $ref: "#/components/parameters/ActingUser"
+        - $ref: "#/components/parameters/AccountId"
+      responses:
+        "200":
+          description: Contacts linked to the account. Empty when the acting user may see the account but not its contacts.
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: "#/components/schemas/Contact"}}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /accounts/{account_id}/renewals:
+    get:
+      operationId: listAccountRenewals
+      parameters:
+        - $ref: "#/components/parameters/ActingUser"
+        - $ref: "#/components/parameters/AccountId"
+      responses:
+        "200":
+          description: Renewals for the account (CRM-owned; read-only in the CSP)
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: "#/components/schemas/Renewal"}}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /accounts/{account_id}/subscriptions:
+    get:
+      operationId: listAccountSubscriptions
+      parameters:
+        - $ref: "#/components/parameters/ActingUser"
+        - $ref: "#/components/parameters/AccountId"
+      responses:
+        "200":
+          description: Product subscriptions (entitlements) for the account
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: "#/components/schemas/Subscription"}}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /accounts/{account_id}/health:
+    put:
+      operationId: putAccountHealth
+      summary: CSP writes its health score back to the CRM (phase 4)
+      description: |
+        The CSP owns health. The CRM stores this as the account's displayed health and
+        stops computing its own. Idempotent on `idempotency_key`.
+      parameters:
+        - $ref: "#/components/parameters/ActingUser"
+        - $ref: "#/components/parameters/AccountId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/HealthWriteBack"}
+      responses:
+        "204": {description: Stored}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
+  /users:
+    get:
+      operationId: listUsers
+      summary: CRM user directory, for matching CSP users by email
+      parameters:
+        - $ref: "#/components/parameters/ActingUser"
+      responses:
+        "200":
+          description: Active and inactive CRM users
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: "#/components/schemas/User"}}
+components:
+  securitySchemes:
+    serviceToken:
+      type: http
+      scheme: bearer
+      description: Service credential issued by the CRM to the CSP. Stored only in the host's secret store.
+  parameters:
+    ActingUser:
+      name: X-Acting-User
+      in: header
+      required: true
+      schema: {type: string, pattern: "^usr_[A-Za-z0-9_]+$"}
+      description: CRM user id the call is made for.
+    AccountId:
+      name: account_id
+      in: path
+      required: true
+      schema: {type: string, pattern: "^acc_[A-Za-z0-9_]+$"}
+    UpdatedSince:
+      name: updated_since
+      in: query
+      schema: {type: string, format: date-time}
+    Cursor:
+      name: cursor
+      in: query
+      schema: {type: string}
+    Limit:
+      name: limit
+      in: query
+      schema: {type: integer, minimum: 1, maximum: 200, default: 50}
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+  schemas:
+    Error:
+      type: object
+      required: [detail]
+      properties:
+        detail: {type: string}
+        errors: {type: array, items: {type: string}}
+    Date:
+      type: [string, "null"]
+      pattern: "^\\d{4}-\\d{2}-\\d{2}$"
+    DateTime:
+      type: string
+      format: date-time
+    Money:
+      type: [number, "null"]
+      description: USD. Null when unknown or redacted for the acting user.
+    AccountPage:
+      type: object
+      required: [items, next_cursor]
+      additionalProperties: false
+      properties:
+        items: {type: array, items: {$ref: "#/components/schemas/Account"}}
+        next_cursor: {type: [string, "null"]}
+        total: {type: integer, minimum: 0, description: Count across all pages for this query}
+    AccountHealth:
+      type: object
+      required: [score, status, computed_at, source]
+      additionalProperties: false
+      properties:
+        score: {type: integer, minimum: 0, maximum: 100}
+        status: {enum: [Green, Yellow, Red]}
+        trend: {enum: [up, down, flat, null]}
+        computed_at: {$ref: "#/components/schemas/DateTime"}
+        methodology_version: {type: [string, "null"]}
+        source: {enum: [crm, csp], description: Which system computed it. "csp" once the CSP owns health.}
+        csp_url: {type: [string, "null"], format: uri}
+    AccountUsage:
+      type: object
+      additionalProperties: false
+      properties:
+        licensed_users: {type: [integer, "null"]}
+        active_users: {type: [integer, "null"]}
+        feature_adoption_pct: {type: [number, "null"]}
+        trend_pct: {type: [number, "null"]}
+        docs_processed_30d: {type: [integer, "null"]}
+    Account:
+      type: object
+      required: [id, display_name, account_type, csm_id, updated_at, redacted_fields]
+      additionalProperties: false
+      properties:
+        id: {type: string, pattern: "^acc_"}
+        display_name: {type: string}
+        account_type: {enum: [Prospect, Customer, Former Customer, Partner, Other]}
+        lifecycle_stage: {type: [string, "null"]}
+        industry: {type: [string, "null"]}
+        region: {type: [string, "null"]}
+        domain: {type: [string, "null"]}
+        org_role: {type: [string, "null"]}
+        parent_id: {type: [string, "null"], description: Parent account when this is a child site}
+        owner_id: {type: [string, "null"]}
+        ae_id: {type: [string, "null"]}
+        csm_id: {type: [string, "null"]}
+        onboarding_owner_id: {type: [string, "null"]}
+        customer_since: {$ref: "#/components/schemas/Date"}
+        go_live_date: {$ref: "#/components/schemas/Date"}
+        arr_usd: {$ref: "#/components/schemas/Money"}
+        billing_status: {type: [string, "null"]}
+        health:
+          oneOf:
+            - {type: "null"}
+            - {$ref: "#/components/schemas/AccountHealth"}
+        usage:
+          oneOf:
+            - {type: "null"}
+            - {$ref: "#/components/schemas/AccountUsage"}
+        external_ids:
+          type: object
+          additionalProperties: {type: string}
+          description: Keys in other systems. The CSP's own id will appear under "csp".
+        updated_at: {$ref: "#/components/schemas/DateTime"}
+        redacted_fields:
+          type: array
+          items: {type: string}
+          description: Fields set to null because the acting user may not see them
+        synthetic: {type: boolean}
+    Contact:
+      type: object
+      required: [id, account_id, first_name, last_name, updated_at]
+      additionalProperties: false
+      properties:
+        id: {type: string, pattern: "^con_"}
+        account_id: {type: string, pattern: "^acc_"}
+        first_name: {type: string}
+        last_name: {type: string}
+        title: {type: [string, "null"]}
+        email: {type: [string, "null"]}
+        stakeholder_role: {type: [string, "null"]}
+        is_primary: {type: boolean}
+        updated_at: {$ref: "#/components/schemas/DateTime"}
+        synthetic: {type: boolean}
+    Renewal:
+      type: object
+      required: [id, account_id, contract_id, renewal_date, outcome, updated_at]
+      additionalProperties: false
+      properties:
+        id: {type: string, pattern: "^ren_"}
+        account_id: {type: string, pattern: "^acc_"}
+        contract_id: {type: string}
+        owner_id: {type: [string, "null"]}
+        renewal_date: {$ref: "#/components/schemas/Date"}
+        current_arr_usd: {$ref: "#/components/schemas/Money"}
+        expected_arr_usd: {$ref: "#/components/schemas/Money"}
+        forecast_confidence: {enum: [High, Medium, Low, null]}
+        risk: {type: [string, "null"]}
+        outcome: {enum: [Open, Renewed, Contracted, Churned, Delayed]}
+        updated_at: {$ref: "#/components/schemas/DateTime"}
+        synthetic: {type: boolean}
+    Subscription:
+      type: object
+      required: [id, account_id, product_id, status, updated_at]
+      additionalProperties: false
+      properties:
+        id: {type: string, pattern: "^sub_"}
+        account_id: {type: string, pattern: "^acc_"}
+        contract_id: {type: [string, "null"]}
+        product_id: {type: string}
+        product_name: {type: [string, "null"]}
+        quantity: {type: [integer, "null"]}
+        arr_usd: {$ref: "#/components/schemas/Money"}
+        start_date: {$ref: "#/components/schemas/Date"}
+        end_date: {$ref: "#/components/schemas/Date"}
+        status: {type: string}
+        updated_at: {$ref: "#/components/schemas/DateTime"}
+        synthetic: {type: boolean}
+    User:
+      type: object
+      required: [id, email, name, role, active]
+      additionalProperties: false
+      properties:
+        id: {type: string, pattern: "^usr_"}
+        email: {type: string}
+        name: {type: string}
+        role: {type: string, description: CRM role (the CSP maps it to its own roles)}
+        department: {type: [string, "null"]}
+        manager_id: {type: [string, "null"]}
+        active: {type: boolean}
+        synthetic: {type: boolean}
+    HealthWriteBack:
+      type: object
+      required: [score, status, computed_at, methodology_version, idempotency_key]
+      additionalProperties: false
+      properties:
+        score: {type: integer, minimum: 0, maximum: 100}
+        status: {enum: [Green, Yellow, Red]}
+        trend: {enum: [up, down, flat, null]}
+        computed_at: {$ref: "#/components/schemas/DateTime"}
+        methodology_version: {type: string}
+        csp_url: {type: [string, "null"], format: uri}
+        idempotency_key: {type: string, minLength: 8}

@@ -1,0 +1,21 @@
+{% macro csrf_input() %}<input type="hidden" name="csrf_token" value="{{ csrf }}">{% endmacro %}
+
+{# Health badge: status is never shown by colour alone (icon + word + score). #}
+{% macro health(h, show_score=True) -%}
+{%- if not h -%}<span class="badge">Not scored</span>
+{%- else -%}
+{%- set kind = {'Green': 'good', 'Yellow': 'warn', 'Red': 'bad'}[h.status] -%}
+{%- set icon = {'Green': '✓', 'Yellow': '!', 'Red': '✕'}[h.status] -%}
+<span class="badge {{ kind }} health" title="Health {{ h.status }} {{ h.score }} · computed by the {{ h.source | upper }}"><span aria-hidden="true">{{ icon }}</span> {{ h.status }}{% if show_score %} {{ h.score }}{% endif %}</span>
+{%- if h.trend == 'down' %} <span class="small bad-text" title="Trend down">▼<span class="skip"> trending down</span></span>{% elif h.trend == 'up' %} <span class="small" title="Trend up">▲<span class="skip"> trending up</span></span>{% endif -%}
+{%- endif -%}
+{%- endmacro %}
+
+{% macro restricted(account, field) -%}
+{%- if field in (account.redacted_fields or []) -%}<span class="restricted" title="The CRM hides this field for your role">Hidden by CRM</span>
+{%- else -%}{{ caller() }}{%- endif -%}
+{%- endmacro %}
+
+{% macro placeholder(title, phase, body) -%}
+<div class="placeholder" role="note"><strong>{{ title }}</strong>Arrives in phase {{ phase }}. {{ body }}</div>
+{%- endmacro %}

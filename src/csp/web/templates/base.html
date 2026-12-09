@@ -1,0 +1,56 @@
+{% from "_macros.html" import csrf_input with context %}<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Fake-CSP{% endblock %} · Fake-CSP</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+{% if user %}
+{% set path = request.url.path %}
+<div class="shell">
+  <aside class="sidebar" aria-label="Primary navigation">
+    <a class="brand" href="/">Fake-CSP<small>Customer Success Platform</small></a>
+    <nav>
+      <a href="/" class="{{ 'active' if path == '/' }}">Home</a>
+      {% if can('account') %}<a href="/accounts" class="{{ 'active' if path.startswith('/accounts') }}">Accounts</a>{% endif %}
+      {% if user.is_admin %}
+      <div class="section">Administration</div>
+      <a href="/admin" class="{{ 'active' if path.startswith('/admin') }}">Settings &amp; users</a>
+      <a href="/audit" class="{{ 'active' if path.startswith('/audit') }}">Audit log</a>
+      {% endif %}
+    </nav>
+  </aside>
+  <div class="main">
+    {% if settings.uses_mock_db or not settings.is_production or crm_mode == 'fake' %}
+    <div class="synthetic-banner" role="note">Synthetic test data · {{ settings.env }} environment{% if settings.uses_mock_db %} · in-memory database (resets on restart){% endif %}{% if crm_mode == 'fake' %} · CRM data from a synthetic fixture{% endif %}</div>
+    {% endif %}
+    <header class="topbar">
+      <form class="search" action="/accounts" method="get" role="search">
+        <label for="q" class="skip">Search accounts</label>
+        <input type="search" id="q" name="q" placeholder="Search accounts" value="{{ q if q is defined and q is string else '' }}">
+      </form>
+      <div class="who">
+        <span><strong>{{ user.name }}</strong> <span class="muted small">{{ user.role_label }}{% if user.is_admin %} · Admin{% endif %}</span></span>
+        <form method="post" action="/logout">{{ csrf_input() }}<button class="btn secondary small" type="submit">Sign out</button></form>
+      </div>
+    </header>
+    <main id="main" class="content">
+      {% for f in flashes %}
+        <div class="flash {{ f.kind }}" role="{{ 'alert' if f.kind == 'error' else 'status' }}">{{ f.message }}</div>
+      {% endfor %}
+      {% block content %}{% endblock %}
+    </main>
+  </div>
+</div>
+{% else %}
+<main id="main" class="content">
+  {% for f in flashes %}<div class="flash {{ f.kind }}">{{ f.message }}</div>{% endfor %}
+  {% block public %}{% endblock %}
+</main>
+{% endif %}
+<script src="/static/app.js"></script>
+</body>
+</html>
