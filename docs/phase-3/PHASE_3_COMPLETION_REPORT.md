@@ -7,7 +7,7 @@ Format: implementation guide section 5. Date: 2026-12-09.
 | Fake-CRM | `feature/csp-service-api` | `main` at 10da709 |
 | Fake-CSP | `feature/phase-3-integration` | `main` at e0c4759 (the Phase 2 merge) |
 
-Nothing is committed yet. The two repositories get separate commits and pull requests, as the guide requires.
+The two repositories have separate commits and pull requests, as the guide requires: [Fake-CRM #7](https://github.com/AllastairM/Fake-CRM/pull/7) (merge first) and [Fake-CSP #10](https://github.com/AllastairM/Fake-CSP/pull/10).
 
 ## 1. Phase and status
 
@@ -225,4 +225,4 @@ Contract changes now need a matching change in both repositories. The live test 
 | CSM assignment and health write-backs are audited | Met | Live:<br>• `test_csm_assignment_write_back_is_audited_in_both_systems` (CRM audit names the CSP user)<br>• `test_health_write_back_is_versioned_and_audited`<br>Fake-client tests cover the queued, sent, failed and superseded audit entries |
 | CSQL creation is idempotent | Met | Live `test_csql_creation_is_idempotent`:<br>• queued twice, one entry<br>• resent after a lost response, replayed with the same opportunity<br>• one opportunity and one `csql_create` in the CRM<br>• the same id with another body is a 409<br>CRM `test_csql_expansion_is_idempotent` |
 
-**STOP for review.** Phase 4 (Customer 360 and data synchronization) will not start until you approve. When you are ready, I can commit each repository and open the two pull requests, Fake-CRM first.
+**STOP for review.** Phase 4 (Customer 360 and data synchronization) will not start until you approve. Approved 2026-12-09; the two pull requests above are open for merge, Fake-CRM first.
