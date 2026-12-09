@@ -1,6 +1,6 @@
 # Contracts between Fake-CSP and Fake-CRM
 
-**Status: draft for Phase 1 review.** Nothing here is implemented in Fake-CRM yet. Fake-CRM builds its side in guide Phase 3 through its own pull requests. The documents that explain these files are in [docs/phase-1/](../docs/phase-1/).
+**Status: approved in Phase 1 (version 1.0.0-draft).** Nothing here is implemented in Fake-CRM yet; the CSP's fake CRM client and contract tests are held to it. Fake-CRM builds its side in guide Phase 3 through its own pull requests. The documents that explain these files are in [docs/phase-1/](../docs/phase-1/).
 
 | File | Direction | What it is | Explained in |
 |---|---|---|---|

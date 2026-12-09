@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Settings &amp; users{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Settings &amp; users</h1><p class="muted">Read-only in phase 1. Secrets are shown only as set or not set.</p></div></div>
+<div class="grid g2">
+  <div class="card">
+    <h2>Configuration</h2>
+    <dl class="kv">{% for k, v in config_rows %}<dt>{{ k }}</dt><dd>{{ v }}</dd>{% endfor %}</dl>
+    {% if seed %}<p class="small muted">Seed version {{ seed.version }} loaded {{ fdt(seed.seeded_at) }}.</p>{% endif %}
+  </div>
+  <div class="card">
+    <h2>CRM connection</h2>
+    <p><span class="badge {{ 'good' if crm_status.ok else 'warn' }}"><span aria-hidden="true">{{ '✓' if crm_status.ok else '!' }}</span> {{ 'Connected' if crm_status.ok else 'Not connected' }}</span>
+      <span class="muted">mode: {{ crm_status.mode }}</span></p>
+    <p>{{ crm_status.detail }}</p>
+    {% if crm_status.as_of %}<p class="small muted">Fixture as of {{ fdt(crm_status.as_of) }} · {{ crm_status.accounts }} accounts</p>{% endif %}
+  </div>
+</div>
+<div class="card">
+  <h2>Users</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Name</th><th scope="col">Email</th><th scope="col">CSP role</th><th scope="col">CRM user</th><th scope="col">Status</th></tr></thead>
+    <tbody>
+    {% for p in people %}
+      <tr><td>{{ p.name }}{% if p.is_admin %} <span class="badge dark">Admin</span>{% endif %}</td><td>{{ p.email }}</td>
+          <td>{{ ROLES.get(p.role, p.role) }}</td><td class="mono">{{ p.crm_user_id or ('not linked' if p.last_login_at else 'matched at first sign-in') }}</td>
+          <td>{{ 'Active' if p.active else 'Inactive' }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+</div>
+{% endblock %}

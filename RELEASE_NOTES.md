@@ -1,0 +1,59 @@
+# Release notes
+
+## 0.2.0: guide Phase 2, application foundation (unreleased)
+
+Reworks the 0.1.0 skeleton to match the approved Phase 1 architecture and contracts.
+
+**New**
+- **Navigation shell:** every PRD module (Dashboard, Customers, Products, Health Scores, Customer Intelligence, Revenue, Playbooks, Automation, Surveys, Reports, Administration). Each shows only to roles that may read it; modules not built yet are empty pages that name their guide phase.
+- **Customer 360:** the ten PRD tabs. Overview, Contacts, Products and Revenue show CRM data; the rest are empty until their phase.
+- **CRM user matching:** at every sign-in the verified email is matched to one active CRM user and stored as `crm_user_id`. Lost matches clear the link. The CRM user directory is cached for owner names.
+- **Roles:** new `cs_manager` role and the full ROLE_MAPPING permission matrix, with record-level scopes (all, team, assigned).
+- **Structured logging:** JSON log lines with a request id, also on every audit entry and the `X-Request-Id` header.
+- **Health check:** `/healthz` reports database and CRM state and returns 503 when the database is down.
+- **Service layer:** `csp/services/` holds page logic and the module registry.
+
+**Changed**
+- CRM calls take an `Acting` identity (user or integration context) in place of a bare user id. `CRM_SERVICE_TOKEN` is now `CRM_SERVICE_KEY`, plus `CRM_ASSERTION_PRIVATE_KEY`; the `X-Acting-User` header is gone (P1-AD-01).
+- Records the CRM hides are now 404, not 403, as the contract requires.
+- The fixture and fake client follow contract 1.0.0-draft: `version`, `data_region` and `redacted_fields` on records, contacts linked to accounts through `accounts[]`, CRM health as `crm_status` with `status` null until the cutover, usage as its own resource.
+- CRM-owned account fields are read-only for every role (P1-AD-21 replaces CSP-D-014's account write).
+- Seed users are no longer pre-linked to CRM users; the link comes from matching.
+- Phases are numbered as in the implementation guide.
+
+**Known limits**
+- No live CRM connection; data is a synthetic fixture as of 2026-12-08. The CRM service API is guide Phase 3.
+- In-memory database by default; it resets on restart.
+- CS manager team scope needs CRM dependency C14; until then a cs_manager sees the CRM's csm scope.
+
+## 0.1.0: skeleton (superseded by 0.2.0, never released)
+
+**New**
+- **App:** FastAPI app with server-rendered pages: Home, Accounts, the Account page, Settings & users, and Audit log.
+- **Sign-in:**
+  - Google OIDC, or development sign-in with seeded synthetic users.
+  - Sessions have an idle timeout, and every form is CSRF-protected.
+  - Login and logout are audited.
+- **Roles:**
+  - CSP roles and object permissions for CSP-owned data.
+  - Admin is a separate flag.
+  - Denials are audited.
+- **CRM boundary** (`csp.crm_client`):
+  - Every call is made as the signed-in user's CRM identity.
+  - A fake client serves a synthetic fixture exported from the Fake-CRM seed, applying the CRM's read rules.
+  - An HTTP client stub.
+- **Account page:**
+  - CRM summary, usage, renewals, contacts and subscriptions.
+  - Placeholders for Health, Success plan, Playbooks and Timeline.
+- **Draft contracts:**
+  - The CRM service API (OpenAPI 3.1).
+  - The CRM change-event schema.
+  - The health write-back schema.
+- **Repository tooling:**
+  - Tooling: CI (ruff, pytest, pip-audit, build check), Dependabot, CODEOWNERS, PR and issue templates.
+  - Docs: CONTRIBUTING, SECURITY, CLAUDE.md, and the docs in `docs/`.
+
+**Known limits**
+- No live CRM connection; data is a synthetic fixture as of 2026-12-08.
+- In-memory database by default; it resets on restart.
+- Health shown is the CRM's own score.

@@ -1,0 +1,127 @@
+{% extends "base.html" %}
+{% from "_macros.html" import health, restricted, placeholder with context %}
+{% block title %}{{ account.display_name }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <p class="small muted"><a href="/accounts">Customers</a> /</p>
+    <h1>{{ account.display_name }}</h1>
+    <p>{{ health(account.health) }} <span class="muted">{{ account.account_type }} · {{ account.lifecycle_stage or '—' }} · {{ account.industry or '—' }}</span></p>
+  </div>
+</div>
+
+<nav class="tabs" aria-label="Customer 360 sections">
+  {% for key, label, phase in tabs %}
+  <a href="/accounts/{{ account.id }}?tab={{ key }}" class="{{ 'active' if tab == key }}"{% if tab == key %} aria-current="page"{% endif %}>{{ label }}</a>
+  {% endfor %}
+</nav>
+
+{% if tab == 'overview' %}
+<div class="grid g2">
+  <div class="card">
+    <h2>From the CRM</h2>
+    <dl class="kv">
+      <dt>CRM id</dt><dd class="mono">{{ account.id }}</dd>
+      {% if account.parent_id %}<dt>Parent account</dt><dd>{% if parent %}<a href="/accounts/{{ parent.id }}">{{ parent.display_name }}</a>{% else %}<span class="mono">{{ account.parent_id }}</span>{% endif %}</dd>{% endif %}
+      <dt>Organisation role</dt><dd>{{ account.org_role or '—' }}</dd>
+      <dt>Region</dt><dd>{{ account.region or '—' }} <span class="small muted">({{ account.data_region }})</span></dd>
+      <dt>Domain</dt><dd>{{ account.domain or '—' }}</dd>
+      <dt>Customer since</dt><dd>{{ fdate(account.customer_since) }}</dd>
+      <dt>Go-live</dt><dd>{{ fdate(account.go_live_date) }}</dd>
+      <dt>ARR</dt><dd>{% call restricted(account, 'arr_usd') %}{{ account.arr_usd | money }}{% endcall %}</dd>
+      <dt>Billing status</dt><dd>{% call restricted(account, 'billing_status') %}{{ account.billing_status or '—' }}{% endcall %}</dd>
+      <dt>CSM</dt><dd>{{ people.get(account.csm_id, account.csm_id) if account.csm_id else '—' }}</dd>
+      <dt>Account executive</dt><dd>{{ people.get(account.ae_id, account.ae_id) if account.ae_id else '—' }}</dd>
+      <dt>Onboarding owner</dt><dd>{{ people.get(account.onboarding_owner_id, account.onboarding_owner_id) if account.onboarding_owner_id else '—' }}</dd>
+      <dt>Last updated in CRM</dt><dd>{{ fdt(account.updated_at) }} <span class="small muted">version {{ account.version }}</span></dd>
+    </dl>
+    <p class="source">CRM-owned and read-only in the CSP</p>
+  </div>
+  <div class="card">
+    <h2>Usage</h2>
+    {% if usage %}
+    <dl class="kv">
+      <dt>Licensed users</dt><dd>{{ usage.licensed_users if usage.licensed_users is not none else '—' }}</dd>
+      <dt>Active users</dt><dd>{{ usage.active_users if usage.active_users is not none else '—' }}</dd>
+      <dt>Feature adoption</dt><dd>{{ usage.feature_adoption_pct if usage.feature_adoption_pct is not none else '—' }}%</dd>
+      <dt>Usage trend</dt><dd>{{ usage.trend_pct if usage.trend_pct is not none else '—' }}%</dd>
+      <dt>Documents, last 30 days</dt><dd>{{ usage.docs_processed_30d if usage.docs_processed_30d is not none else '—' }}</dd>
+    </dl>
+    <p class="source">Pendo usage, via the CRM</p>
+    {% else %}<p class="empty">No usage data for this customer.</p>{% endif %}
+  </div>
+</div>
+{% set next_renewal = (renewals | selectattr('outcome', 'equalto', 'Open') | list | first) if renewals else none %}
+<div class="card">
+  <h2>Next renewal</h2>
+  {% if next_renewal %}
+  <dl class="kv">
+    <dt>Renewal date</dt><dd>{{ fdate(next_renewal.renewal_date) }}</dd>
+    <dt>Confidence</dt><dd>{{ next_renewal.forecast_confidence or '—' }}</dd>
+    <dt>Expected ARR</dt><dd>{% call restricted(next_renewal, 'expected_arr_usd') %}{{ next_renewal.expected_arr_usd | money }}{% endcall %}</dd>
+  </dl>
+  {% else %}<p class="empty">No open renewal you can see.</p>{% endif %}
+</div>
+
+{% elif tab == 'contacts' %}
+<div class="card">
+  <h2>Contacts</h2>
+  {% if contacts %}
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Name</th><th scope="col">Title</th><th scope="col">Stakeholder role</th></tr></thead>
+    <tbody>{% for c in contacts %}<tr><td>{{ c.first_name }} {{ c.last_name }}{% if c.is_primary %} <span class="badge info">Primary</span>{% endif %}</td><td>{{ c.title or '—' }}</td><td>{{ c.stakeholder_role or '—' }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  <p class="source">CRM-owned. CSP relationship fields (sentiment, influence, engagement) arrive in guide Phase 4.</p>
+  {% else %}<p class="empty">No contacts you can see.</p>{% endif %}
+</div>
+
+{% elif tab == 'products' %}
+<div class="card">
+  <h2>Subscriptions</h2>
+  {% if subscriptions %}
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Product</th><th scope="col">Status</th><th scope="col">Starts</th><th scope="col">Ends</th><th scope="col" class="num">Quantity</th></tr></thead>
+    <tbody>{% for s in subscriptions %}<tr><td>{{ s.product_name or s.product_id }}</td><td>{{ s.status }}</td><td>{{ fdate(s.start_date) }}</td><td>{{ fdate(s.end_date) }}</td><td class="num">{{ s.quantity if s.quantity is not none else '—' }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  <p class="source">CRM-owned and read-only in the CSP</p>
+  {% else %}<p class="empty">No subscriptions you can see.</p>{% endif %}
+</div>
+
+{% elif tab == 'revenue' %}
+<div class="card">
+  <h2>Renewals</h2>
+  {% if renewals %}
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Renewal date</th><th scope="col">Outcome</th><th scope="col">Confidence</th><th scope="col" class="num">Current ARR</th><th scope="col" class="num">Expected ARR</th></tr></thead>
+    <tbody>{% for r in renewals %}<tr><td>{{ fdate(r.renewal_date) }}</td><td>{{ r.outcome }}</td><td>{{ r.forecast_confidence or '—' }}</td>
+      <td class="num">{% call restricted(r, 'current_arr_usd') %}{{ r.current_arr_usd | money }}{% endcall %}</td>
+      <td class="num">{% call restricted(r, 'expected_arr_usd') %}{{ r.expected_arr_usd | money }}{% endcall %}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  <p class="source">CRM-owned and read-only in the CSP</p>
+  {% else %}<p class="empty">No renewals you can see.</p>{% endif %}
+</div>
+<div class="card">
+  <h2>Subscription ARR</h2>
+  {% if subscriptions %}
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Product</th><th scope="col">Status</th><th scope="col" class="num">ARR</th></tr></thead>
+    <tbody>{% for s in subscriptions %}<tr><td>{{ s.product_name or s.product_id }}</td><td>{{ s.status }}</td><td class="num">{% call restricted(s, 'arr_usd') %}{{ s.arr_usd | money }}{% endcall %}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% else %}<p class="empty">No subscriptions you can see.</p>{% endif %}
+</div>
+{{ placeholder('Renewal risk and expansion', 7, 'Renewal risk assessments, expansion opportunities and CSQLs, owned by the CSP.') }}
+
+{% elif tab == 'health' %}
+  {{ placeholder('CSP health score', 5, 'Configurable, versioned health models with component scores and history. The CSP then writes the score back to the CRM.') }}
+{% elif tab == 'timeline' %}
+  {{ placeholder('Activities & Timeline', 4, 'CRM activity and CSP work in one feed, once live sync is in place.') }}
+{% elif tab == 'intelligence' %}
+  {{ placeholder('Customer Intelligence', 6, 'Signals, risks and opportunities with explainable evidence.') }}
+{% elif tab == 'playbooks' %}
+  {{ placeholder('Playbooks', 8, 'Triggered plays with tasks, owners, reviews and escalation.') }}
+{% elif tab == 'surveys' %}
+  {{ placeholder('Surveys', 9, 'NPS and CSAT responses and follow-ups for this customer.') }}
+{% elif tab == 'success-plans' %}
+  {{ placeholder('Success Plans', 8, 'Objectives, measures, targets and evidence, owned by the CSP.') }}
+{% endif %}
+{% endblock %}

@@ -1,0 +1,21 @@
+# Code owners must review changes to sensitive areas.
+# Replace or extend with team handles as the team grows.
+*                                   @AllastairM
+
+# Authentication, authorization and audit
+/src/csp/security.py                @AllastairM
+/src/csp/audit.py                   @AllastairM
+/src/csp/web/app.py                 @AllastairM
+/src/csp/web/deps.py                @AllastairM
+/src/csp/config.py                  @AllastairM
+
+# Data model
+/src/csp/db.py                      @AllastairM
+
+# The CRM boundary: client code and the contract it implements
+/src/csp/crm_client/                @AllastairM
+/contracts/                         @AllastairM
+
+# Repository governance and CI
+/.github/                           @AllastairM
+/.github/CODEOWNERS                 @AllastairM

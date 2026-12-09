@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% from "_macros.html" import health, restricted with context %}
+{% block title %}Customers{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Customers</h1>
+    <p class="source">From the CRM, filtered to what the CRM lets you see. Read-only here.</p></div>
+</div>
+<form class="filters" method="get" action="/accounts" role="search">
+  <div class="field"><label for="acc-q">Name contains</label><input type="search" id="acc-q" name="q" value="{{ q }}"></div>
+  <button class="btn secondary" type="submit">Filter</button>
+  {% if q %}<a class="btn link" href="/accounts">Clear</a>{% endif %}
+</form>
+<div class="card">
+  {% if page["items"] %}
+  <div class="table-wrap"><table>
+    <caption class="skip">Customers visible to you</caption>
+    <thead><tr><th scope="col">Account</th><th scope="col">Health (CRM)</th><th scope="col">Lifecycle</th>
+      <th scope="col">Role</th><th scope="col" class="num">ARR</th><th scope="col">Customer since</th></tr></thead>
+    <tbody>
+    {% for a in page["items"] %}
+      <tr>
+        <td><a href="/accounts/{{ a.id }}">{{ a.display_name }}</a>{% if a.parent_id %} <span class="small muted">child site</span>{% endif %}</td>
+        <td>{{ health(a.health) }}</td>
+        <td>{{ a.lifecycle_stage or '—' }}</td>
+        <td>{{ a.org_role or '—' }}</td>
+        <td class="num">{% call restricted(a, 'arr_usd') %}{{ a.arr_usd | money }}{% endcall %}</td>
+        <td>{{ fdate(a.customer_since) }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  <div class="pager">
+    <span class="muted small">{{ page.total }} account{{ '' if page.total == 1 else 's' }}</span>
+    {% if prev_cursor is not none %}<a class="btn secondary small" href="/accounts?q={{ q | urlencode }}{% if prev_cursor %}&amp;cursor={{ prev_cursor }}{% endif %}">Previous</a>{% endif %}
+    {% if page.next_cursor %}<a class="btn secondary small" href="/accounts?q={{ q | urlencode }}&amp;cursor={{ page.next_cursor }}">Next</a>{% endif %}
+  </div>
+  {% else %}
+  <p class="empty">{% if q %}No customers match “{{ q }}”.{% else %}The CRM shows you no customers.{% endif %}</p>
+  {% endif %}
+</div>
+{% endblock %}

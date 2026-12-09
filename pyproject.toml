@@ -1,0 +1,28 @@
+[project]
+name = "fake-csp"
+version = "0.2.0"
+description = "Customer Success Platform that connects to Fake-CRM over a versioned HTTP contract (see docs/phase-1)"
+requires-python = ">=3.12"
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "S", "UP", "I"]
+ignore = [
+  "E501",  # long template-like literals; formatting is reviewed in PRs
+  "S101",  # assert is fine in tests
+  "B008",
+  "UP017",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S105", "S106"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+addopts = "-q -p no:cacheprovider"
+filterwarnings = ["ignore::DeprecationWarning"]

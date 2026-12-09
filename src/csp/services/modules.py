@@ -1,0 +1,58 @@
+"""The CSP's modules (PRD section 3) and the guide phase that builds each one.
+
+Drives the navigation shell and the empty module pages. A module shows in the
+navigation only if the user's role may read its permission object.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Module:
+    key: str
+    title: str
+    path: str
+    permission: str  # object in security.PERMISSIONS (or ADMIN_ONLY)
+    phase: int  # guide phase that delivers it
+    summary: str
+    empty: bool = True  # False when the module already has a working page in this phase
+
+
+MODULES: tuple[Module, ...] = (
+    Module("dashboard", "Dashboard", "/", "crm_data", 2,
+           "Your portfolio at a glance.", empty=False),
+    Module("customers", "Customers", "/accounts", "crm_data", 4,
+           "Customer list and Customer 360, from synchronized CRM data plus CSP-owned work.", empty=False),
+    Module("products", "Products", "/products", "crm_data", 4,
+           "Product catalog and subscriptions by customer, from the CRM."),
+    Module("health", "Health Scores", "/health", "health", 5,
+           "Configurable, versioned health models; the CSP becomes the source of health and writes it back."),
+    Module("intelligence", "Customer Intelligence", "/intelligence", "intelligence", 6,
+           "Signals, risks and opportunities with explainable evidence."),
+    Module("revenue", "Revenue", "/revenue", "revenue", 7,
+           "Renewals, expansion and CSQLs; renewal risk assessments."),
+    Module("playbooks", "Playbooks", "/playbooks", "playbook_execution", 8,
+           "Triggered playbooks, tasks and success plans."),
+    Module("automation", "Automation", "/automation", "automation", 8,
+           "Rules, schedules and the durable job queue."),
+    Module("surveys", "Surveys", "/surveys", "survey_response", 9,
+           "NPS and CSAT surveys, distribution and responses."),
+    Module("reports", "Reports", "/reports", "revenue", 10,
+           "Saved reports and exports across the portfolio."),
+)
+BY_KEY = {m.key: m for m in MODULES}
+
+# Customer 360 tabs (PRD 5.5): key, label, guide phase for the CSP-owned content.
+ACCOUNT_TABS: tuple[tuple[str, str, int], ...] = (
+    ("overview", "Overview", 2),
+    ("contacts", "Contacts", 2),
+    ("products", "Products", 2),
+    ("health", "Health", 5),
+    ("revenue", "Revenue", 2),
+    ("timeline", "Activities & Timeline", 4),
+    ("intelligence", "Customer Intelligence", 6),
+    ("playbooks", "Playbooks", 8),
+    ("surveys", "Surveys", 9),
+    ("success-plans", "Success Plans", 8),
+)
