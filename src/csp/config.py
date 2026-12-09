@@ -46,9 +46,12 @@ class Settings:
     crm_mode: str  # "fake" or "http"
     crm_base_url: str | None
     crm_service_key: str | None  # per-integration service key (Authorization: Bearer)
-    crm_assertion_key: str | None  # Ed25519 private key (PEM) that signs acting-user assertions
+    crm_assertion_key: str | None  # Ed25519 private key (PEM, or base64url raw seed) that signs assertions
     crm_event_secret: str | None
     log_level: str = "INFO"
+    crm_assertion_kid: str = "csp-1"  # key id the CRM uses to pick the public key
+    crm_event_secret_previous: str | None = None  # accepted during secret rotation
+    worker_enabled: bool = False  # run the background integration worker inside the web process
 
     @property
     def is_production(self) -> bool:
@@ -84,6 +87,9 @@ def load_settings() -> Settings:
         crm_assertion_key=os.environ.get("CRM_ASSERTION_PRIVATE_KEY") or None,
         crm_event_secret=os.environ.get("CRM_EVENT_SECRET") or None,
         log_level=(os.environ.get("LOG_LEVEL") or "INFO").upper(),
+        crm_assertion_kid=os.environ.get("CRM_ASSERTION_KEY_ID") or "csp-1",
+        crm_event_secret_previous=os.environ.get("CRM_EVENT_SECRET_PREVIOUS") or None,
+        worker_enabled=os.environ.get("WORKER_ENABLED", "false").lower() == "true",
     )
     validate(settings, secret_provided=bool(secret))
     return settings
@@ -99,6 +105,12 @@ def validate(s: Settings, secret_provided: bool = True) -> None:
         raise ConfigError("CRM_MODE must be 'fake' or 'http'")
     if s.crm_mode == "http" and not (s.crm_base_url and s.crm_service_key and s.crm_assertion_key):
         raise ConfigError("CRM_MODE=http requires CRM_BASE_URL, CRM_SERVICE_KEY and CRM_ASSERTION_PRIVATE_KEY")
+    if s.crm_mode == "http" and s.crm_assertion_key:
+        from .crm_client.http import load_signing_key
+        try:
+            load_signing_key(s.crm_assertion_key)
+        except ValueError as exc:
+            raise ConfigError(f"CRM_ASSERTION_PRIVATE_KEY is not a usable Ed25519 key: {exc}") from None
     if s.log_level not in {"DEBUG", "INFO", "WARNING", "ERROR"}:
         raise ConfigError("LOG_LEVEL must be DEBUG, INFO, WARNING or ERROR")
     if s.is_production:

@@ -12,6 +12,18 @@ from csp.config import Settings
 from csp.security import CurrentUser
 
 
+def _test_signing_key() -> str:
+    import base64
+
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat
+    raw = Ed25519PrivateKey.generate().private_bytes(Encoding.Raw, PrivateFormat.Raw, NoEncryption())
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+
+
+TEST_SIGNING_KEY = _test_signing_key()  # generated per test run; never a real key
+
+
 def make_settings(**kw) -> Settings:
     base = dict(env="test", mongodb_uri=None, db_name="csp_web_test", secret_key="test-secret", auth_mode="dev",
                 google_client_id=None, google_client_secret=None, google_allowed_domain=None, session_idle_minutes=30,

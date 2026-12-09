@@ -1,6 +1,6 @@
 # Contracts between Fake-CSP and Fake-CRM
 
-**Status: approved in Phase 1 (version 1.0.0-draft).** Nothing here is implemented in Fake-CRM yet; the CSP's fake CRM client and contract tests are held to it. Fake-CRM builds its side in guide Phase 3 through its own pull requests. The documents that explain these files are in [docs/phase-1/](../docs/phase-1/).
+**Status: version 1.0.0, approved in Phase 1 and implemented in guide Phase 3.** Fake-CRM serves it at `/api/service/v1` and publishes an exact copy in its `contracts/csp-service-api/`; `tests/test_live_crm.py` fails if the copies differ. The CSP's HTTP client validates every response against these files, and its fake client and contract tests are held to them too. Change them here first, then in Fake-CRM in the same release. The documents that explain these files are in [docs/phase-1/](../docs/phase-1/).
 
 | File | Direction | What it is | Explained in |
 |---|---|---|---|

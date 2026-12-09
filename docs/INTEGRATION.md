@@ -1,40 +1,115 @@
 # CRM integration: what is built
 
-The design is [phase-1/CRM_API_CONTRACT.md](phase-1/CRM_API_CONTRACT.md), [phase-1/WEBHOOK_EVENT_CONTRACTS.md](phase-1/WEBHOOK_EVENT_CONTRACTS.md) and [phase-1/BATCH_SYNC_CONTRACT.md](phase-1/BATCH_SYNC_CONTRACT.md). The machine-readable contract is in [contracts/](../contracts/README.md). This file describes the code as it stands after guide Phase 2.
+The design is [phase-1/CRM_API_CONTRACT.md](phase-1/CRM_API_CONTRACT.md), [phase-1/WEBHOOK_EVENT_CONTRACTS.md](phase-1/WEBHOOK_EVENT_CONTRACTS.md) and [phase-1/BATCH_SYNC_CONTRACT.md](phase-1/BATCH_SYNC_CONTRACT.md). The machine-readable contract is in [contracts/](../contracts/README.md), version 1.0.0. Fake-CRM implements it at `/api/service/v1` and publishes an exact copy in its own `contracts/csp-service-api/`. This file describes the code after guide Phase 3.
 
-## Today
+## Modes
 
-- `CRM_MODE=fake` (the default) uses `FakeCrmClient`, which serves `src/csp/crm_client/fixtures/crm_fixture.json`: a synthetic export of the Fake-CRM seed in the contract 1.0.0-draft shapes (33 accounts, 77 contacts, 25 renewals, 64 subscriptions, 22 usage summaries, 39 users, as of 2026-12-08).
-- `CRM_MODE=http` uses `HttpCrmClient`, a stub. The CRM service API is built in guide Phase 3, so data pages show "CRM unavailable" (HTTP 503).
-- Nothing read from the CRM is stored, except the user directory (`crm_users`) refreshed at sign-in.
+- `CRM_MODE=fake` (the default) uses `FakeCrmClient`, which serves `src/csp/crm_client/fixtures/crm_fixture.json`: a synthetic export of the Fake-CRM seed in the contract shapes (33 accounts, 77 contacts, 25 renewals, 64 subscriptions, 22 usage summaries, 39 users, as of 2026-12-08). It also implements sync, the three writes (in memory) and the ownership flags, so the integration code can be tested without a CRM.
+- `CRM_MODE=http` uses `HttpCrmClient` against Fake-CRM's service API. It needs `CRM_BASE_URL` (ending in `/api/service/v1`), `CRM_SERVICE_KEY`, `CRM_ASSERTION_PRIVATE_KEY` and `CRM_ASSERTION_KEY_ID`, plus `CRM_EVENT_SECRET` to receive events.
+
+To connect to a local Fake-CRM, run `python scripts/make_csp_credentials.py` in the Fake-CRM checkout. It prints a matching `.env` block for each repository.
+
+## Every request
+
+`HttpCrmClient` sends, on every attempt:
+
+- `Authorization: Bearer <CRM_SERVICE_KEY>`.
+- `X-CSP-Assertion`: a compact JWS (`alg: EdDSA`, `kid`) signed with the CSP's Ed25519 key. Claims: `iss=fake-csp`, `aud=fake-crm-service-api`, `sub` and `email` (the acting CRM user), `ctx` (`user` or `integration`), optional `act` (the CSP user behind an integration call), `iat`, `exp` (55 seconds), a fresh `jti`, and `htm`/`htu` (method and path). A retry signs a new assertion.
+- `X-Request-Id` from the CSP request, so both systems' logs line up.
+
+Responses are validated against the OpenAPI schemas before anything else sees them (`crm_client/contract.py`). A response that breaks the contract raises `CrmContractError` and is logged with the schema and the failing paths, never the values. Write bodies are validated before they are sent, so an extra field never leaves the CSP.
+
+Retries: 429 (honouring `Retry-After`, capped at 10 seconds), 502, 503, 504 and network errors, with backoff of 0.5, 1 and 2 seconds. Writes are safe to retry because each carries an `Idempotency-Key`.
 
 ## Acting identity
 
-Every call takes an `Acting(crm_user_id, email, ctx, csp_user_id)`:
+`Acting(crm_user_id, email, ctx, csp_user_id, act_crm_user_id)`:
 
-- `ctx="user"`: the signed-in person, as matched by verified email. Used for every page.
-- `ctx="integration"`: the CSP integration user `usr_csp_integration`. Used only for background work; today that is reading the user directory for matching.
-
-In Phase 3 these become the `sub`, `email`, `ctx` and `act` claims of the signed `X-CSP-Assertion`, sent with the service key. No plain user-id header is sent.
+- `ctx="user"`: the signed-in person, matched by verified email. Used for every page. The CRM applies that person's record scope and field redaction.
+- `ctx="integration"`: the CSP integration user `usr_csp_integration`. Used for sync, events and write-backs. `integration(on_behalf_of=..., crm_user_id=...)` fills `act`, which the CRM records in its audit log.
 
 ## Client interface
 
 | Method | Contract operation | Context |
 |---|---|---|
-| `status()` | — (local) | — |
-| `get_meta()` | `GET /meta` | any |
+| `status()`, `get_meta()` | `GET /meta` | integration |
 | `get_access(acting)` | `GET /me/access` | user |
-| `list_accounts(acting, q, cursor, limit, updated_since)` | `GET /accounts` | user |
-| `get_account(acting, id)` | `GET /accounts/{id}` | user |
-| `list_contacts(acting, account_id)` | `GET /accounts/{id}/contacts` | user |
-| `list_renewals(acting, account_id)` | `GET /accounts/{id}/renewals` | user |
-| `list_subscriptions(acting, account_id)` | `GET /accounts/{id}/subscriptions` | user |
-| `get_usage(acting, account_id)` | `GET /accounts/{id}/usage` | user |
-| `list_users(acting)` | `GET /users` | integration only |
+| `list_accounts`, `get_account` | `GET /accounts`, `GET /accounts/{id}` | user |
+| `list_contacts`, `list_renewals`, `list_subscriptions`, `get_usage` | `GET /accounts/{id}/...` | user |
+| `list_hierarchy`, `list_contracts`, `list_arr_movements`, `get_support_summary`, `list_onboarding` | `GET /accounts/{id}/...` | user |
+| `list_products` | `GET /products` | any |
+| `list_users` | `GET /users` | integration only |
+| `sync_page(acting, object, updated_since, cursor, ids, limit)` | `GET /sync/{object}` | integration only |
+| `sync_ids(acting, object, cursor, limit)` | `GET /sync/{object}/ids` | integration only |
+| `put_csm_assignment`, `put_health_summary` | `PUT /accounts/{id}/csm-assignment`, `.../health-summary` | integration only |
+| `create_expansion` | `POST /opportunities/expansion` | integration only |
 
-The other contract operations (hierarchy, contracts, ARR movements, support summary, onboarding, products, sync and the three writes) are added to the client in the phase that first needs them.
+Errors: `CrmNotLinked` (no CRM identity), `CrmForbidden` (403, or the CRM does not accept the acting user), `CrmNotFound` (404: missing **or hidden**), `CrmConflict` (409, with `code` and `current_version`), `CrmRejected` (400, 415 or 422, with `errors`), `CrmCursorExpired` (410) and `CrmUnavailable` (5xx, timeouts, bad service credentials, or `CrmContractError`). Pages turn them into 403, 403, 404 and 503.
 
-Errors: `CrmNotLinked` (no CRM identity), `CrmForbidden` (bad acting identity or context), `CrmNotFound` (missing **or hidden**: the contract does not tell them apart) and `CrmUnavailable` (5xx, timeouts, not built). The web layer turns them into 403, 403, 404 and 503 pages.
+## Change events (CRM to CSP)
+
+`POST /integrations/crm/events` (`integration/receiver.py`). It is called by the CRM, so it has no session and no CSRF token; the signature authenticates it. In order:
+
+1. Body at most 64 KB and valid JSON, else 400.
+2. `X-CRM-Timestamp` within 5 minutes, else 401.
+3. `X-CRM-Signature`: one of the comma-separated `v1=` values must equal HMAC-SHA256("{timestamp}.{body}") with `CRM_EVENT_SECRET` or `CRM_EVENT_SECRET_PREVIOUS` (constant-time compare), else 401.
+4. `X-CRM-Event-Id` equals the body's `id`, else 400.
+5. The body matches the event schema, else 422. The rejection is stored in `event_rejections` with the problems but not the body.
+6. An id already in `event_inbox` returns 200 `{"duplicate": true}`.
+7. Otherwise the event is stored in `event_inbox` and the CRM gets 202.
+
+The inbox worker (`integration/inbox.py`) claims one event at a time with a 2-minute lease and reads the record through `sync_page(ids=[id])` as the integration user (events carry references only). It stores the record in the cache only if its version is newer. Outcomes:
+
+- `processed`.
+- `ignored_stale`: the cache already has that version or a newer one, so a duplicate or late event does no work.
+- `ignored_out_of_scope`.
+- A record the CRM no longer returns becomes a tombstone.
+
+`account.hierarchy_changed` also refreshes the account's edges. CRM outages, and a CRM that still returns an older version than the event announced, are retried after 30 seconds, then with the delay doubling up to 1 hour, for 10 attempts. After that the event is `dead_letter`. A 4xx refusal dead-letters at once. Processed ids are kept 7 days (TTL), so late duplicates are still recognised. CS Ops can send a dead-lettered event round again from Integration health (audited).
+
+## Batch sync and reconciliation
+
+`integration/sync.py`, per object, in dependency order (users, accounts, hierarchy, contacts, products, contracts, subscriptions, renewals, ARR movements, opportunities, usage, support summaries, onboarding):
+
+- `sync_checkpoints` holds a lease, the watermark of the last complete pass and, during a pass, its cursor. The cursor is saved after every page, so a failed or killed pass resumes from the last saved page (`resumed_from_cursor` on the run).
+- A new pass reads from the watermark minus 60 seconds. The overlap is harmless because the cache only takes newer versions. The first pass reads everything.
+- A 410 (cursor older than 24 hours) restarts the pass from the watermark.
+- `sync_runs` records every pass (pages, items, inserted, updated, unchanged, deleted, errors). `sync_errors` records records that could not be stored, without their content, for 30 days.
+
+Reconciliation compares the CRM's full id and version list (`sync_ids`) with the cache. It fetches whatever is missing or older (in batches of 100 ids), tombstones whatever the CRM no longer has, and opens an `integration_alerts` entry when more than 1% of an object's records drifted.
+
+## The cache
+
+`integration/cache.py`: one collection per object (`crm_accounts`, `crm_contacts`, `crm_hierarchy_edges`, `crm_products`, `crm_contracts`, `crm_subscriptions`, `crm_renewals`, `crm_arr_movements`, `crm_opportunities`, `crm_usage`, `crm_support_summaries`, `crm_onboarding_projects`, `crm_user_records`). Each document is `{_id: CRM id, version, updated_at, deleted, record, account_id, synced_at, source}`. A write lands only when its version is newer, so events and sync pages can arrive in any order, any number of times.
+
+Records come from the integration user, so the cache holds COMMERCIAL fields but never restricted classes: the contract excludes them and `scrub` drops them again. **No page reads the cache yet.** Pages still read live as the signed-in user. Guide Phase 4 decides how cached data is shown, with each person's CRM access grant applied.
+
+## Write-backs (CSP to CRM)
+
+`integration/outbox.py`. A CSP action never calls the CRM inline. It records the intended write in `crm_outbox` with an audit entry (`*_writeback_queued`), and the worker delivers it:
+
+- **CSM assignment** and **health summary** carry a per-account version from `projection_versions` and the key `csm-{account}-v{n}` or `hs-{account}-v{n}`. A lost response is resent with the same key and comes back `replayed`, so the CRM applies it once. An older write can never overwrite a newer one: the CRM answers 409 `version_conflict` and the entry becomes `superseded`. The health colour follows P1-AD-16 (Healthy Green, Monitor Yellow, At Risk and Critical Red).
+- **CSQL** expansion opportunities use the `csql_id` as the key. Queuing the same CSQL twice returns the first entry, and the CRM creates at most one opportunity for it.
+- Outcomes: `sent`; `superseded`; `failed` for other 409s (`not_owner`, `idempotency_mismatch`), 400, 422, 403 and 404, or after 8 attempts. CRM outages are retried after 30 seconds, then with the delay doubling up to 1 hour. Every outcome is audited (`*_writeback_sent`, `_superseded`, `_failed`). CS Ops can resend a failed entry.
+
+The CRM also audits each projection (`csm_assignment_projection`, `health_summary_projection`, `csql_create`), naming the CSP user in `detail.act`. The pages that queue these writes arrive in their phases (assignment in 4, health in 5, CSQL in 7). In Phase 3 the outbox functions are complete and tested.
+
+## Jobs and the worker
+
+`integration/worker.py`. Job state lives in `jobs` (next run, lease, last status and result), so several workers can run and a restart resumes:
+
+| Job | Every |
+|---|---|
+| `inbox` | 10 seconds |
+| `outbox` | 10 seconds |
+| `sync` | 15 minutes |
+| `reconcile` | 24 hours |
+
+Run it inside the web process with `WORKER_ENABLED=true`, or on its own with `python -m csp.integration.worker loop`. Use `once` to run what is due, or `job <name>` to run one job now.
+
+## Integration health page
+
+`/integration-health`, permission `integration_health`: CS leaders read it, and CS Ops may also act on it. It shows the CRM connection, contract version and ownership flags, inbox and outbox counts, rejected events in the last 24 hours, jobs, sync checkpoints with cache counts, recent runs, open alerts, dead-lettered events and failed write-backs. CS Ops get **Run now** for each job and **Retry** for dead letters and failed write-backs. All three actions need CSRF and are audited. The page shows ids and counts only, never record content.
 
 ## Refreshing the fixture
 

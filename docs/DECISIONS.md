@@ -26,7 +26,15 @@ Architecture decisions are in [phase-0/CSP_REPOSITORY_STRATEGY.md](phase-0/CSP_R
 | CSP-D-019 | Navigation and module pages come from one registry (`services/modules.py`) with each module's permission object and guide phase | One place to grow modules phase by phase; the nav and the page check can't disagree | Accepted |
 | CSP-D-020 | Structured JSON logs to stdout with an allow-list of fields; the request id goes on log lines, audit entries and `X-Request-Id` | SECURITY_AND_DATA_BOUNDARIES section 2: logs carry ids and outcomes only | Accepted |
 | CSP-D-021 | The seeded team lead (Erik Lund) is a `cs_manager` in the CSP while still `csm` in the CRM | Exercises ROLE_MAPPING R3: the CSP role is set by an administrator, not copied from the CRM | Accepted |
+| CSP-D-022 | Contract 1.0.0 is frozen (the `-draft` suffix dropped) and Fake-CRM publishes an exact copy; a live test fails if the two differ | Both sides are now built to it; drift must be a deliberate change in both repositories | Accepted |
+| CSP-D-023 | Every CRM response and every write body is validated against the OpenAPI schema in the client (`jsonschema`, now a runtime dependency) | P1-AD-01 boundary: a CRM change that breaks the contract fails at the edge, not in cached data | Accepted |
+| CSP-D-024 | Events go to a durable `event_inbox` and are processed by a worker; the receiver only verifies and stores | The CRM's delivery never waits on CSP processing, and nothing is lost on restart (WEBHOOK_EVENT_CONTRACTS) | Accepted |
+| CSP-D-025 | The CRM cache keeps one document per record with its version; writes land only when newer; deletions are tombstones | Events and sync pages can arrive in any order and any number of times without harm (BATCH_SYNC_CONTRACT) | Accepted |
+| CSP-D-026 | Write-backs go through `crm_outbox`; per-account versions and idempotency keys come from the CSP; 409 `version_conflict` means superseded | A lost response or a retry can never apply a write twice or let an older write win (CRM_API_CONTRACT section 5) | Accepted |
+| CSP-D-027 | One job scheduler with state and leases in MongoDB; it runs in the web process (`WORKER_ENABLED`) or as its own process | No extra infrastructure for the demo; the same code runs as a separate worker in production (Phase 10) | Accepted |
+| CSP-D-028 | The cache is filled now but not read by pages until Phase 4 | Showing integration-scope data to people needs each person's CRM access grant applied; that is Phase 4's design | Accepted |
+| CSP-D-029 | Live contract and end-to-end tests import Fake-CRM in process (`FAKE_CRM_SRC`, or a sibling checkout) and are skipped when it is absent | Real contract tests without network or credentials; CI, which checks out only this repository, skips them | Accepted; add a CI job with both repositories later |
 
 ## Open items
-- **CRM dependency C14 (manager scope):** until the CRM gives CS team leads team scope, a `cs_manager` sees only the CRM's csm scope for CRM records.
+- **CRM dependency C14 (manager scope):** done in Fake-CRM (Phase 3). The fake client and fixture still give a `cs_manager` only the CRM csm scope; `CRM_MODE=http` shows the team.
 - Whether `support` and `sales` keep read access to CSP health once the CSP owns it (ROLE_MAPPING keeps it; revisit in Phase 5).

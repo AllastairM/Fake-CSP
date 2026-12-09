@@ -1,0 +1,380 @@
+"""Live contract and end-to-end tests: the CSP's real HTTP client and event receiver
+against Fake-CRM's real service API, both running in this process (guide Phase 3 gate).
+
+Needs a Fake-CRM checkout: FAKE_CRM_SRC=<path to Fake-CRM/src>, or Fake-CRM next to
+this repository. Skipped otherwise (CI checks out only this repository).
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import uuid
+from datetime import date, timedelta
+from pathlib import Path
+
+import pytest
+
+CRM_SRC = Path(os.environ.get("FAKE_CRM_SRC") or Path(__file__).resolve().parents[2] / "Fake-CRM" / "src")
+if not (CRM_SRC / "crm" / "service_auth.py").exists():
+    pytest.skip("Fake-CRM checkout not found (set FAKE_CRM_SRC)", allow_module_level=True)
+sys.path.insert(0, str(CRM_SRC))
+
+import crm.db as crm_db  # noqa: E402
+import mongomock  # noqa: E402
+from crm import seed as crm_seed  # noqa: E402
+from crm import service_auth  # noqa: E402
+from crm.config import Settings as CrmSettings  # noqa: E402
+from crm.security import CurrentUser as CrmUser  # noqa: E402
+from crm.services import accounts as crm_accounts  # noqa: E402
+from crm.services import config_store, csp_events  # noqa: E402
+from crm.versioning import stamp_now  # noqa: E402
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey  # noqa: E402
+from cryptography.hazmat.primitives.serialization import (  # noqa: E402
+    Encoding,
+    NoEncryption,
+    PrivateFormat,
+    PublicFormat,
+)
+from fastapi.testclient import TestClient  # noqa: E402
+
+from csp.crm_client import (  # noqa: E402
+    RESTRICTED_FIELDS,
+    Acting,
+    CrmConflict,
+    CrmForbidden,
+    CrmNotFound,
+    CrmRejected,
+    CrmUnavailable,
+    integration,
+)
+from csp.crm_client.http import HttpCrmClient  # noqa: E402
+from csp.db import utcnow  # noqa: E402
+from csp.integration import cache, inbox, outbox, sync  # noqa: E402
+
+from .conftest import TEST_SIGNING_KEY as TEST_KEY  # noqa: E402
+
+SERVICE_KEY = "svc-" + uuid.uuid4().hex  # generated per run; never a real key
+EVENT_SECRET = "evt-" + uuid.uuid4().hex
+
+
+def _b64(raw: bytes) -> str:
+    import base64
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+
+
+@pytest.fixture(scope="module")
+def crm_seed_base():
+    base = crm_db.connect(None, "crm_live_seed")
+    crm_seed.run(base, force=True, on=date(2026, 12, 8))
+    return base
+
+
+@pytest.fixture
+def live(crm_seed_base, db, app_factory, monkeypatch):
+    """Fake-CRM app on a fresh copy of its seed, a CSP HttpCrmClient pointed at it, and the CSP app."""
+    from crm.web.app import create_app as create_crm_app
+    crm_store = crm_db.versioned(mongomock.MongoClient(tz_aware=True)["crm_live"])
+    crm_db.ensure_schema(crm_store, real=False)
+    for name in crm_seed_base.list_collection_names():
+        docs = list(crm_seed_base[name].find())
+        if docs:
+            crm_store[name].insert_many(docs)
+    key = Ed25519PrivateKey.generate()
+    seed_b64 = _b64(key.private_bytes(Encoding.Raw, PrivateFormat.Raw, NoEncryption()))
+    pub_b64 = _b64(key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw))
+    crm_settings = CrmSettings(
+        env="test", mongodb_uri=None, db_name="crm_live", secret_key="crm-test", auth_mode="dev",
+        google_client_id=None, google_client_secret=None, google_allowed_domain=None, session_idle_minutes=30,
+        seed_on_start=False, allow_synthetic=True, webhook_secret="whsec-test", default_timezone="America/New_York",
+        csp_service_key_hashes=service_auth.hash_key(SERVICE_KEY), csp_assertion_public_keys=f"live1:{pub_b64}",
+        csp_events_url="http://testserver/integrations/crm/events", csp_event_secret=EVENT_SECRET)
+    crm_app = create_crm_app(crm_settings)
+    crm_db._db = crm_store
+    monkeypatch.setattr(service_auth.RATE_LIMITER, "allow", lambda key, now=None: (True, 0))
+    client = HttpCrmClient("http://testserver/api/service/v1", SERVICE_KEY, seed_b64, kid="live1",
+                           http=TestClient(crm_app), sleep=lambda s: None)
+    csp_app = app_factory(crm_event_secret=EVENT_SECRET)
+    db.users.update_many({}, [{"$set": {"crm_user_id": None}}])
+    for csp_id, crm_id in (("csu_vpcx", "usr_vpcx"), ("csu_csm1", "usr_csm1"), ("csu_csm2", "usr_csm2")):
+        db.users.update_one({"_id": csp_id}, {"$set": {"crm_user_id": crm_id}})
+
+    class Live:
+        crm = client
+        store = crm_store
+        settings = crm_settings
+        csp = TestClient(csp_app)
+        csp_db = db
+
+        @staticmethod
+        def as_user(crm_id: str) -> Acting:
+            return Acting(crm_id, crm_store.users.find_one({"_id": crm_id})["email"])
+
+        @staticmethod
+        def give_csp(*caps: str) -> None:
+            config_store.set_value(crm_store, None, "csp_ownership", {c: "csp" for c in caps})
+
+        @staticmethod
+        def post(url, content, headers, timeout):
+            return Live.csp.post("/integrations/crm/events", content=content, headers=headers)
+
+    return Live
+
+
+def _keys(value, found=None):
+    found = set() if found is None else found
+    if isinstance(value, dict):
+        for k, v in value.items():
+            found.add(k)
+            _keys(v, found)
+    elif isinstance(value, list):
+        for v in value:
+            _keys(v, found)
+    return found
+
+
+def _customer_of(live, csm: str) -> dict:
+    return live.store.accounts.find_one({"csm_id": csm, "account_type": "Customer", "status": "active"})
+
+
+# ---- contract: every read the CSP uses, validated against openapi.yaml by the client ------------
+
+def test_every_read_matches_the_contract(live):
+    meta = live.crm.get_meta()
+    assert meta["contract_version"] == "1.0.0"
+    csm = live.as_user("usr_csm1")
+    access = live.crm.get_access(csm)
+    page = live.crm.list_accounts(csm, limit=50)
+    assert page["items"]
+    acc = _customer_of(live, "usr_csm1")["_id"]
+    reads = [live.crm.get_account(csm, acc), live.crm.list_contacts(csm, acc), live.crm.list_renewals(csm, acc),
+             live.crm.list_subscriptions(csm, acc), live.crm.list_hierarchy(csm, acc), live.crm.list_contracts(csm, acc),
+             live.crm.list_arr_movements(csm, acc), live.crm.get_support_summary(csm, acc),
+             live.crm.list_onboarding(csm, acc), live.crm.list_products(csm), live.crm.list_users(integration())]
+    usage = live.store.usage_summaries.find_one({"account_id": acc}) if "usage_summaries" in \
+        live.store.list_collection_names() else None
+    if usage:
+        reads.append(live.crm.get_usage(csm, acc))
+    keys = _keys([meta, access, page, *reads])
+    assert not keys & set(RESTRICTED_FIELDS)
+
+
+@pytest.mark.parametrize("obj", sync.OBJECTS)
+def test_every_sync_object_matches_the_contract(live, obj):
+    page = live.crm.sync_page(integration(), obj, limit=50)  # records validated per object schema
+    ids = live.crm.sync_ids(integration(), obj, limit=50)
+    assert page["object"] == obj and ids["object"] == obj
+    assert not _keys(page) & set(RESTRICTED_FIELDS)
+
+
+# ---- authorization: hidden records and restricted fields -------------------------------------
+
+def test_a_csm_sees_only_their_accounts(live):
+    csm1 = live.as_user("usr_csm1")
+    visible = set()
+    cursor = None
+    while True:
+        page = live.crm.list_accounts(csm1, cursor=cursor, limit=100)
+        visible |= {a["id"] for a in page["items"]}
+        cursor = page.get("next_cursor")
+        if not cursor:
+            break
+    other = _customer_of(live, "usr_csm2")["_id"]
+    assert other not in visible
+    with pytest.raises(CrmNotFound):
+        live.crm.get_account(csm1, other)
+    with pytest.raises(CrmNotFound):
+        live.crm.list_contacts(csm1, other)
+
+
+def test_sync_is_for_the_integration_context_only(live):
+    with pytest.raises(CrmForbidden):
+        live.crm.sync_page(live.as_user("usr_vpcx"), "account")
+
+
+def test_unknown_user_and_bad_credentials_are_refused(live):
+    with pytest.raises(CrmForbidden):
+        live.crm.get_access(Acting("usr_nobody", "nobody@example.com"))
+    bad = HttpCrmClient(live.crm.base_url, "wrong-key", TEST_KEY, kid="live1", http=live.crm._http,
+                        sleep=lambda s: None, max_retries=0)
+    with pytest.raises(CrmUnavailable):
+        bad.get_meta()
+
+
+# ---- writes: refused when invalid or unauthorized ----------------------------------------------
+
+def _csm_body(live, primary="usr_csm2", version=1, **over):
+    return {"primary_csm_id": primary, "backup_csm_id": None, "cs_team": None, "effective_at": "2026-12-09T15:00:00Z",
+            "reason": "Territory rebalance", "assigned_by": "usr_vpcx", "assignment_version": version, **over}
+
+
+def test_crm_refuses_invalid_or_unauthorized_writes(live):
+    acc = _customer_of(live, "usr_csm1")["_id"]
+    with pytest.raises(CrmForbidden):  # a person's context may not project
+        live.crm.put_csm_assignment(live.as_user("usr_vpcx"), acc, _csm_body(live), "key-00000001")
+    with pytest.raises(CrmConflict) as info:  # the CRM still owns assignment
+        live.crm.put_csm_assignment(integration(), acc, _csm_body(live), "key-00000002")
+    assert info.value.code == "not_owner"
+    live.give_csp("csm_assignment", "health")
+    with pytest.raises(CrmRejected):  # not an active CSM
+        live.crm.put_csm_assignment(integration(), acc, _csm_body(live, primary="usr_ae1"), "key-00000003")
+    with pytest.raises(CrmRejected):  # extra field, sent past the client's own check
+        live.crm._request("PUT", f"/accounts/{acc}/csm-assignment", integration(),
+                          body={**_csm_body(live), "arr_usd": 1}, idempotency_key="key-00000004")
+    health = {"score": 80, "status": "Healthy", "crm_status": "Red", "computed_at": "2026-12-09T06:00:00Z",
+              "model_id": "hmd_1", "model_version": 1, "summary_version": 1}
+    with pytest.raises(CrmRejected):  # colour does not follow the mapping
+        live.crm.put_health_summary(integration(), acc, health, "key-00000005")
+    assert live.store.accounts.find_one({"_id": acc})["csm_id"] == "usr_csm1"
+
+
+# ---- write-backs: audited on both sides; versions; CSQL idempotency ---------------------------
+
+def test_csm_assignment_write_back_is_audited_in_both_systems(live, user):
+    live.give_csp("csm_assignment", "health")
+    acc = _customer_of(live, "usr_csm1")["_id"]
+    vp = user("csu_vpcx")
+    entry = outbox.queue_csm_assignment(live.csp_db, vp, acc, "usr_csm2", "Territory rebalance")
+    assert outbox.deliver(live.csp_db, live.crm) == {"sent": 1}
+    assert live.store.accounts.find_one({"_id": acc})["csm_id"] == "usr_csm2"
+    crm_audit = live.store.audit_log.find_one({"action": "csm_assignment_projection", "record_id": acc})
+    assert crm_audit["detail"]["act"]["csp_user_id"] == "csu_vpcx"
+    assert live.csp_db.audit_log.find_one({"action": "csm_assignment_writeback_queued", "record_id": acc})
+    assert live.csp_db.audit_log.find_one({"action": "csm_assignment_writeback_sent", "record_id": acc})
+    # delivering the same entry again (lost response) is a replay, not a second change
+    live.csp_db.crm_outbox.update_one({"_id": entry["_id"]}, {"$set": {"status": "pending",
+                                                                       "next_attempt_at": utcnow()}})
+    assert outbox.deliver(live.csp_db, live.crm) == {"sent": 1}
+    assert live.csp_db.crm_outbox.find_one({"_id": entry["_id"]})["result"]["replayed"] is True
+    assert live.store.audit_log.count_documents({"action": "csm_assignment_projection", "record_id": acc}) == 1
+
+
+def test_health_write_back_is_versioned_and_audited(live, user):
+    live.give_csp("csm_assignment", "health")
+    acc = _customer_of(live, "usr_csm1")["_id"]
+    vp = user("csu_vpcx")
+    old = outbox.queue_health_summary(live.csp_db, vp, acc, 70, "Monitor", utcnow(), "hmd_1", 2)
+    new = outbox.queue_health_summary(live.csp_db, vp, acc, 52, "At Risk", utcnow(), "hmd_1", 2, trend="down")
+    live.csp_db.crm_outbox.update_one({"_id": old["_id"]}, {"$set": {"next_attempt_at": utcnow() + timedelta(hours=1)}})
+    assert outbox.deliver(live.csp_db, live.crm) == {"sent": 1}
+    live.csp_db.crm_outbox.update_one({"_id": old["_id"]}, {"$set": {"next_attempt_at": utcnow()}})
+    assert outbox.deliver(live.csp_db, live.crm) == {"superseded": 1}
+    health = live.store.accounts.find_one({"_id": acc})["health"]
+    assert health["score"] == 52 and health["source"] == "csp"
+    assert live.store.audit_log.find_one({"action": "health_summary_projection", "record_id": acc})
+    assert live.csp_db.audit_log.find_one({"action": "health_summary_writeback_superseded", "record_id": acc})
+    assert new["body"]["summary_version"] == 2
+
+
+def test_csql_creation_is_idempotent(live, user):
+    acc = _customer_of(live, "usr_csm1")["_id"]
+    csql_id = "csq_" + uuid.uuid4().hex[:26].upper()
+    body = {"account_id": acc, "csql_id": csql_id, "name": "Add 50 clinician seats", "expansion_type":
+            "Additional users", "additional_units": 50, "estimated_arr_usd": 30000, "expected_close_date":
+            "2027-03-31", "business_need": "Second hospital site going live", "originator_id": "usr_csm1"}
+    csm = user("csu_csm1")
+    first = outbox.queue_csql(live.csp_db, csm, body)
+    assert outbox.queue_csql(live.csp_db, csm, body)["_id"] == first["_id"]
+    assert outbox.deliver(live.csp_db, live.crm) == {"sent": 1}
+    opp = live.csp_db.crm_outbox.find_one({"_id": first["_id"]})["result"]["opportunity_id"]
+    live.csp_db.crm_outbox.update_one({"_id": first["_id"]}, {"$set": {"status": "pending", "next_attempt_at": utcnow()}})
+    assert outbox.deliver(live.csp_db, live.crm) == {"sent": 1}
+    again = live.csp_db.crm_outbox.find_one({"_id": first["_id"]})["result"]
+    assert again["opportunity_id"] == opp and again["replayed"] is True
+    assert live.store.opportunities.count_documents({"csql_id": csql_id}) == 1
+    assert live.store.audit_log.count_documents({"action": "csql_create"}) == 1
+    with pytest.raises(CrmConflict) as info:  # the same CSQL id with a different body
+        live.crm.create_expansion(integration(), {**body, "estimated_arr_usd": 99})
+    assert info.value.code == "idempotency_mismatch"
+
+
+# ---- events: signed delivery, durable inbox, duplicates -----------------------------------------
+
+def _emit_account_change(live) -> str:
+    csp_events.scan(live.store, now=stamp_now() + csp_events.SETTLE)  # prime the cursors
+    acc = _customer_of(live, "usr_csm1")["_id"]
+    vp = CrmUser.from_doc(live.store.users.find_one({"_id": "usr_vpcx"}))
+    crm_accounts.update_account(live.store, vp, acc, {"website": "https://changed.example"})
+    assert csp_events.scan(live.store, now=stamp_now() + timedelta(seconds=5)) >= 1
+    return acc
+
+
+def _due():
+    return stamp_now() + timedelta(seconds=6)  # past the scan's settle window; inside the CSP's 5-minute check
+
+
+def test_crm_events_reach_the_cache_once(live):
+    acc = _emit_account_change(live)
+    sent = csp_events.deliver_due(live.store, live.settings, post=live.post, now=_due())
+    assert sent["sent"] >= 1 and sent["retry"] == 0 and sent["failed"] == 0
+    ev = live.store.sync_events.find_one({"connector": "csp", "external_id": acc})
+    assert ev["last_status_code"] == 202
+    # at-least-once: the CRM sends it again (it never recorded the 202); the CSP answers 200 duplicate
+    live.store.sync_events.update_one({"_id": ev["_id"]}, {"$set": {"status": "pending"}})
+    again = csp_events.deliver_due(live.store, live.settings, post=live.post, now=_due())
+    assert again["sent"] >= 1
+    assert live.store.sync_events.find_one({"_id": ev["_id"]})["last_status_code"] == 200
+    assert live.csp_db.event_inbox.count_documents({"_id": ev["event_id"]}) == 1
+    out = inbox.run(live.csp_db, live.crm)
+    assert out.get("processed", 0) >= 1 and "dead_letter" not in out and "retry_wait" not in out
+    cached = cache.get(live.csp_db, "account", acc)
+    assert cached["version"] == live.store.accounts.find_one({"_id": acc})["version"]
+    assert cached["record"]["website"] == "https://changed.example"
+    assert inbox.run(live.csp_db, live.crm) == {}
+
+
+def test_tampered_or_stale_crm_event_is_refused(live):
+    _emit_account_change(live)
+    ev = live.store.sync_events.find_one({"connector": "csp", "status": "pending"})
+    body = json.dumps(ev["payload"], separators=(",", ":")).encode()
+    now = int(_due().timestamp())
+    headers = csp_events.signed_headers(live.settings, ev["event_id"], body, now)
+    tampered = body.replace(b'"version":', b'"version":1', 1)
+    assert live.csp.post("/integrations/crm/events", content=tampered, headers=headers).status_code == 401
+    stale = csp_events.signed_headers(live.settings, ev["event_id"], body, now - 600)
+    assert live.csp.post("/integrations/crm/events", content=body, headers=stale).status_code == 401
+    assert live.csp_db.event_inbox.count_documents({}) == 0
+
+
+# ---- batch sync: resume after failure, reconcile ------------------------------------------------
+
+class FailingAfter:
+    def __init__(self, real, ok):
+        self.real, self.ok, self.calls = real, ok, 0
+
+    def sync_page(self, *a, **kw):
+        self.calls += 1
+        if self.calls > self.ok:
+            raise CrmUnavailable("CRM went away")
+        return self.real.sync_page(*a, **kw)
+
+
+def test_batch_sync_resumes_after_failure_and_reconciles_clean(live, monkeypatch):
+    monkeypatch.setattr(sync, "PAGE_SIZE", 7)
+    first = sync.sync_object(live.csp_db, FailingAfter(live.crm, ok=2), "account")
+    assert first["status"] == "failed" and first["items"] == 14
+    cp = live.csp_db.sync_checkpoints.find_one({"_id": "account"})
+    assert cp["cursor"] and cp["lease_owner"] is None
+    second = sync.sync_object(live.csp_db, live.crm, "account")
+    assert second["status"] == "succeeded" and second["resumed_from_cursor"] is True
+    crm_ids, cursor = set(), None
+    while True:
+        page = live.crm.sync_ids(integration(), "account", cursor=cursor)
+        crm_ids |= {i["id"] for i in page["items"]}
+        cursor = page.get("next_cursor")
+        if not cursor:
+            break
+    cached = {d["_id"] for d in live.csp_db.crm_accounts.find({"deleted": False})}
+    assert cached == crm_ids
+    rec = sync.reconcile_object(live.csp_db, live.crm, "account")
+    assert rec["reconcile"]["drift_pct"] == 0
+    assert not live.csp_db.integration_alerts.find_one()
+
+
+def test_fake_crm_publishes_this_exact_contract():
+    here = Path(__file__).resolve().parents[1] / "contracts"
+    there = CRM_SRC.parent / "contracts" / "csp-service-api"
+    def text(path):  # read_text normalizes line endings, which may differ by checkout; content may not
+        return path.read_text(encoding="utf-8")
+    assert text(there / "openapi.yaml") == text(here / "crm-api" / "openapi.yaml")
+    assert text(there / "crm-change-event.schema.json") == text(here / "events" / "crm-change-event.schema.json")

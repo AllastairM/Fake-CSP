@@ -17,7 +17,8 @@ from datetime import datetime, timezone
 REQUEST_ID: ContextVar[str | None] = ContextVar("csp_request_id", default=None)
 _VALID_ID = re.compile(r"^[A-Za-z0-9._-]{8,64}$")
 # Extra keys allowed onto a log line; anything else passed as `extra` is dropped.
-ALLOWED_FIELDS = ("method", "path", "status", "duration_ms", "user_id", "event", "crm_mode", "env", "error")
+ALLOWED_FIELDS = ("method", "path", "status", "duration_ms", "user_id", "event", "crm_mode", "env", "error",
+                  "code", "schema", "problems", "object", "run_id", "count", "event_id")
 
 
 def new_request_id(incoming: str | None = None) -> str:

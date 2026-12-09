@@ -13,6 +13,8 @@ from csp.crm_client import (
 from csp.crm_client.fake import FakeCrmClient
 from csp.crm_client.http import HttpCrmClient
 
+from .conftest import TEST_SIGNING_KEY
+
 crm = FakeCrmClient()
 EMAILS = {u["id"]: u["email"] for u in crm._data["users"]}
 
@@ -119,13 +121,16 @@ def test_restricted_fields_are_stripped_even_if_present():
     assert not RESTRICTED_FIELDS & set(c.list_users(integration())[0])
 
 
-def test_http_client_is_a_stub_until_the_crm_api_exists():
-    c = HttpCrmClient("http://localhost:8000", "key", "pem")
+def test_http_client_without_a_reachable_crm_is_unavailable():
+    c = HttpCrmClient("http://127.0.0.1:9/api/service/v1", "key", TEST_SIGNING_KEY, max_retries=0)
     assert c.status()["ok"] is False
     for call in (c.list_accounts, c.get_access, c.list_users):
         with pytest.raises(CrmUnavailable):
             call(as_user("usr_csm1"))
     assert not hasattr(c, "headers")  # no plain acting-user header is ever built
+    bad_key = HttpCrmClient("http://127.0.0.1:9/api/service/v1", "key", "not-a-key", max_retries=0)
+    with pytest.raises(CrmUnavailable):
+        bad_key.list_accounts(as_user("usr_csm1"))
 
 
 # ---- pages ---------------------------------------------------------------------------
@@ -159,9 +164,9 @@ def test_http_mode_shows_crm_unavailable(app_factory, db):
 
     from .conftest import csrf_of
     db.users.update_one({"_id": "csu_csm1"}, {"$set": {"crm_user_id": "usr_csm1"}})  # linked at an earlier sign-in
-    c = TestClient(app_factory(crm_mode="http", crm_base_url="http://localhost:8000", crm_service_key="k",
-                               crm_assertion_key="pem"))
+    c = TestClient(app_factory(crm_mode="http", crm_base_url="http://127.0.0.1:9/api/service/v1", crm_service_key="k",
+                               crm_assertion_key=TEST_SIGNING_KEY))
     c.post("/auth/dev", data={"csrf_token": csrf_of(c), "user_id": "csu_csm1"})
     assert c.get("/accounts").status_code == 503
-    assert "not available yet" in c.get("/").text
+    assert "cannot be reached" in c.get("/").text
     assert db.users.find_one({"_id": "csu_csm1"})["crm_user_id"] == "usr_csm1"  # the CRM outage kept the link
