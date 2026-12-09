@@ -13,6 +13,16 @@ A Customer Success Platform that connects to [Fake-CRM](https://github.com/Allas
 | 4 | Health, success plans, playbooks, CSM cockpit, health write-back | Not started |
 | 5 | Demo deploy of both apps with a persistent database | Not started |
 
+## Product documentation
+
+- [Product Requirements Document (PRD v1.0)](docs/PRD.md)
+- [Claude Code Implementation Guide](docs/CLAUDE_CODE_IMPLEMENTATION_GUIDE.md)
+- [Phase 0 Architecture Audit](docs/phase-0/)
+
+The PRD defines product scope and requirements. The implementation guide defines the phased development sequence and acceptance gates.
+
+> The phase table above follows the Phase 0 plan. The implementation guide numbers phases differently: this skeleton matches the guide's **Phase 2** (application foundation), and the guide's Phase 1 (architecture and data contracts, documents only) is not complete yet. See `docs/DECISIONS.md`.
+
 ## Run it locally
 
 Requires Python 3.12 or later.

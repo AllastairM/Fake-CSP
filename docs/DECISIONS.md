@@ -21,7 +21,7 @@ Architecture decisions approved in Phase 0 are in [phase-0/CSP_REPOSITORY_STRATE
 
 ## Open items
 - **CSP-D-014 follow-ups:** which account fields the CSP may edit (an allow-list), a `PATCH /accounts/{id}` endpoint in the contract limited to those fields, and the CRM applying its own write rules (CRM `WRITE_ROLES`) as the acting user. Until then the CSP builds no account edit.
-- **Q8:** the "Fake CSP – Claude Code Implementation Guide" is still missing. Phase names and document names may change once it is shared.
+- **Q8, phase numbering:** the implementation guide (`docs/CLAUDE_CODE_IMPLEMENTATION_GUIDE.md`) and the PRD (`docs/PRD.md`) reached main after this skeleton was built. In the guide, Phase 1 is architecture and data contracts (the documents under `docs/phase-1/`, no feature code) and Phase 2 is the application foundation, which this skeleton covers. The guide's Phase 1 documents have not been written yet, and this work has not been checked against the PRD. CSP-D-014 (account write) also needs checking against guide rule 8 (the CRM owns accounts).
 - How the CSP identifies itself to the CRM in phase 2: a static service token (as drafted), or OAuth client credentials.
 - Whether `support` and `sales` roles keep read access to CSP health once the CSP owns it.
 - Mapping CRM roles to CSP roles automatically from `GET /users`, instead of seeding.
