@@ -1,0 +1,100 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://fake-csp.example/contracts/events/crm-change-event.schema.json",
+  "title": "CRM change event (CRM -> CSP), schema version 1.0",
+  "description": "DRAFT for Phase 1 review. Sent by Fake-CRM when a record the CSP depends on changes. The event carries a reference and version only, never field values: the CSP re-reads the record through the service API as the integration user. Delivery is at-least-once and may be out of order; the CSP deduplicates on `id` and ignores versions it already has. Signing and delivery rules are in docs/phase-1/WEBHOOK_EVENT_CONTRACTS.md.",
+  "type": "object",
+  "required": ["id", "type", "occurred_at", "source", "schema_version", "record", "data_region"],
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^evt_[0-9A-HJKMNP-TV-Z]{26}$",
+      "description": "evt_ followed by a ULID. The CSP's idempotency key"
+    },
+    "type": {
+      "enum": [
+        "account.created",
+        "account.updated",
+        "account.archived",
+        "account.hierarchy_changed",
+        "account.owners_changed",
+        "contact.created",
+        "contact.updated",
+        "contact.archived",
+        "product.updated",
+        "contract.updated",
+        "subscription.updated",
+        "renewal.updated",
+        "arr_movement.created",
+        "opportunity.updated",
+        "usage.updated",
+        "support_summary.updated",
+        "onboarding.updated",
+        "user.updated",
+        "access.changed"
+      ]
+    },
+    "occurred_at": {"type": "string", "format": "date-time"},
+    "source": {"const": "fake-crm"},
+    "schema_version": {"type": "string", "pattern": "^1\\.[0-9]+$"},
+    "record": {
+      "type": "object",
+      "required": ["object", "id", "account_id", "version"],
+      "additionalProperties": false,
+      "properties": {
+        "object": {
+          "enum": ["account", "contact", "product", "contract", "subscription", "renewal", "arr_movement", "opportunity", "usage_summary", "support_summary", "onboarding_project", "user"]
+        },
+        "id": {"type": "string", "minLength": 1, "maxLength": 64},
+        "account_id": {
+          "type": ["string", "null"],
+          "pattern": "^acc_",
+          "description": "Owning account, so the CSP can route without a lookup. Null for products and users."
+        },
+        "version": {"type": "integer", "minimum": 1, "description": "The record's version after the change, for ordering"}
+      }
+    },
+    "changed_fields": {
+      "type": "array",
+      "items": {"type": "string", "pattern": "^[a-z][a-z0-9_.]*$"},
+      "maxItems": 100,
+      "description": "Field names only, never values"
+    },
+    "data_region": {
+      "enum": ["us-east-1", "eu-west-1", null],
+      "description": "The account's data region. Null for products and users."
+    },
+    "synthetic": {"type": "boolean"}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"record": {"properties": {"object": {"enum": ["product", "user"]}}}}},
+      "then": {"properties": {"record": {"properties": {"account_id": {"type": "null"}}}, "data_region": {"type": "null"}}},
+      "else": {"properties": {"record": {"properties": {"account_id": {"type": "string"}}}, "data_region": {"type": "string"}}}
+    }
+  ],
+  "examples": [
+    {
+      "id": "evt_01JF3Q8T6M2Y9W4K7B5N1C0D2E",
+      "type": "subscription.updated",
+      "occurred_at": "2026-12-09T14:05:00Z",
+      "source": "fake-crm",
+      "schema_version": "1.0",
+      "record": {"object": "subscription", "id": "sub_00042", "account_id": "acc_00007", "version": 12},
+      "changed_fields": ["quantity", "arr_usd"],
+      "data_region": "us-east-1",
+      "synthetic": true
+    },
+    {
+      "id": "evt_01JF3QA0000000000000000000",
+      "type": "user.updated",
+      "occurred_at": "2026-12-09T14:06:00Z",
+      "source": "fake-crm",
+      "schema_version": "1.0",
+      "record": {"object": "user", "id": "usr_csm2", "account_id": null, "version": 7},
+      "data_region": null,
+      "synthetic": true
+    }
+  ]
+}
