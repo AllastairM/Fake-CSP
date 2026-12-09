@@ -1,0 +1,843 @@
+openapi: 3.1.0
+info:
+  title: Fake-CRM service API for Fake-CSP
+  version: 1.0.0-draft
+  summary: "What the CSP needs from the CRM. DRAFT: not implemented in Fake-CRM yet (guide Phase 3)."
+  description: |
+    Status: **draft for Phase 1 review.** Fake-CRM implements this in guide Phase 3 through
+    its own pull requests. Rules that shapes cannot express are in
+    `docs/phase-1/CRM_API_CONTRACT.md`; read that first.
+
+    * **Two credentials on every call:** a per-integration service key
+      (`Authorization: Bearer`) and a signed acting-user assertion (`X-CSP-Assertion`,
+      EdDSA JWT, 60-second life, single use, bound to method and path). The CRM applies
+      the asserted user's own record scope and field redaction. Plain user-id headers are
+      not accepted (PRD 14.3).
+    * **Restricted classes are never part of this contract:** PHI, support content,
+      engineering notes, call content, quota. A contract test fails if a schema gains one.
+    * **Commercial fields** are `null` and listed in `redacted_fields` when the acting
+      user may not read them.
+    * **Only three writes:** CSM assignment projection, health summary projection, CSQL
+      expansion opportunity (PRD 14.2). All need `Idempotency-Key`.
+    * **Versioning:** breaking changes get `/api/service/v2`.
+servers:
+  - url: https://fake-crm.example/api/service/v1
+    description: Placeholder; the CSP sets CRM_BASE_URL
+security:
+  - serviceKey: []
+    cspAssertion: []
+tags:
+  - {name: meta}
+  - {name: access}
+  - {name: accounts}
+  - {name: commercial}
+  - {name: signals}
+  - {name: directory}
+  - {name: sync}
+  - {name: projections}
+paths:
+  /meta:
+    get:
+      tags: [meta]
+      operationId: getMeta
+      summary: Contract version, server time and ownership flags
+      parameters: [{$ref: "#/components/parameters/RequestId"}]
+      responses:
+        "200": {description: Meta, content: {application/json: {schema: {$ref: "#/components/schemas/Meta"}}}}
+        "401": {$ref: "#/components/responses/Error"}
+  /me/access:
+    get:
+      tags: [access]
+      operationId: getAccessGrant
+      summary: The acting user's access grant (visible accounts and readable field classes)
+      description: Context `user` only. The CSP enforces this grant on its cache for 15 minutes at most.
+      parameters: [{$ref: "#/components/parameters/RequestId"}]
+      responses:
+        "200": {description: Grant, content: {application/json: {schema: {$ref: "#/components/schemas/AccessGrant"}}}}
+        "401": {$ref: "#/components/responses/Error"}
+  /accounts:
+    get:
+      tags: [accounts]
+      operationId: listAccounts
+      summary: Accounts the acting user may see
+      parameters:
+        - {name: q, in: query, schema: {type: string, maxLength: 100}, description: Name contains (case-insensitive)}
+        - {name: account_type, in: query, schema: {$ref: "#/components/schemas/AccountType"}}
+        - $ref: "#/components/parameters/UpdatedSince"
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/RequestId"
+      responses:
+        "200": {description: One page, content: {application/json: {schema: {$ref: "#/components/schemas/AccountPage"}}}}
+        "401": {$ref: "#/components/responses/Error"}
+        "429": {$ref: "#/components/responses/Error"}
+  /accounts/{account_id}:
+    get:
+      tags: [accounts]
+      operationId: getAccount
+      parameters: [{$ref: "#/components/parameters/AccountId"}, {$ref: "#/components/parameters/RequestId"}]
+      responses:
+        "200": {description: The account, content: {application/json: {schema: {$ref: "#/components/schemas/Account"}}}}
+        "401": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /accounts/{account_id}/hierarchy:
+    get:
+      tags: [accounts]
+      operationId: getAccountHierarchy
+      parameters: [{$ref: "#/components/parameters/AccountId"}, {$ref: "#/components/parameters/RequestId"}]
+      responses:
+        "200": {description: Links where this account is parent or child, content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/HierarchyEdge"}}}}}
+        "404": {$ref: "#/components/responses/Error"}
+  /accounts/{account_id}/contacts:
+    get:
+      tags: [accounts]
+      operationId: listAccountContacts
+      parameters: [{$ref: "#/components/parameters/AccountId"}, {$ref: "#/components/parameters/RequestId"}]
+      responses:
+        "200": {description: Contacts linked to the account, content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/Contact"}}}}}
+        "404": {$ref: "#/components/responses/Error"}
+  /accounts/{account_id}/subscriptions:
+    get:
+      tags: [commercial]
+      operationId: listAccountSubscriptions
+      parameters: [{$ref: "#/components/parameters/AccountId"}, {$ref: "#/components/parameters/RequestId"}]
+      responses:
+        "200": {description: Subscriptions, content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/Subscription"}}}}}
+        "404": {$ref: "#/components/responses/Error"}
+  /accounts/{account_id}/contracts:
+    get:
+      tags: [commercial]
+      operationId: listAccountContracts
+      parameters: [{$ref: "#/components/parameters/AccountId"}, {$ref: "#/components/parameters/RequestId"}]
+      responses:
+        "200": {description: Contracts (no document content), content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/Contract"}}}}}
+        "404": {$ref: "#/components/responses/Error"}
+  /accounts/{account_id}/renewals:
+    get:
+      tags: [commercial]
+      operationId: listAccountRenewals
+      parameters: [{$ref: "#/components/parameters/AccountId"}, {$ref: "#/components/parameters/RequestId"}]
+      responses:
+        "200": {description: CRM commercial renewals (read-only in the CSP), content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/Renewal"}}}}}
+        "404": {$ref: "#/components/responses/Error"}
+  /accounts/{account_id}/arr-movements:
+    get:
+      tags: [commercial]
+      operationId: listAccountArrMovements
+      parameters:
+        - $ref: "#/components/parameters/AccountId"
+        - {name: from, in: query, schema: {$ref: "#/components/schemas/DateValue"}}
+        - {name: to, in: query, schema: {$ref: "#/components/schemas/DateValue"}}
+        - $ref: "#/components/parameters/RequestId"
+      responses:
+        "200": {description: ARR movement ledger, content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/ArrMovement"}}}}}
+        "404": {$ref: "#/components/responses/Error"}
+  /accounts/{account_id}/usage:
+    get:
+      tags: [signals]
+      operationId: getAccountUsage
+      parameters: [{$ref: "#/components/parameters/AccountId"}, {$ref: "#/components/parameters/RequestId"}]
+      responses:
+        "200": {description: Usage summary, content: {application/json: {schema: {$ref: "#/components/schemas/UsageSummary"}}}}
+        "404": {$ref: "#/components/responses/Error"}
+  /accounts/{account_id}/support-summary:
+    get:
+      tags: [signals]
+      operationId: getAccountSupportSummary
+      description: Counts and timings computed by the CRM. Ticket text never leaves the CRM.
+      parameters: [{$ref: "#/components/parameters/AccountId"}, {$ref: "#/components/parameters/RequestId"}]
+      responses:
+        "200": {description: Support summary, content: {application/json: {schema: {$ref: "#/components/schemas/SupportSummary"}}}}
+        "404": {$ref: "#/components/responses/Error"}
+  /accounts/{account_id}/onboarding:
+    get:
+      tags: [signals]
+      operationId: listAccountOnboarding
+      parameters: [{$ref: "#/components/parameters/AccountId"}, {$ref: "#/components/parameters/RequestId"}]
+      responses:
+        "200": {description: Onboarding projects (status and dates only), content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/OnboardingProject"}}}}}
+        "404": {$ref: "#/components/responses/Error"}
+  /products:
+    get:
+      tags: [directory]
+      operationId: listProducts
+      parameters: [{$ref: "#/components/parameters/RequestId"}]
+      responses:
+        "200": {description: Product catalogue, content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/Product"}}}}}
+  /users:
+    get:
+      tags: [directory]
+      operationId: listUsers
+      summary: CRM users, for matching CSP users by email. Context `integration` only
+      parameters: [{$ref: "#/components/parameters/RequestId"}]
+      responses:
+        "200": {description: Active and inactive CRM users, content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/User"}}}}}
+        "403": {$ref: "#/components/responses/Error"}
+  /sync/{object}:
+    get:
+      tags: [sync]
+      operationId: syncObject
+      summary: Batch page ordered by (updated_at, id), with tombstones. Context `integration` only
+      parameters:
+        - $ref: "#/components/parameters/SyncObject"
+        - $ref: "#/components/parameters/UpdatedSince"
+        - $ref: "#/components/parameters/Cursor"
+        - {name: ids, in: query, schema: {type: string}, description: Comma-separated ids (up to 100), for reconciliation fetches}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 500, default: 200}}
+        - $ref: "#/components/parameters/RequestId"
+      responses:
+        "200": {description: One page, content: {application/json: {schema: {$ref: "#/components/schemas/SyncPage"}}}}
+        "403": {$ref: "#/components/responses/Error"}
+        "410": {$ref: "#/components/responses/Error"}
+        "429": {$ref: "#/components/responses/Error"}
+  /sync/{object}/ids:
+    get:
+      tags: [sync]
+      operationId: syncObjectIds
+      summary: Every (id, version) pair, for reconciliation. Context `integration` only
+      parameters:
+        - $ref: "#/components/parameters/SyncObject"
+        - $ref: "#/components/parameters/Cursor"
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 5000, default: 1000}}
+        - $ref: "#/components/parameters/RequestId"
+      responses:
+        "200": {description: One page of ids, content: {application/json: {schema: {$ref: "#/components/schemas/SyncIdsPage"}}}}
+        "403": {$ref: "#/components/responses/Error"}
+  /accounts/{account_id}/csm-assignment:
+    put:
+      tags: [projections]
+      operationId: putCsmAssignment
+      summary: Project the CSP-owned CSM assignment (PRD 5.2). Context `integration`
+      parameters:
+        - $ref: "#/components/parameters/AccountId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/RequestId"
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: "#/components/schemas/CsmAssignmentWrite"}}}
+      responses:
+        "200": {description: Stored (or already stored with this key), content: {application/json: {schema: {$ref: "#/components/schemas/ProjectionResult"}}}}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "415": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
+  /accounts/{account_id}/health-summary:
+    put:
+      tags: [projections]
+      operationId: putHealthSummary
+      summary: Project the CSP's current health as a read-only summary (PRD 14.2). Context `integration`
+      parameters:
+        - $ref: "#/components/parameters/AccountId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/RequestId"
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: "#/components/schemas/HealthSummaryWrite"}}}
+      responses:
+        "200": {description: Stored, content: {application/json: {schema: {$ref: "#/components/schemas/ProjectionResult"}}}}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "415": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
+  /opportunities/expansion:
+    post:
+      tags: [projections]
+      operationId: createExpansionOpportunity
+      summary: Create one standard Expansion opportunity and a CSQL lead from a CSP CSQL (PRD 9.7). Context `integration`
+      description: "`Idempotency-Key` must equal `csql_id`. A repeat returns 200 with the same opportunity."
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/RequestId"
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: "#/components/schemas/ExpansionOpportunityCreate"}}}
+      responses:
+        "201": {description: Created, content: {application/json: {schema: {$ref: "#/components/schemas/ExpansionOpportunityResult"}}}}
+        "200": {description: Already created with this key, content: {application/json: {schema: {$ref: "#/components/schemas/ExpansionOpportunityResult"}}}}
+        "403": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "415": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
+components:
+  securitySchemes:
+    serviceKey:
+      type: http
+      scheme: bearer
+      description: Per-integration service key. The CRM stores only its hash; two keys may be active during rotation.
+    cspAssertion:
+      type: apiKey
+      in: header
+      name: X-CSP-Assertion
+      description: |
+        Compact JWS, `alg: EdDSA`, header `kid`. Claims: `iss` (fake-csp), `aud`
+        (fake-crm-service-api), `sub` (CRM user id), `email`, `ctx` (user | integration),
+        optional `act` {csp_user_id, crm_user_id}, `iat`, `exp` (≤ iat + 60 s), `jti`
+        (single use), `htm` and `htu` (request method and path).
+  parameters:
+    AccountId:
+      name: account_id
+      in: path
+      required: true
+      schema: {type: string, pattern: "^acc_[A-Za-z0-9_]+$"}
+    UpdatedSince:
+      name: updated_since
+      in: query
+      schema: {type: string, format: date-time}
+      description: Inclusive. First page only; later pages use cursor.
+    Cursor:
+      name: cursor
+      in: query
+      schema: {type: string, maxLength: 512}
+    Limit:
+      name: limit
+      in: query
+      schema: {type: integer, minimum: 1, maximum: 200, default: 50}
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: {type: string, minLength: 8, maxLength: 128}
+    RequestId:
+      name: X-Request-Id
+      in: header
+      schema: {type: string, maxLength: 64}
+    SyncObject:
+      name: object
+      in: path
+      required: true
+      schema: {$ref: "#/components/schemas/SyncObjectName"}
+  responses:
+    Error:
+      description: Error
+      content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+  schemas:
+    Error:
+      type: object
+      required: [code, detail]
+      additionalProperties: false
+      properties:
+        code: {type: string, examples: [assertion_expired, version_conflict, idempotency_mismatch]}
+        detail: {type: string}
+        errors: {type: array, items: {type: string}}
+        request_id: {type: [string, "null"]}
+        current_version: {type: [integer, "null"], description: On 409 version conflicts}
+    DateValue:
+      type: string
+      pattern: "^\\d{4}-\\d{2}-\\d{2}$"
+    Date:
+      type: [string, "null"]
+      pattern: "^\\d{4}-\\d{2}-\\d{2}$"
+    DateTime:
+      type: string
+      format: date-time
+    Money:
+      type: [number, "null"]
+      description: USD. Null when unknown or redacted for the acting user.
+    Version:
+      type: integer
+      minimum: 1
+      description: Increases on every change to the record
+    DataRegion:
+      enum: [us-east-1, eu-west-1]
+    AccountType:
+      enum: [Prospect, Customer, Former Customer, Partner, Other]
+    FieldClass:
+      enum: [COMMERCIAL]
+      description: CRM field classes the CSP can ever receive. Restricted classes are deliberately absent.
+    SyncObjectName:
+      enum: [account, hierarchy_edge, contact, product, contract, subscription, renewal, arr_movement, opportunity, usage_summary, support_summary, onboarding_project, user, health_history, success_plan, risk_play]
+      description: The last three are migration-only (read once at cutover).
+    Meta:
+      type: object
+      required: [contract_version, server_time, ownership]
+      additionalProperties: false
+      properties:
+        contract_version: {type: string, examples: [1.0.0]}
+        server_time: {$ref: "#/components/schemas/DateTime"}
+        ownership:
+          type: object
+          description: Which system owns each capability that moves to the CSP
+          additionalProperties: false
+          properties:
+            csm_assignment: {enum: [crm, csp]}
+            health: {enum: [crm, csp]}
+            success_plans: {enum: [crm, csp]}
+            risk_plays: {enum: [crm, csp]}
+    AccessGrant:
+      type: object
+      required: [crm_user_id, crm_role, account_scope, account_ids, field_classes, etag, expires_at]
+      additionalProperties: false
+      properties:
+        crm_user_id: {type: string, pattern: "^usr_"}
+        crm_role: {type: string}
+        account_scope: {enum: [all, assigned, none]}
+        account_ids:
+          type: array
+          items: {type: string, pattern: "^acc_"}
+          description: Visible account ids when account_scope is assigned. Empty when it is all (every account the integration user can see) or none.
+        field_classes: {type: array, items: {$ref: "#/components/schemas/FieldClass"}}
+        etag: {type: string}
+        expires_at: {$ref: "#/components/schemas/DateTime"}
+    CsAssignment:
+      type: object
+      description: Read-only projection of the CSP-owned assignment, as stored by the CRM
+      additionalProperties: false
+      properties:
+        primary_csm_id: {type: [string, "null"]}
+        backup_csm_id: {type: [string, "null"]}
+        cs_team: {type: [string, "null"]}
+        effective_at: {type: [string, "null"], format: date-time}
+        assignment_version: {type: [integer, "null"]}
+    HealthSummary:
+      type: object
+      required: [score, crm_status, computed_at, source]
+      additionalProperties: false
+      properties:
+        score: {type: integer, minimum: 0, maximum: 100}
+        status: {enum: [Healthy, Monitor, At Risk, Critical, null], description: Null while the CRM still computes health}
+        crm_status: {enum: [Green, Yellow, Red]}
+        trend: {enum: [up, down, flat, null]}
+        computed_at: {$ref: "#/components/schemas/DateTime"}
+        source: {enum: [crm, csp]}
+        model_id: {type: [string, "null"]}
+        model_version: {type: [integer, "null"]}
+        csp_url: {type: [string, "null"], format: uri}
+    Account:
+      type: object
+      required: [id, display_name, account_type, data_region, version, updated_at, redacted_fields]
+      additionalProperties: false
+      properties:
+        id: {type: string, pattern: "^acc_"}
+        display_name: {type: string}
+        legal_name: {type: [string, "null"]}
+        account_type: {$ref: "#/components/schemas/AccountType"}
+        lifecycle_stage: {type: [string, "null"]}
+        status: {type: [string, "null"]}
+        industry: {type: [string, "null"]}
+        sub_industry: {type: [string, "null"]}
+        employee_band: {type: [string, "null"]}
+        region: {type: [string, "null"]}
+        hq_country: {type: [string, "null"]}
+        data_region: {$ref: "#/components/schemas/DataRegion"}
+        domain: {type: [string, "null"]}
+        website: {type: [string, "null"]}
+        org_role: {type: [string, "null"]}
+        parent_id: {type: [string, "null"], description: Current parent when this is a child site}
+        owner_id: {type: [string, "null"]}
+        ae_id: {type: [string, "null"]}
+        sdr_id: {type: [string, "null"]}
+        csm_id: {type: [string, "null"], description: Projected from the CSP once csm_assignment ownership is csp}
+        onboarding_owner_id: {type: [string, "null"]}
+        cs_assignment:
+          oneOf: [{type: "null"}, {$ref: "#/components/schemas/CsAssignment"}]
+        customer_since: {$ref: "#/components/schemas/Date"}
+        go_live_date: {$ref: "#/components/schemas/Date"}
+        churned_at: {$ref: "#/components/schemas/Date"}
+        arr_usd: {$ref: "#/components/schemas/Money"}
+        billing_status: {type: [string, "null"]}
+        health:
+          oneOf: [{type: "null"}, {$ref: "#/components/schemas/HealthSummary"}]
+        external_ids:
+          type: object
+          additionalProperties: {type: string}
+          description: Keys in other systems. The CSP's id appears under "csp".
+        version: {$ref: "#/components/schemas/Version"}
+        updated_at: {$ref: "#/components/schemas/DateTime"}
+        redacted_fields: {type: array, items: {type: string}}
+        synthetic: {type: boolean}
+      examples:
+        - id: acc_00007
+          display_name: Example Health Network
+          account_type: Customer
+          lifecycle_stage: Adoption
+          industry: Healthcare
+          region: US
+          data_region: us-east-1
+          parent_id: null
+          csm_id: usr_csm1
+          arr_usd: null
+          billing_status: null
+          health: {score: 54, status: At Risk, crm_status: Red, trend: down, computed_at: "2026-12-09T06:00:00Z", source: csp}
+          external_ids: {csp: acc_00007}
+          version: 31
+          updated_at: "2026-12-09T13:50:12Z"
+          redacted_fields: [arr_usd, billing_status]
+          synthetic: true
+    AccountPage:
+      type: object
+      required: [items, next_cursor]
+      additionalProperties: false
+      properties:
+        items: {type: array, items: {$ref: "#/components/schemas/Account"}}
+        next_cursor: {type: [string, "null"]}
+        total: {type: integer, minimum: 0}
+    HierarchyEdge:
+      type: object
+      required: [id, parent_id, child_id, type, version, updated_at]
+      additionalProperties: false
+      properties:
+        id: {type: string}
+        parent_id: {type: string, pattern: "^acc_"}
+        child_id: {type: string, pattern: "^acc_"}
+        type: {enum: [Subsidiary, Site, Division, Office, Sponsor-Site]}
+        effective_from: {$ref: "#/components/schemas/Date"}
+        effective_to: {$ref: "#/components/schemas/Date"}
+        version: {$ref: "#/components/schemas/Version"}
+        updated_at: {$ref: "#/components/schemas/DateTime"}
+    ContactAccountLink:
+      type: object
+      required: [account_id, is_primary]
+      additionalProperties: false
+      properties:
+        account_id: {type: string, pattern: "^acc_"}
+        stakeholder_role: {type: [string, "null"]}
+        is_primary: {type: boolean}
+    Contact:
+      type: object
+      required: [id, first_name, last_name, accounts, version, updated_at]
+      additionalProperties: false
+      properties:
+        id: {type: string, pattern: "^con_"}
+        first_name: {type: string}
+        last_name: {type: string}
+        title: {type: [string, "null"]}
+        email: {type: [string, "null"]}
+        phone: {type: [string, "null"]}
+        accounts: {type: array, items: {$ref: "#/components/schemas/ContactAccountLink"}}
+        version: {$ref: "#/components/schemas/Version"}
+        updated_at: {$ref: "#/components/schemas/DateTime"}
+        synthetic: {type: boolean}
+    Product:
+      type: object
+      required: [id, name, status, version, updated_at]
+      additionalProperties: false
+      properties:
+        id: {type: string, pattern: "^prd_"}
+        name: {type: string}
+        category: {type: [string, "null"]}
+        description: {type: [string, "null"]}
+        status: {type: string}
+        owner_id: {type: [string, "null"]}
+        version: {$ref: "#/components/schemas/Version"}
+        updated_at: {$ref: "#/components/schemas/DateTime"}
+    Contract:
+      type: object
+      required: [id, account_id, status, version, updated_at, redacted_fields]
+      additionalProperties: false
+      properties:
+        id: {type: string, pattern: "^ctr_"}
+        account_id: {type: string, pattern: "^acc_"}
+        name: {type: [string, "null"]}
+        status: {type: string}
+        start_date: {$ref: "#/components/schemas/Date"}
+        end_date: {$ref: "#/components/schemas/Date"}
+        term_months: {type: [integer, "null"]}
+        arr_usd: {$ref: "#/components/schemas/Money"}
+        total_value_usd: {$ref: "#/components/schemas/Money"}
+        currency: {type: [string, "null"], pattern: "^[A-Z]{3}$"}
+        auto_renew: {type: [boolean, "null"]}
+        version: {$ref: "#/components/schemas/Version"}
+        updated_at: {$ref: "#/components/schemas/DateTime"}
+        redacted_fields: {type: array, items: {type: string}}
+    Subscription:
+      type: object
+      required: [id, account_id, product_id, status, version, updated_at, redacted_fields]
+      additionalProperties: false
+      properties:
+        id: {type: string, pattern: "^sub_"}
+        account_id: {type: string, pattern: "^acc_"}
+        contract_id: {type: [string, "null"]}
+        product_id: {type: string}
+        product_name: {type: [string, "null"]}
+        site_id: {type: [string, "null"]}
+        quantity: {type: [integer, "null"]}
+        arr_usd: {$ref: "#/components/schemas/Money"}
+        start_date: {$ref: "#/components/schemas/Date"}
+        end_date: {$ref: "#/components/schemas/Date"}
+        status: {type: string}
+        version: {$ref: "#/components/schemas/Version"}
+        updated_at: {$ref: "#/components/schemas/DateTime"}
+        redacted_fields: {type: array, items: {type: string}}
+        synthetic: {type: boolean}
+    Renewal:
+      type: object
+      required: [id, account_id, contract_id, renewal_date, outcome, version, updated_at, redacted_fields]
+      additionalProperties: false
+      properties:
+        id: {type: string, pattern: "^ren_"}
+        account_id: {type: string, pattern: "^acc_"}
+        contract_id: {type: string}
+        owner_id: {type: [string, "null"]}
+        renewal_date: {$ref: "#/components/schemas/Date"}
+        current_arr_usd: {$ref: "#/components/schemas/Money"}
+        expected_arr_usd: {$ref: "#/components/schemas/Money"}
+        renewal_arr_usd: {$ref: "#/components/schemas/Money"}
+        forecast_confidence: {enum: [High, Medium, Low, null]}
+        outcome: {enum: [Open, Renewed, Contracted, Churned, Delayed]}
+        outcome_reason: {type: [string, "null"]}
+        version: {$ref: "#/components/schemas/Version"}
+        updated_at: {$ref: "#/components/schemas/DateTime"}
+        redacted_fields: {type: array, items: {type: string}}
+        synthetic: {type: boolean}
+    ArrMovement:
+      type: object
+      required: [id, account_id, type, date, version, updated_at, redacted_fields]
+      additionalProperties: false
+      properties:
+        id: {type: string, pattern: "^arm_"}
+        account_id: {type: string, pattern: "^acc_"}
+        type: {enum: [new, expansion, contraction, churn]}
+        arr_usd: {$ref: "#/components/schemas/Money"}
+        currency: {type: [string, "null"], pattern: "^[A-Z]{3}$"}
+        amount: {type: [number, "null"], description: Amount in source currency}
+        fx_rate: {type: [number, "null"]}
+        fx_date: {$ref: "#/components/schemas/Date"}
+        date: {$ref: "#/components/schemas/DateValue"}
+        ref_id: {type: [string, "null"], description: Contract, subscription or opportunity that caused it}
+        version: {$ref: "#/components/schemas/Version"}
+        updated_at: {$ref: "#/components/schemas/DateTime"}
+        redacted_fields: {type: array, items: {type: string}}
+    UsageSummary:
+      type: object
+      required: [account_id, source, as_of]
+      additionalProperties: false
+      properties:
+        account_id: {type: string, pattern: "^acc_"}
+        licensed_users: {type: [integer, "null"]}
+        active_users: {type: [integer, "null"]}
+        feature_adoption_pct: {type: [number, "null"]}
+        trend_pct: {type: [number, "null"]}
+        docs_processed_30d: {type: [integer, "null"]}
+        source: {type: string, examples: [pendo]}
+        as_of: {type: [string, "null"], format: date-time}
+    SupportSummary:
+      type: object
+      required: [account_id, open_by_severity, as_of]
+      additionalProperties: false
+      properties:
+        account_id: {type: string, pattern: "^acc_"}
+        open_by_severity:
+          type: object
+          additionalProperties: {type: integer, minimum: 0}
+          examples: [{Low: 2, Medium: 1, High: 0, Urgent: 0}]
+        escalations_open: {type: integer, minimum: 0}
+        sla_breaches_90d: {type: integer, minimum: 0}
+        median_resolution_hours_90d: {type: [number, "null"]}
+        csat_90d: {type: [number, "null"]}
+        as_of: {$ref: "#/components/schemas/DateTime"}
+    OnboardingMilestone:
+      type: object
+      required: [name, status]
+      additionalProperties: false
+      properties:
+        name: {type: string}
+        status: {type: string}
+        due_date: {$ref: "#/components/schemas/Date"}
+        completed_at: {type: [string, "null"], format: date-time}
+    OnboardingProject:
+      type: object
+      required: [id, account_id, status, version, updated_at]
+      additionalProperties: false
+      properties:
+        id: {type: string, pattern: "^onb_"}
+        account_id: {type: string, pattern: "^acc_"}
+        name: {type: [string, "null"]}
+        status: {type: string}
+        owner_id: {type: [string, "null"]}
+        kickoff_date: {$ref: "#/components/schemas/Date"}
+        target_go_live: {$ref: "#/components/schemas/Date"}
+        actual_go_live: {$ref: "#/components/schemas/Date"}
+        milestones: {type: array, items: {$ref: "#/components/schemas/OnboardingMilestone"}}
+        version: {$ref: "#/components/schemas/Version"}
+        updated_at: {$ref: "#/components/schemas/DateTime"}
+    Opportunity:
+      type: object
+      description: Expansion opportunities that carry a csql_id only
+      required: [id, account_id, stage, version, updated_at, redacted_fields]
+      additionalProperties: false
+      properties:
+        id: {type: string, pattern: "^opp_"}
+        account_id: {type: string, pattern: "^acc_"}
+        csql_id: {type: [string, "null"]}
+        name: {type: string}
+        stage: {enum: [Qualification, Discovery, Solution Evaluation, Proposal, Negotiation, Verbal Commit, Closed Won, Closed Lost]}
+        amount_usd: {$ref: "#/components/schemas/Money"}
+        close_date: {$ref: "#/components/schemas/Date"}
+        owner_id: {type: [string, "null"]}
+        loss_reason: {type: [string, "null"]}
+        version: {$ref: "#/components/schemas/Version"}
+        updated_at: {$ref: "#/components/schemas/DateTime"}
+        redacted_fields: {type: array, items: {type: string}}
+    User:
+      type: object
+      required: [id, email, name, role, active, version, updated_at]
+      additionalProperties: false
+      properties:
+        id: {type: string, pattern: "^usr_"}
+        email: {type: string}
+        name: {type: string}
+        role: {type: string, description: CRM role; the CSP suggests its own role from it}
+        department: {type: [string, "null"]}
+        manager_id: {type: [string, "null"]}
+        active: {type: boolean}
+        version: {$ref: "#/components/schemas/Version"}
+        updated_at: {$ref: "#/components/schemas/DateTime"}
+        synthetic: {type: boolean}
+    SyncItem:
+      type: object
+      required: [id, version, updated_at, deleted]
+      additionalProperties: false
+      properties:
+        id: {type: string}
+        version: {$ref: "#/components/schemas/Version"}
+        updated_at: {$ref: "#/components/schemas/DateTime"}
+        deleted: {type: boolean}
+        record:
+          type: [object, "null"]
+          description: Same shape as the single-record schema for the object. Absent or null for tombstones.
+    SyncPage:
+      type: object
+      required: [object, items, next_cursor, snapshot_at]
+      additionalProperties: false
+      properties:
+        object: {$ref: "#/components/schemas/SyncObjectName"}
+        items: {type: array, items: {$ref: "#/components/schemas/SyncItem"}}
+        next_cursor: {type: [string, "null"]}
+        high_watermark: {type: [string, "null"], format: date-time, description: Set on the last page}
+        snapshot_at: {$ref: "#/components/schemas/DateTime"}
+    SyncIdsPage:
+      type: object
+      required: [object, items, next_cursor]
+      additionalProperties: false
+      properties:
+        object: {$ref: "#/components/schemas/SyncObjectName"}
+        items:
+          type: array
+          items:
+            type: object
+            required: [id, version]
+            additionalProperties: false
+            properties:
+              id: {type: string}
+              version: {$ref: "#/components/schemas/Version"}
+        next_cursor: {type: [string, "null"]}
+    CsmAssignmentWrite:
+      type: object
+      required: [primary_csm_id, effective_at, reason, assigned_by, assignment_version]
+      additionalProperties: false
+      properties:
+        primary_csm_id: {type: [string, "null"], pattern: "^usr_", description: Null unassigns}
+        backup_csm_id: {type: [string, "null"], pattern: "^usr_"}
+        cs_team: {type: [string, "null"], maxLength: 100}
+        effective_at: {$ref: "#/components/schemas/DateTime"}
+        reason: {type: string, minLength: 1, maxLength: 500}
+        assigned_by: {type: string, pattern: "^usr_"}
+        assignment_version: {$ref: "#/components/schemas/Version"}
+      examples:
+        - primary_csm_id: usr_csm2
+          backup_csm_id: usr_csm3
+          cs_team: Healthcare East
+          effective_at: "2026-12-09T15:00:00Z"
+          reason: Territory rebalance
+          assigned_by: usr_vpcx
+          assignment_version: 4
+    HealthSummaryWrite:
+      type: object
+      required: [score, status, crm_status, computed_at, model_id, model_version, summary_version]
+      additionalProperties: false
+      properties:
+        score: {type: integer, minimum: 0, maximum: 100}
+        status: {enum: [Healthy, Monitor, At Risk, Critical]}
+        crm_status: {enum: [Green, Yellow, Red], description: "Mapping (P1-AD-16): Healthy Green, Monitor Yellow, At Risk Red, Critical Red"}
+        trend: {enum: [up, down, flat, null]}
+        score_change: {type: [integer, "null"], minimum: -100, maximum: 100}
+        computed_at: {$ref: "#/components/schemas/DateTime"}
+        model_id: {type: string}
+        model_version: {$ref: "#/components/schemas/Version"}
+        csp_url: {type: [string, "null"], format: uri}
+        summary_version: {$ref: "#/components/schemas/Version"}
+      examples:
+        - score: 54
+          status: At Risk
+          crm_status: Red
+          trend: down
+          score_change: -9
+          computed_at: "2026-12-09T06:00:00Z"
+          model_id: hmd_01JF3Q8T6M2Y9W4K7B5N1C0D2E
+          model_version: 3
+          csp_url: https://fake-csp.example/accounts/acc_00007/health
+          summary_version: 18
+    ProjectionResult:
+      type: object
+      required: [account_id, stored_version, stored_at]
+      additionalProperties: false
+      properties:
+        account_id: {type: string, pattern: "^acc_"}
+        stored_version: {$ref: "#/components/schemas/Version"}
+        stored_at: {$ref: "#/components/schemas/DateTime"}
+        replayed: {type: boolean, description: True when this Idempotency-Key was already processed}
+    MeddpicItem:
+      type: object
+      required: [status]
+      additionalProperties: false
+      properties:
+        status: {enum: [unknown, identified, validated]}
+        evidence: {type: [string, "null"], maxLength: 2000}
+    ExpansionOpportunityCreate:
+      type: object
+      required: [account_id, csql_id, name, expansion_type, estimated_arr_usd, expected_close_date, business_need, originator_id]
+      additionalProperties: false
+      properties:
+        account_id: {type: string, pattern: "^acc_"}
+        csql_id: {type: string, pattern: "^csq_"}
+        name: {type: string, minLength: 1, maxLength: 200}
+        expansion_type: {enum: [Upsell, Cross-sell, Additional users, Additional sites]}
+        product_ids: {type: array, items: {type: string, pattern: "^prd_"}}
+        additional_units: {type: [integer, "null"], minimum: 1}
+        estimated_arr_usd: {type: number, minimum: 0}
+        expected_close_date: {$ref: "#/components/schemas/DateValue"}
+        business_need: {type: string, minLength: 1, maxLength: 2000}
+        qualification_notes: {type: [string, "null"], maxLength: 4000}
+        meddpic:
+          type: object
+          additionalProperties: false
+          properties:
+            metrics: {$ref: "#/components/schemas/MeddpicItem"}
+            economic_buyer: {$ref: "#/components/schemas/MeddpicItem"}
+            decision_criteria: {$ref: "#/components/schemas/MeddpicItem"}
+            decision_process: {$ref: "#/components/schemas/MeddpicItem"}
+            paper_process: {$ref: "#/components/schemas/MeddpicItem"}
+            identify_pain: {$ref: "#/components/schemas/MeddpicItem"}
+            champion: {$ref: "#/components/schemas/MeddpicItem"}
+        originator_id: {type: string, pattern: "^usr_"}
+        primary_contact_id: {type: [string, "null"], pattern: "^con_"}
+      examples:
+        - account_id: acc_00007
+          csql_id: csq_01JF3R2K9V7N4X6P8Q0S1T3W5Y
+          name: Example Health Network - Expansion (CSQL)
+          expansion_type: Additional sites
+          product_ids: [prd_001]
+          additional_units: 3
+          estimated_arr_usd: 45000
+          expected_close_date: "2027-03-31"
+          business_need: Three new sites going live in Q2
+          qualification_notes: Sponsor confirmed budget in the December QBR
+          meddpic:
+            identify_pain: {status: identified, evidence: Manual site onboarding takes six weeks}
+            metrics: {status: identified, evidence: Target four weeks per site}
+          originator_id: usr_csm1
+          primary_contact_id: null
+    ExpansionOpportunityResult:
+      type: object
+      required: [opportunity_id, lead_id, csql_id, stage, created_at]
+      additionalProperties: false
+      properties:
+        opportunity_id: {type: string, pattern: "^opp_"}
+        lead_id: {type: string, pattern: "^led_"}
+        csql_id: {type: string}
+        owner_id: {type: [string, "null"]}
+        stage: {const: Qualification}
+        created_at: {$ref: "#/components/schemas/DateTime"}
+        replayed: {type: boolean}
