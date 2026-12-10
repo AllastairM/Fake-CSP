@@ -441,16 +441,16 @@ def test_csp_assignment_change_reaches_the_crm_and_moves_access(live, user):
     vp = user("csu_vpcx")
     acc = _customer_of(live, "usr_csm1")
     acc_id = acc["_id"]
-    # The CRM seed makes the CSM the account owner too, and the CSM projection does not move owner_id
-    # (raised for decision in the Phase 4 report). Hand ownership to the AE so only the CSM role counts here.
-    live.store.accounts.update_one({"_id": acc_id}, {"$set": {"owner_id": acc.get("ae_id")}})
+    # The CRM seed makes the CSM the account owner too; the projection moves the owner with the CSM (CRM T-26)
+    assert acc["owner_id"] == "usr_csm1"
     grant = access.grant_for(db, live.crm, vp)
     sam_grant = access.grant_for(db, live.crm, user("csu_csm1"))
     assert sam_grant.sees(acc_id)
     assignments.change(db, live.crm, vp, grant, customers.get_account(db, grant, acc_id), "csu_csm2", None, None,
                        "Territory rebalance")
     assert outbox.deliver(db, live.crm) == {"sent": 1}
-    assert live.store.accounts.find_one({"_id": acc_id})["csm_id"] == "usr_csm2"
+    crm_doc = live.store.accounts.find_one({"_id": acc_id})
+    assert crm_doc["csm_id"] == "usr_csm2" and crm_doc["owner_id"] == "usr_csm2"
     assert db.csm_assignments.find_one({"_id": acc_id})["projection_status"] == "synced"
     # Sam's grant was expired by the confirmation; the CRM no longer lists the account for him
     assert live.csp_db.access_grants.find_one({"_id": "csu_csm1"})["stale"]

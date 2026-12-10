@@ -19,7 +19,7 @@
 
 **Known limits**
 - CRM emails, calls and meetings are not synced (open item OM-04); health, survey and playbook events join the timeline in their phases.
-- In the CRM seed every CSM is also the account owner, and the CRM's CSM projection does not move `owner_id`, so a reassigned CSM keeps CRM access through ownership (Phase 4 report, section 11).
+- Needs Fake-CRM 0.2.2 so that a reassigned CSM also loses access: the CRM moves the account owner with the CSM (CSP-D-040, Fake-CRM T-26).
 
 ## 0.3.0: guide Phase 3, CRM integration enablement (unreleased)
 
