@@ -8,7 +8,7 @@
     <p class="small muted"><a href="/accounts">Customers</a> /
       {% if tree.parent %}<a href="/accounts/{{ tree.parent.id }}">{{ tree.parent.display_name }}</a> /{% elif tree.parent_hidden %}<span title="The CRM does not let you see the parent account">parent account (not visible to you)</span> /{% endif %}</p>
     <h1>{{ account.display_name }}</h1>
-    <p>{{ health(account.health) }} <span class="muted">{{ account.account_type }} · {{ account.lifecycle_stage or '—' }} · {{ account.industry or '—' }}{% if account.org_role %} · {{ account.org_role }}{% endif %}</span></p>
+    <p>{{ health(account.csp_health) }} <span class="muted">{{ account.account_type }} · {{ account.lifecycle_stage or '—' }} · {{ account.industry or '—' }}{% if account.org_role %} · {{ account.org_role }}{% endif %}</span></p>
     {{ freshness(fresh, 'Account') }}
   </div>
 </div>
@@ -89,12 +89,12 @@
 <div class="card">
   <h2>Account hierarchy</h2>
   <div class="tree">
-    {% if tree.parent %}<p>Parent: <a href="/accounts/{{ tree.parent.id }}">{{ tree.parent.display_name }}</a> {{ health(tree.parent.health, False) }}</p>
+    {% if tree.parent %}<p>Parent: <a href="/accounts/{{ tree.parent.id }}">{{ tree.parent.display_name }}</a> {{ health(tree.parent.csp_health, False) }}</p>
     {% elif tree.parent_hidden %}<p class="muted">This account has a parent account you cannot see.</p>{% endif %}
     {% if tree.children %}
     <p><strong>{{ account.display_name }}</strong> has {{ tree.children | length }} site{{ '' if tree.children | length == 1 else 's' }} you can see:</p>
     <ul>
-      {% for c in tree.children %}<li><a href="/accounts/{{ c.id }}">{{ c.display_name }}</a> <span class="pill">{{ c._relationship }}</span> {{ health(c.health, False) }} <span class="small muted">{{ c.lifecycle_stage or '' }}</span></li>{% endfor %}
+      {% for c in tree.children %}<li><a href="/accounts/{{ c.id }}">{{ c.display_name }}</a> <span class="pill">{{ c._relationship }}</span> {{ health(c.csp_health, False) }} <span class="small muted">{{ c.lifecycle_stage or '' }}</span></li>{% endfor %}
     </ul>
     {% endif %}
     {% if tree.hidden_children %}<p class="small muted">{{ tree.hidden_children }} more child account{{ '' if tree.hidden_children == 1 else 's' }} the CRM does not let you see.</p>{% endif %}
@@ -104,7 +104,7 @@
   <h3>Across this account and its visible sites</h3>
   <dl class="kv">
     <dt>Accounts</dt><dd>{{ rollup.accounts }}</dd>
-    <dt>CRM health</dt><dd>{% for k, v in rollup.statuses.items() %}{{ v }} {{ k }}{% if not loop.last %} · {% endif %}{% endfor %}</dd>
+    <dt>Health</dt><dd>{% for k, v in rollup.statuses.items() %}{{ v }} {{ k }}{% if not loop.last %} · {% endif %}{% endfor %}</dd>
     {% if rollup.arr_usd is not none %}<dt>ARR</dt><dd>{{ rollup.arr_usd | money }}</dd>{% endif %}
   </dl>
   <p class="source">Totals cover only accounts you can see</p>
@@ -313,7 +313,152 @@
 {% endif %}
 
 {% elif tab == 'health' %}
-  {{ placeholder('CSP health score', 5, 'Configurable, versioned health models with component scores and history. The CSP then writes the score back to the CRM.') }}
+  {% set c = hcur %}
+  {% if not eligible %}
+  <div class="card"><p class="empty">The CSP scores active top-level customer accounts. This account is {% if account.org_role == 'Site' %}a site; its parent carries the score{% else %}not one of them{% endif %}.</p></div>
+  {% elif not c %}
+  <div class="card"><p class="empty">Not scored yet. Scores are calculated within a minute of a change and at least daily.</p>
+    {% if can_recalc %}<form method="post" action="/accounts/{{ account.id }}/health/recalculate">{{ csrf_input() }}<button class="btn" type="submit">Calculate now</button></form>{% endif %}</div>
+  {% else %}
+  <div class="grid g2">
+    <div class="card">
+      <h2>CSP health score</h2>
+      {% if c.scored %}
+      <p><span class="big-score">{{ c.effective_score }}</span> {{ health(account.csp_health, False) }}
+        {% if c.score_change %}<span class="small {{ 'bad-text' if c.score_change < 0 }}">{{ '%+d' % c.score_change }} since the previous calculation</span>{% endif %}</p>
+      {% else %}
+      <p><span class="badge">Not scored</span> Only {{ c.coverage_pct }}% of the model's inputs have usable data; the model needs more before it scores.</p>
+      {% endif %}
+      {% if c.active_override %}{% set ov = c.active_override %}
+      <div class="flash warning" role="status"><strong>Manual override:</strong> {{ ov.status }}{% if ov.score is not none %} {{ ov.score }}{% endif %} by {{ names.get(ov.by, ov.by) }} until {{ fdate(ov.expires_at) }}. Reason: {{ ov.reason }}<br>
+        <span class="small">Calculated: {{ c.status }} {{ c.score }}. The calculation keeps running underneath.</span></div>
+      {% endif %}
+      <dl class="kv">
+        <dt>Model</dt><dd>{% if can('health_model') %}<a href="/health/models/{{ c.model_id }}">{{ c.model_name }}</a>{% else %}{{ c.model_name }}{% endif %} · version {{ c.model_version }}</dd>
+        <dt>Calculated</dt><dd>{{ fdt(c.calculated_at) }}{% if c.trigger or hscore %} · {{ c.trigger or hscore.trigger }}{% endif %}</dd>
+        <dt>Trend (7 days)</dt><dd>{{ {'up': '▲ Up', 'down': '▼ Down', 'flat': 'Flat'}.get(c.trend, 'Not enough history') }}</dd>
+        <dt>Data coverage</dt><dd>{{ c.coverage_pct }}% of weighted inputs{% if hscore and hscore.inputs_as_of %} · oldest input {{ fdt(hscore.inputs_as_of) }}{% endif %}</dd>
+        <dt>In the CRM</dt><dd>
+          {% if health_owner == 'csp' %}
+            {% set pr = c.projection or {} %}
+            {% if pr.status_sent == 'sent' %}<span class="badge good"><span aria-hidden="true">✓</span> Summary up to date</span>
+            {% elif pr.status_sent == 'pending' %}<span class="badge warn"><span aria-hidden="true">!</span> Summary update pending</span>
+            {% elif pr.status_sent == 'superseded' %}<span class="badge">Superseded by a newer summary</span>
+            {% elif pr.status_sent == 'failed' %}<span class="badge bad"><span aria-hidden="true">✕</span> Summary update failed</span> <span class="small muted">Integration health shows why</span>
+            {% else %}<span class="badge">Not sent yet</span>{% endif %}
+            <span class="small muted">The CRM shows a read-only summary: score, status, trend and a link here.</span>
+          {% else %}
+            The CRM still computes its own health{% if account.health %}: {{ account.health.crm_status }} {{ account.health.score }}{% endif %}. <span class="small muted">Shadow comparison until cutover; nothing is sent.</span>
+          {% endif %}</dd>
+      </dl>
+      {% if can_recalc %}<form method="post" action="/accounts/{{ account.id }}/health/recalculate" class="inline">{{ csrf_input() }}<button class="btn secondary" type="submit">Recalculate now</button></form>{% endif %}
+    </div>
+    <div class="card">
+      <h2>What drives the score</h2>
+      {% if hscore and hscore.changes %}
+      <h3>Since the previous calculation</h3>
+      <ul class="plain">{% for ch in hscore.changes[:5] %}<li>{{ ch.name }}: {{ ch['from'] }} → {{ ch.to }} <span class="small {{ 'bad-text' if ch.change < 0 }}">({{ '%+d' % ch.change }})</span></li>{% endfor %}</ul>
+      {% endif %}
+      {% if hscore and hscore.factors %}
+      <h3>Pulling the score down most</h3>
+      <ul class="plain">{% for f in hscore.factors[:5] if f.score < 100 %}<li>{{ f.criterion }} <span class="small muted">({{ f.category }})</span>: {{ f.rule }} → {{ f.score }}</li>{% else %}<li class="muted">Every criterion scores 100.</li>{% endfor %}</ul>
+      {% endif %}
+      {% if hscore and hscore.missing %}
+      <h3>Missing or stale data</h3>
+      <ul class="plain">{% for m in hscore.missing %}<li class="problem"><span aria-hidden="true">!</span> {{ hsignal_labels.get(m.signal, m.signal) }}: {{ m.problem }}{% if m.critical %} <span class="badge bad">critical input</span>{% endif %}{% if m.covered_by %} <span class="small muted">(used the {{ m.covered_by }})</span>{% endif %}</li>{% endfor %}</ul>
+      {% endif %}
+      {% if not hscore or (not hscore.changes and not hscore.factors and not hscore.missing) %}<p class="empty">No explanation stored yet.</p>{% endif %}
+    </div>
+  </div>
+
+  {% if hscore %}
+  <div class="card">
+    <h2>Categories</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th scope="col">Category</th><th scope="col" class="num">Weight</th><th scope="col">Score</th><th scope="col" class="num">Points</th><th scope="col" class="num">Data</th></tr></thead>
+      <tbody>
+      {% for cat in hscore.category_scores %}
+        <tr><td><details><summary>{{ cat.name }}</summary>
+          <div class="table-wrap"><table class="small">
+            <thead><tr><th scope="col">Criterion</th><th scope="col">Value</th><th scope="col">As of</th><th scope="col">Source</th><th scope="col">Rule</th><th scope="col" class="num">Score</th></tr></thead>
+            <tbody>{% for k in cat.criteria %}<tr>
+              <td>{{ k.name }}{% if k.critical %} <span class="badge">critical</span>{% endif %}</td>
+              <td>{% if k.hidden %}<span class="restricted" title="The CRM hides this value for your role">Hidden by CRM</span>{% else %}{{ k.value_text }}{% endif %}{% if k.note %} <span class="small muted">({{ k.note }})</span>{% endif %}</td>
+              <td>{{ fdt(k.as_of) if k.as_of else '—' }}</td>
+              <td class="mono">{{ k.source or '—' }}</td>
+              <td>{% if k.problem %}<span class="problem">{{ k.problem }}</span>{% else %}{{ k.rule or '—' }}{% endif %}</td>
+              <td class="num">{{ k.score if k.score is not none else '—' }}</td></tr>{% endfor %}</tbody>
+          </table></div></details></td>
+          <td class="num">{{ cat.weight }}%{% if cat.effective_weight_pct and cat.effective_weight_pct != cat.weight %} <span class="small muted" title="Share after leaving out categories with no data">→ {{ cat.effective_weight_pct }}%</span>{% endif %}</td>
+          <td>{% if cat.score is not none %}<div class="hbar"><div class="track" aria-hidden="true"><div class="fill" style="width: {{ cat.score }}%"></div></div><span class="val">{{ cat.score }}</span></div>{% else %}<span class="muted">No data</span>{% endif %}</td>
+          <td class="num">{{ cat.points if cat.points is not none else '—' }}</td>
+          <td class="num">{{ cat.coverage_pct }}%</td></tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+    <p class="source">Each criterion scores the first rule its input matches. A category is the weighted mean of its criteria; the score is the weighted mean of categories. Points add up to the score.</p>
+  </div>
+  {% endif %}
+
+  <div class="card">
+    <h2>Score history</h2>
+    {% if hchart %}
+    <figure class="chart" aria-labelledby="hist-cap">
+      <svg viewBox="0 0 {{ hchart.width }} {{ hchart.height }}" role="img" aria-label="Health score from {{ fdate(hchart.first) }} to {{ fdate(hchart.last) }}">
+        {% for l in hchart.lines %}<line class="gridline" x1="{{ hchart.left }}" x2="{{ hchart.right }}" y1="{{ l.y }}" y2="{{ l.y }}"/><text x="{{ hchart.right }}" y="{{ l.y - 3 }}" text-anchor="end">{{ l.label }}</text>{% endfor %}
+        <line class="axis" x1="{{ hchart.left }}" x2="{{ hchart.right }}" y1="{{ hchart.base }}" y2="{{ hchart.base }}"/>
+        <text x="{{ hchart.left - 6 }}" y="{{ hchart.top + 4 }}" text-anchor="end">100</text>
+        <text x="{{ hchart.left - 6 }}" y="{{ hchart.base }}" text-anchor="end">0</text>
+        <text x="{{ hchart.left }}" y="{{ hchart.height - 6 }}">{{ fdate(hchart.first) }}</text>
+        <text x="{{ hchart.right }}" y="{{ hchart.height - 6 }}" text-anchor="end">{{ fdate(hchart.last) }}</text>
+        <path class="line" d="{{ hchart.path }}"/>
+        {% for p in hchart.points %}<g><title>{{ fdt(p.at) }}: {{ p.status }} {{ p.score }} (model v{{ p.version }})</title><circle class="hit" cx="{{ p.x }}" cy="{{ p.y }}" r="10"/><circle class="pt" cx="{{ p.x }}" cy="{{ p.y }}" r="4"/></g>{% endfor %}
+      </svg>
+      <figcaption id="hist-cap" class="source">Dashed lines are the model's status thresholds. Hover a point for its date and status.</figcaption>
+    </figure>
+    {% endif %}
+    {% if hhistory %}
+    <details{% if not hchart %} open{% endif %}><summary>History table ({{ hhistory | length }})</summary>
+    <div class="table-wrap"><table class="small">
+      <thead><tr><th scope="col">Calculated</th><th scope="col" class="num">Score</th><th scope="col">Status</th><th scope="col" class="num">Change</th><th scope="col">Model</th><th scope="col">Trigger</th></tr></thead>
+      <tbody>{% for h in hhistory | reverse %}<tr><td>{{ fdt(h.calculated_at) }}</td><td class="num">{{ h.score if h.score is not none else '—' }}</td><td>{{ h.status or 'Not scored' }}</td><td class="num">{{ '%+d' % h.score_change if h.score_change else '' }}</td><td>{{ h.model_name }} v{{ h.model_version }}</td><td>{{ h.trigger }}{% if h.reasons %} <span class="muted">({{ h.reasons | join(', ') }})</span>{% endif %}</td></tr>{% endfor %}</tbody>
+    </table></div></details>
+    <p class="source">Stored scores are never changed; a new model version adds new points.</p>
+    {% else %}<p class="empty">No history yet.</p>{% endif %}
+    {% if hlegacy %}
+    <details><summary>CRM health history before the CSP took over ({{ hlegacy | length }})</summary>
+      <ul class="plain small">{% for l in hlegacy %}<li>{{ fdt(l.at) }}: {{ l.status or '—' }} {{ l.score }}</li>{% endfor %}</ul>
+      <p class="source">Imported from the CRM, read-only. Its Green, Yellow and Red scale differs from the CSP's.</p></details>
+    {% endif %}
+  </div>
+
+  <div class="grid g2">
+    <div class="card">
+      <h2>Alerts</h2>
+      {% if halerts %}
+      <ul class="plain">{% for a in halerts %}<li><span class="badge {{ {'critical': 'bad', 'warning': 'warn'}.get(a.severity, 'info') }}">{{ a.status }}</span> {{ a.rule_name }} · {{ fdt(a.raised_at) }}<div class="small muted">{{ a.detail }}</div></li>{% endfor %}</ul>
+      {% else %}<p class="empty">No health alerts on this account.</p>{% endif %}
+    </div>
+    {% if can_override and c.scored %}
+    <div class="card">
+      <h2>Override</h2>
+      {% if c.active_override %}
+      <form method="post" action="/accounts/{{ account.id }}/health/override">{{ csrf_input() }}<input type="hidden" name="action" value="clear">
+        <button class="btn secondary" type="submit">Remove the override</button></form>
+      {% else %}
+      <p class="small muted">Set the status by hand when you know something the inputs do not. It needs a reason, ends on its own, and the CRM summary shows it.</p>
+      <form method="post" action="/accounts/{{ account.id }}/health/override" class="form-grid">{{ csrf_input() }}
+        <div class="field"><label for="ov-status">Status</label><select id="ov-status" name="status" required>{% for s in health_statuses %}<option value="{{ s }}">{{ s }}</option>{% endfor %}</select></div>
+        <div class="field"><label for="ov-score">Score (optional)</label><input id="ov-score" name="score" type="number" min="0" max="100"></div>
+        <div class="field"><label for="ov-days">Lasts (days)</label><input id="ov-days" name="days" type="number" min="1" max="90" value="30" required></div>
+        <div class="field span2"><label for="ov-reason">Reason</label><input id="ov-reason" name="reason" minlength="5" maxlength="500" required></div>
+        <div><button class="btn" type="submit">Save override</button></div>
+      </form>
+      {% endif %}
+    </div>
+    {% endif %}
+  </div>
+  {% endif %}
 {% elif tab == 'intelligence' %}
   {{ placeholder('Customer Intelligence', 6, 'Signals, risks and opportunities with explainable evidence.') }}
 {% elif tab == 'playbooks' %}

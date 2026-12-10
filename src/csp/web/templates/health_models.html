@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf_input with context %}
+{% block title %}Health models{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Health models</h1>
+    <p class="muted">Each account is scored by the first active model whose assignment matches it, in priority order; the default model scores the rest.</p></div>
+  <a class="btn secondary" href="/health">Back to Health Scores</a>
+</div>
+
+<div class="card">
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Model</th><th scope="col">Status</th><th scope="col">Assignment</th><th scope="col" class="num">Priority</th><th scope="col" class="num">Version</th><th scope="col" class="num">Accounts</th><th scope="col">Draft</th></tr></thead>
+    <tbody>{% for m in models %}<tr>
+      <td><a href="/health/models/{{ m._id }}">{{ m.name }}</a><div class="small muted">{{ m.description }}</div></td>
+      <td><span class="badge {{ {'active': 'good', 'draft': 'info'}.get(m.status, '') }}">{{ m.status }}</span></td>
+      <td class="small">{% if m.is_default %}Default: every account no other model takes{% else %}{% for f, vals in m.assignment.items() if vals %}{{ f.replace('_', ' ') }}: {{ vals | join(', ') }}{% if not loop.last %}; {% endif %}{% endfor %}{% endif %}</td>
+      <td class="num">{{ m.priority }}</td>
+      <td class="num">{{ m.current_version or '—' }}</td>
+      <td class="num">{{ counts.get(m._id, 0) }}</td>
+      <td>{% if m._changed and m.current_version %}<span class="badge warn">Unpublished changes</span>{% elif not m.current_version %}<span class="badge">Not published</span>{% else %}<span class="muted small">Same as v{{ m.current_version }}</span>{% endif %}</td></tr>{% endfor %}</tbody>
+  </table></div>
+</div>
+
+{% if can_edit %}
+<div class="card">
+  <h2>New model</h2>
+  <form method="post" action="/health/models" class="form-grid">{{ csrf_input() }}
+    <div class="field"><label for="m-name">Name</label><input id="m-name" name="name" maxlength="80" required></div>
+    <div class="field"><label for="m-copy">Start from</label><select id="m-copy" name="copy_from"><option value="">The PRD's suggested model</option>{% for m in models %}<option value="{{ m._id }}">A copy of {{ m.name }}</option>{% endfor %}</select></div>
+    <div class="field span2"><label for="m-desc">Description</label><input id="m-desc" name="description" maxlength="500"></div>
+    <div><button class="btn" type="submit">Create draft</button></div>
+  </form>
+</div>
+{% else %}
+<p class="source">CS Ops changes health models. You can read them.</p>
+{% endif %}
+{% endblock %}

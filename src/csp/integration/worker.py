@@ -54,6 +54,16 @@ def _assignments(db, crm, worker, now_fn):
     return assignments.import_from_crm(db, crm, None, owner)
 
 
+def _health_events(db, crm, worker, now_fn):
+    from ..services import health
+    return health.process_queue(db, crm, now_fn)
+
+
+def _health_daily(db, crm, worker, now_fn):
+    from ..services import health
+    return health.run_daily(db, crm, now_fn)
+
+
 # name: (interval, function, what the health page calls it)
 JOBS: dict[str, tuple[timedelta, Callable, str]] = {
     "inbox": (timedelta(seconds=10), _inbox, "Process CRM change events"),
@@ -61,6 +71,8 @@ JOBS: dict[str, tuple[timedelta, Callable, str]] = {
     "sync": (timedelta(minutes=15), _sync, "Incremental sync from the CRM"),
     "reconcile": (timedelta(hours=24), _reconcile, "Reconcile the cache with the CRM"),
     "assignments": (timedelta(minutes=15), _assignments, "Mirror CRM CSM assignments until cutover"),
+    "health_events": (timedelta(seconds=30), _health_events, "Recalculate health after changes"),
+    "health_daily": (timedelta(hours=1), _health_daily, "Daily health recalculation and CRM heartbeat"),
 }
 LEASE = timedelta(minutes=30)
 

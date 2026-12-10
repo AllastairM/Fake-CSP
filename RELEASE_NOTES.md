@@ -1,5 +1,27 @@
 # Release notes
 
+## 0.5.0: guide Phase 5, configurable health scoring (unreleased)
+
+**New**
+- **Health models without code.** CS Ops create models, edit a draft (categories and weights, criteria from a catalog of 19 signals, rules per criterion, an "otherwise" score, status thresholds, missing-data handling, minimum coverage), preview the draft against sample accounts, and publish it as a new, unchangeable version. Leaders, managers and executives can read every version. Seeded with the "Standard health model" (Product Adoption 30%, Customer Engagement 20%, Customer Sentiment 20%, Support Experience 15%, Commercial Health 15%).
+- **Segments:** each model can be limited to lifecycle stages, industries, regions or products, by priority, with one default model for everything else.
+- **Missing data handled as designed:** exclude and reweight, score as zero, or use the last known value up to a set age; stale inputs count as missing; accounts below the minimum coverage are "Not enough data" rather than a misleading score.
+- **Scores with explanations:** every score shows its model and version, each category's weight and points, each criterion's value, source, date and matched rule, what pulls the score down, missing or stale data, and what changed since the last score. Commercial inputs show as "Hidden by CRM" to people without the COMMERCIAL class.
+- **History and trends:** history is kept per account and charted; trend over 7 days; the CRM's own past health is imported once for reference; the timeline shows health changes.
+- **Recalculation** after CRM changes and CSP activity (within a minute, through a queue that survives restarts), daily, after a model is published, and on request (one account, or all of them for leaders and CS Ops).
+- **Overrides** with a reason and an expiry (up to 90 days), by CS leaders and team leads; the calculation stays visible underneath.
+- **Alerts:** configurable rules (entered a status, below a score, dropped n points in n days, critical input missing) and recipients; in-app notifications and a workflow event for the playbooks to come. Seeded with three rules.
+- **Health Scores page:** status counts, the portfolio by score, status, model and biggest drop, and, before cutover, a side-by-side comparison with the CRM's score.
+- **CRM summary:** once the CRM's administrator hands health to the CSP, each account's summary (score, status, colour, trend, change, model and version, link back) is sent when it changes and at least daily.
+
+**Changed**
+- Health badges across Customers, Customer 360, products and the dashboard now show the CSP's status; the health filter uses it.
+- New setting `CSP_PUBLIC_URL` for the link the CRM shows. Seed version 4. The fake CRM keeps usage dates current and accepts health summaries as the CRM does.
+
+**Known limits**
+- Needs Fake-CRM 0.2.3 for the read-only summary page and for support summaries on the first sync (Fake-CRM T-27, T-28).
+- Engagement and sentiment inputs need CSP activities and relationship roles; until they are logged those categories are left out and reweighted. NPS and surveys join in Phase 9, AI signals in Phase 6.
+
 ## 0.4.0: guide Phase 4, Customer 360 and data synchronization (unreleased)
 
 **New**

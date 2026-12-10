@@ -44,6 +44,18 @@ INDEXES: dict[str, list[tuple[list[tuple[str, int]], dict]]] = {
     "crm_accounts": [([("record.display_name", 1)], {}), ([("record.parent_id", 1)], {})],
     "crm_contacts": [([("record.accounts.account_id", 1)], {})],
     "crm_subscriptions": [([("record.product_id", 1)], {})],
+    # guide Phase 5: health scoring
+    "health_models": [([("name", 1)], {"unique": True}), ([("status", 1), ("priority", 1)], {})],
+    "health_model_versions": [([("model_id", 1), ("version", 1)], {"unique": True})],
+    "health_scores": [([("account_id", 1), ("calculated_at", -1)], {}), ([("model_id", 1), ("model_version", 1)], {})],
+    "health_current": [([("effective_status", 1)], {}), ([("model_id", 1)], {})],
+    "health_queue": [([("queued_at", 1)], {}), ([("lease_until", 1)], {})],
+    "health_legacy_history": [([("account_id", 1), ("at", -1)], {})],
+    "health_alert_rules": [([("active", 1)], {})],
+    "health_alerts": [([("account_id", 1), ("raised_at", -1)], {}), ([("recipients", 1), ("status", 1)], {}),
+                      ([("rule_id", 1), ("account_id", 1), ("status", 1)], {})],
+    "notifications": [([("user_id", 1), ("read_at", 1), ("at", -1)], {})],
+    "workflow_events": [([("type", 1), ("at", -1)], {}), ([("account_id", 1)], {})],
 }
 
 

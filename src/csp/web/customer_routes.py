@@ -120,6 +120,11 @@ async def accounts_list(request: Request, q: str = "", sort: str = "name", page:
 
 # ---- Customer 360 ----------------------------------------------------------------------------
 
+def health_models_version(db, cur: dict) -> dict | None:
+    from ..services.health_models import version
+    return version(db, cur["model_id"], cur["model_version"])
+
+
 def _parse_day(value: str) -> date | None:
     try:
         return date.fromisoformat(value) if value else None
@@ -136,6 +141,7 @@ async def account_detail(request: Request, account_id: str, tab: str = "overview
     crm = request.app.state.crm
     grant = _grant(request, user)
     account, fresh = load_account(request, user, grant, account_id)
+    customers.attach_health(db, [account])
     tab = tab if tab in {t[0] for t in ACCOUNT_TABS} else "overview"
     owner = assignments.ownership(db, crm)
     assignment = assignments.get(db, account_id)
@@ -182,6 +188,21 @@ async def account_detail(request: Request, account_id: str, tab: str = "overview
         ctx["start"], ctx["end"] = start[:10], end[:10]
         ctx["can_log"] = assignments.may_write(db, user, "cs_activity", account)
         ctx["activity_types"] = engagement.ACTIVITY_TYPES
+    elif tab == "health":
+        from ..services import health, health_alerts
+        ctx["hcur"] = health.current(db, account_id)
+        ctx["hscore"] = health.explain(health.latest(db, account_id), grant)
+        ctx["hhistory"] = list(reversed(health.history(db, account_id, 90)))
+        ver = health_models_version(db, ctx["hcur"]) if ctx["hcur"] else None
+        ctx["hchart"] = health.chart(ctx["hhistory"], (ver or {}).get("spec", {}).get("thresholds"))
+        ctx["hlegacy"] = health.legacy(db, account_id, 30)
+        ctx["halerts"] = health_alerts.for_account(db, account_id, 10)
+        ctx["health_owner"] = health.ownership(db, crm, capability="health")
+        ctx["can_recalc"] = assignments.may_write(db, user, "health_recalculate", account)
+        ctx["can_override"] = assignments.may_write(db, user, "health_override", account)
+        ctx["health_statuses"] = health.STATUSES
+        ctx["hsignal_labels"] = {k: v.label for k, v in health.SIGNALS.items()}
+        ctx["eligible"] = health.eligible(db.crm_accounts.find_one({"_id": account_id}))
     return render(request, "account_detail.html", user, **ctx)
 
 

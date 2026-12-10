@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Preview · {{ model.name }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Preview: {{ model.name }} draft</h1>
+    <p class="muted">Scores sample accounts with the draft as it stands. Nothing is stored or sent.</p></div>
+  <a class="btn secondary" href="/health/models/{{ model._id }}">Back to the model</a>
+</div>
+{% if errors %}
+<div class="flash error" role="alert"><strong>The draft is not valid, so it cannot be previewed:</strong><ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul></div>
+{% elif rows %}
+<div class="card">
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Account</th><th scope="col" class="num">Draft score</th><th scope="col">Draft status</th>
+      {% for c in categories %}<th scope="col" class="num">{{ c.name }}</th>{% endfor %}
+      <th scope="col" class="num">Data</th><th scope="col">Current CSP</th><th scope="col">CRM's own</th></tr></thead>
+    <tbody>{% for r in rows %}<tr>
+      <td><a href="/accounts/{{ r.id }}?tab=health">{{ r.name }}</a></td>
+      <td class="num">{{ r.score if r.score is not none else '—' }}</td>
+      <td>{{ r.status or 'Not scored' }}</td>
+      {% for c in categories %}<td class="num">{{ r.categories.get(c.key) if r.categories.get(c.key) is not none else '—' }}</td>{% endfor %}
+      <td class="num">{{ r.coverage_pct }}%</td>
+      <td class="small">{% if r.current_score is not none %}{{ r.current_status }} {{ r.current_score }}{% if r.score is not none %} <span class="{{ 'bad-text' if r.score < r.current_score }}">({{ '%+d' % (r.score - r.current_score) }})</span>{% endif %}<div class="muted">{{ r.current_model }}</div>{% else %}—{% endif %}</td>
+      <td class="small">{% if r.crm_score is not none %}{{ r.crm_status }} {{ r.crm_score }}{% else %}—{% endif %}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  <p class="source">Sample: the first active customer accounts you can see. Add <span class="mono">?account=acc_…</span> to the address to preview specific accounts.</p>
+</div>
+{% else %}
+<p class="empty">No accounts you can see to preview.</p>
+{% endif %}
+{% endblock %}

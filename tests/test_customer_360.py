@@ -114,8 +114,10 @@ def test_list_search_and_filters(client_for):
     assert "Halcyon Biologics" in html and "Novagen" not in html
     html = c.get("/accounts?region=CA&level=top").text
     assert "Pioneer Wealth Partners" in html and "Research" not in html.split("<tbody>")[1].split("</tbody>")[0]
-    html = c.get("/accounts?csm=csu_csm5&health=Red").text
-    assert "Highland Insurance" in html and "Lakeside Financial Group" in html and "Novagen" not in html
+    # health is the CSP's own status since guide Phase 5 (the default model on the fixture's data)
+    html = c.get("/accounts?csm=csu_csm5&health=Critical").text
+    assert "Highland Insurance" in html and "Lakeside Financial Group" not in html and "Novagen" not in html
+    assert "Lakeside Financial Group" in c.get("/accounts?csm=csu_csm5&health=Monitor").text
     assert "No customers match" in c.get("/accounts?unassigned=1").text
 
 

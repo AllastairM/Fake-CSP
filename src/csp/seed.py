@@ -15,7 +15,7 @@ from pymongo.database import Database
 
 from .db import utcnow
 
-SEED_VERSION = 3
+SEED_VERSION = 4
 
 # (csp id, name, email, csp role, department, is_admin)
 USERS: list[tuple[str, str, str, str, str, bool]] = [
@@ -63,6 +63,10 @@ def run(db: Database, force: bool = False) -> bool:
         db.cs_teams.update_one({"_id": tid}, {"$set": {
             "name": name, "manager_id": manager, "member_ids": members, "active": True, "synthetic": True,
         }, "$setOnInsert": {"_id": tid, "created_at": now}}, upsert=True)
+    # guide Phase 5: the PRD's suggested health model (published as version 1) and alert rules, once
+    from .services import health_alerts, health_models
+    health_models.ensure_default(db)
+    health_alerts.ensure_defaults(db)
     db.meta.update_one({"_id": "seed"}, {"$set": {"version": SEED_VERSION, "seeded_at": now, "synthetic": True}},
                        upsert=True)
     return True

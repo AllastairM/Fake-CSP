@@ -16,7 +16,7 @@
     <thead><tr><th scope="col">Account</th><th scope="col">Health (CRM)</th><th scope="col">Status</th><th scope="col">Ends</th><th scope="col" class="num">Quantity</th><th scope="col" class="num">Active users</th><th scope="col" class="num">ARR</th></tr></thead>
     <tbody>{% for s in rows %}{% set d = days_until(s.end_date) %}<tr>
       <td><a href="/accounts/{{ s._account.id }}?tab=products">{{ s._account.display_name }}</a></td>
-      <td>{{ health(s._account.health, False) }}</td>
+      <td>{{ health(s._account.csp_health, False) }}</td>
       <td>{{ s.status }}</td>
       <td>{{ fdate(s.end_date) }}{% if d is not none and 0 <= d <= 90 %} <span class="badge warn">in {{ d }} days</span>{% endif %}</td>
       <td class="num">{{ s.quantity if s.quantity is not none else '—' }}</td>

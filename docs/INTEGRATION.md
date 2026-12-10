@@ -97,6 +97,13 @@ Freshness (`services/customers.freshness`) is the later of the object's last suc
 - **CRM owns (import and shadow).** `import_from_crm` re-matches users to the CRM directory, then copies each synced account's `cs_assignment` (or `csm_id`) into `csm_assignments`, with history entries (source `migration`), and raises the projection version floor to the CRM's `assignment_version`. The `assignments` job repeats it every 15 minutes. Edits are refused; the CSM Assignments page lists differences.
 - **CSP owns (after cutover).** People with `csm_assignment` write change the assignment on Customer 360, in bulk from Customers, or for all child sites. Each change writes the assignment (`projection_status: pending`), a history entry and an audit entry, and queues the outbox write. When the outbox closes the entry, `on_projection` sets `synced`, `failed` or `superseded`; `synced` also expires grants, so access follows. Imports then add only accounts the CSP has never assigned.
 
+## Health scoring (guide Phase 5)
+
+- **Inputs** (`services/health_signals.py`) come from the cache (usage summary, support summary, renewals, account billing status) and CSP records (activities, relationship roles). Each input keeps its source, record id and as-of time.
+- **Recalculation.** The inbox calls `health.on_crm_change` after each event; events for accounts, usage summaries, support summaries, renewals, subscriptions and contracts queue the account (`health_queue`). Logging an activity or changing relationship context does the same. The `health_events` job scores the queue; `health_daily` rescores anything not scored for 24 hours.
+- **Shadow, then cutover.** While the CRM's `health` flag is `crm`, the CSP scores but sends nothing; the Health Scores page compares the two. CS Ops can import the CRM's history once from `/sync/health_history`. After the CRM administrator hands health to the CSP (the CSP sees it within 60 seconds), every scored account's summary is queued when its score, status or trend changes, and at least daily.
+- **The summary** (`PUT /accounts/{id}/health-summary`) carries score, status, CRM colour, trend, change, calculated time, model id and version, and `csp_url` (`CSP_PUBLIC_URL` plus the account's health tab; omitted when not set). The outbox result is recorded on the account (`projection.status_sent`).
+
 ## Write-backs (CSP to CRM)
 
 `integration/outbox.py`. A CSP action never calls the CRM inline. It records the intended write in `crm_outbox` with an audit entry (`*_writeback_queued`), and the worker delivers it:
@@ -105,7 +112,7 @@ Freshness (`services/customers.freshness`) is the later of the object's last suc
 - **CSQL** expansion opportunities use the `csql_id` as the key. Queuing the same CSQL twice returns the first entry, and the CRM creates at most one opportunity for it.
 - Outcomes: `sent`; `superseded`; `failed` for other 409s (`not_owner`, `idempotency_mismatch`), 400, 422, 403 and 404, or after 8 attempts. CRM outages are retried after 30 seconds, then with the delay doubling up to 1 hour. Every outcome is audited (`*_writeback_sent`, `_superseded`, `_failed`). CS Ops can resend a failed entry.
 
-The CRM also audits each projection (`csm_assignment_projection`, `health_summary_projection`, `csql_create`), naming the CSP user in `detail.act`. CSM assignment is queued from the Phase 4 pages; health (Phase 5) and CSQL (Phase 7) arrive in their phases.
+The CRM also audits each projection (`csm_assignment_projection`, `health_summary_projection`, `csql_create`), naming the CSP user in `detail.act`. CSM assignment is queued from the Phase 4 pages and health from Phase 5 scoring; CSQL arrives in Phase 7.
 
 ## Jobs and the worker
 
@@ -117,6 +124,9 @@ The CRM also audits each projection (`csm_assignment_projection`, `health_summar
 | `outbox` | 10 seconds |
 | `sync` | 15 minutes |
 | `reconcile` | 24 hours |
+| `assignments` | 15 minutes |
+| `health_events` | 30 seconds |
+| `health_daily` | 1 hour (rescoring anything older than 24 hours) |
 
 Run it inside the web process with `WORKER_ENABLED=true`, or on its own with `python -m csp.integration.worker loop`. Use `once` to run what is due, or `job <name>` to run one job now.
 

@@ -93,6 +93,8 @@ def process(db: Database, crm: CrmClient, event: dict) -> str:
     if event["type"] == "access.changed":
         outcome = "processed"  # the user record was refreshed above
     _expire_grants(db, event["type"], obj, rid)
+    from ..services.health import on_crm_change  # guide Phase 5: event-driven recalculation
+    on_crm_change(db, obj, rid)
     return outcome
 
 
