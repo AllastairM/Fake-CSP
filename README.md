@@ -2,15 +2,15 @@
 
 A standalone Customer Success Platform integrated with [Fake-CRM](https://github.com/AllastairM/Fake-CRM). The CRM keeps the commercial record (accounts, contacts, contracts, subscriptions, renewals). The CSP will own customer health, intelligence, success plans, playbooks and surveys, and write a health summary back to the CRM.
 
-**Status: guide Phase 3, CRM integration enablement (awaiting review).** You can sign in, see the navigation for every PRD module, browse the customers the CRM lets you see, and open Customer 360. With `CRM_MODE=http` the CSP talks to Fake-CRM's service API: it syncs CRM data into its own cache, receives signed change events, and can write CSM assignments, health summaries and CSQL opportunities back. CS Ops and CS leaders see it all on **Integration health**. The CS modules are empty pages until their phases.
+**Status: guide Phase 4, Customer 360 and data synchronization (awaiting review).** Pages read the CSP's synced copy of CRM data through each person's CRM access grant, so everyone sees exactly what the CRM lets them see. You can search and filter customers, open Customer 360 (overview, hierarchy and sites, contacts with CSP relationship context, products, revenue, and a filterable timeline with CS activities), see how fresh each piece of data is, and manage CSM assignments: mirrored from the CRM until cutover, then owned and edited in the CSP and projected back to the CRM. With `CRM_MODE=http` the CSP talks to Fake-CRM's service API (sync, signed change events, write-backs); CS Ops and CS leaders see it on **Integration health**. Health, intelligence, playbooks and surveys are empty pages until their phases.
 
 | Guide phase | What | State |
 |---|---|---|
 | 0 | Architecture audit of Fake-CRM ([docs/phase-0](docs/phase-0/)) | Done |
 | 1 | Architecture and data contracts ([docs/phase-1](docs/phase-1/), [contracts](contracts/)) | Done |
 | 2 | CSP application foundation | Done |
-| 3 | CRM integration enablement (service API and events, in Fake-CRM) | **Awaiting review** |
-| 4 | Customer 360 and data synchronization | Not started |
+| 3 | CRM integration enablement (service API and events, in Fake-CRM) | Done |
+| 4 | Customer 360 and data synchronization | **Awaiting review** |
 | 5 | Configurable health scoring | Not started |
 | 6 | Customer intelligence | Not started |
 | 7 | Revenue, renewals and expansion | Not started |
@@ -27,6 +27,7 @@ A standalone Customer Success Platform integrated with [Fake-CRM](https://github
 - [Integration contracts](contracts/)
 - [Phase 2 completion report](docs/phase-2/PHASE_2_COMPLETION_REPORT.md)
 - [Phase 3 completion report](docs/phase-3/PHASE_3_COMPLETION_REPORT.md)
+- [Phase 4 completion report](docs/phase-4/PHASE_4_COMPLETION_REPORT.md)
 
 The PRD defines product scope and requirements. The implementation guide defines the phased development sequence and acceptance gates.
 
@@ -81,7 +82,9 @@ Good users to try:
 
 - `src/csp/crm_client/` is the only code that talks to the CRM: the HTTP client signs every request and validates every response against [contracts/](contracts/).
 - `src/csp/integration/` holds the event receiver, inbox, sync, reconciliation, write-back outbox, cache and job worker. See [docs/INTEGRATION.md](docs/INTEGRATION.md).
-- `src/csp/identity.py` links each CSP user to a CRM user by verified email at sign-in.
+- `src/csp/identity.py` links each CSP user to a CRM user by verified email at sign-in (and for everyone before an assignment import).
+- `src/csp/access.py` holds each person's CRM access grant (`GET /me/access`): which accounts, which objects on them, and whether amounts may be shown. Every page that shows cached CRM data, or CSP data attached to an account, goes through it.
+- `src/csp/services/customers.py`, `assignments.py`, `engagement.py` and `timeline.py` are the Phase 4 services: search, Customer 360, hierarchy, freshness, CSM assignment, relationship context, activities and the timeline.
 - `src/csp/security.py` holds CSP roles and the permission matrix from [ROLE_MAPPING.md](docs/phase-1/ROLE_MAPPING.md). The CRM decides which CRM records a user can see.
 - `src/csp/services/` holds page logic and the module registry; `src/csp/web/` holds routes, templates and static files.
 - `src/csp/log.py` writes JSON log lines carrying the request id, which also goes on every audit entry and the `X-Request-Id` response header.

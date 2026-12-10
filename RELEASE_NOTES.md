@@ -1,5 +1,26 @@
 # Release notes
 
+## 0.4.0: guide Phase 4, Customer 360 and data synchronization (unreleased)
+
+**New**
+- **Pages read the synced cache through each person's CRM access grant** (`GET /me/access`, contract 1.1.0 `object_scopes`): accounts, and each object on them (contacts, renewals, subscriptions, usage, support, onboarding), are shown only where the CRM allows; amounts only with the COMMERCIAL class. Grants are kept for at most 15 minutes, fail closed, and end at once on access-related CRM events.
+- **Customers:** search by name or CRM id; filters for type, lifecycle, industry, region, data region, CRM health, CSM, CS team, hierarchy level and unassigned; sort by name, ARR or last update; paging.
+- **Customer 360 from the cache:** overview, account hierarchy with parent and site navigation and a rollup over visible sites, contacts with CSP relationship context, products, revenue (renewals, contracts, ARR movements), support and usage summaries.
+- **Data freshness:** every section says when its data was synced and flags data older than its target (15 minutes for accounts and contacts, 1 hour for commercial objects, 24 hours for usage and support). A stale account is read live from the CRM as the person; if the CRM is down the last synced copy is shown with a warning.
+- **Activities and timeline:** log meetings, calls, emails and notes; one feed of CSP work and CRM milestones (assignments, lifecycle, renewals, subscriptions, contracts, ARR, onboarding, usage, support), filterable by kind, source and date.
+- **CSM assignment management:** primary CSM, backup CSM and CS team per account, with history. While the CRM owns assignment, the CSP mirrors it every 15 minutes and reports differences; after cutover, CS leaders, CS Ops and team leads change it here (single, bulk, or apply to child sites) and the change is projected to the CRM. **CSM Assignments** page with ownership, workload, teams, differences and recent changes.
+- **Products** page and product detail (subscriptions by visible account).
+- CS teams (CSP-owned), seeded as Enterprise and Growth.
+
+**Changed**
+- Contract 1.1.0 (additive). The dashboard reads the cache and adds unassigned customers and renewals due in 90 days.
+- The fake CRM counts a backup CSM as assigned, derives products and hierarchy edges from the fixture, and applies CSM projections to its accounts, as the CRM does.
+- In fake mode with `SEED_ON_START`, startup fills the cache from the fixture and imports assignments. New setting `FAKE_CRM_CSP_OWNS`.
+
+**Known limits**
+- CRM emails, calls and meetings are not synced (open item OM-04); health, survey and playbook events join the timeline in their phases.
+- In the CRM seed every CSM is also the account owner, and the CRM's CSM projection does not move `owner_id`, so a reassigned CSM keeps CRM access through ownership (Phase 4 report, section 11).
+
 ## 0.3.0: guide Phase 3, CRM integration enablement (unreleased)
 
 **New**

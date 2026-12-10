@@ -141,7 +141,7 @@ def _customer_of(live, csm: str) -> dict:
 
 def test_every_read_matches_the_contract(live):
     meta = live.crm.get_meta()
-    assert meta["contract_version"] == "1.0.0"
+    assert meta["contract_version"] == "1.1.0"
     csm = live.as_user("usr_csm1")
     access = live.crm.get_access(csm)
     page = live.crm.list_accounts(csm, limit=50)
@@ -378,3 +378,81 @@ def test_fake_crm_publishes_this_exact_contract():
         return path.read_text(encoding="utf-8")
     assert text(there / "openapi.yaml") == text(here / "crm-api" / "openapi.yaml")
     assert text(there / "crm-change-event.schema.json") == text(here / "events" / "crm-change-event.schema.json")
+
+
+# ---- guide Phase 4: grants, Customer 360 and assignment on real CRM data ---------------------
+
+def test_grant_object_scopes_match_the_fake_crm(live):
+    """Contract 1.1.0: the CRM's object_scopes, and the fake's imitation of them, agree role by role."""
+    from csp.crm_client.fake import FakeCrmClient
+    fake = FakeCrmClient()
+    for crm_id in ("usr_csm1", "usr_sup1", "usr_vpcx", "usr_onb1", "usr_ae1"):
+        real = live.crm.get_access(live.as_user(crm_id))
+        imitation = fake.get_access(Acting(crm_id, next(u["email"] for u in fake._data["users"] if u["id"] == crm_id)))
+        assert real["account_scope"] == imitation["account_scope"], crm_id
+        assert real["object_scopes"] == imitation["object_scopes"], crm_id
+        assert real["field_classes"] == imitation["field_classes"], crm_id
+
+
+def _fresh_cache(live):
+    from csp.services import assignments
+    db = live.csp_db
+    for name in [*cache.CACHE.values(), "sync_checkpoints", "sync_runs", "csm_assignments", "csm_assignment_history",
+                 "projection_versions", "access_grants", "meta"]:
+        db[name].delete_many({})
+    sync.sync_all(db, live.crm, "live")
+    return assignments.import_from_crm(db, live.crm, None, assignments.ownership(db, live.crm))
+
+
+def test_customer_360_reads_match_the_crm(live, user):
+    from csp import access
+    from csp.services import customers, timeline
+    counts = _fresh_cache(live)
+    assert counts["unmatched"] == 0 and counts["imported"] > 0
+    db = live.csp_db
+    sam = user("csu_csm1")
+    grant = access.grant_for(db, live.crm, sam)
+    crm_ids, cursor = set(), None
+    while True:
+        page = live.crm.list_accounts(live.as_user("usr_csm1"), cursor=cursor, limit=100)
+        crm_ids |= {a["id"] for a in page["items"]}
+        if not (cursor := page.get("next_cursor")):
+            break
+    listed = customers.search(db, grant, page=1)
+    assert listed["total"] == len(crm_ids)
+    acc_id = _customer_of(live, "usr_csm1")["_id"]
+    cached = customers.get_account(db, grant, acc_id)
+    assert cached["display_name"] == live.crm.get_account(live.as_user("usr_csm1"), acc_id)["display_name"]
+    assert customers.get_account(db, grant, _customer_of(live, "usr_csm2")["_id"]) is None
+    feed = timeline.build(db, grant, cached)
+    assert {"assignment", "subscription", "contract"} <= {e["kind"] for e in feed["entries"]}
+    sup = access.grant_for(db, live.crm, user("csu_sup1"))
+    assert customers.records(db, sup, "renewal", acc_id) is None and not sup.commercial
+    assert customers.get_account(db, sup, acc_id)["arr_usd"] is None
+
+
+def test_csp_assignment_change_reaches_the_crm_and_moves_access(live, user):
+    from csp import access
+    from csp.services import assignments, customers
+    _fresh_cache(live)
+    live.give_csp("csm_assignment")
+    db = live.csp_db
+    db.meta.delete_one({"_id": "crm_ownership"})
+    vp = user("csu_vpcx")
+    acc = _customer_of(live, "usr_csm1")
+    acc_id = acc["_id"]
+    # The CRM seed makes the CSM the account owner too, and the CSM projection does not move owner_id
+    # (raised for decision in the Phase 4 report). Hand ownership to the AE so only the CSM role counts here.
+    live.store.accounts.update_one({"_id": acc_id}, {"$set": {"owner_id": acc.get("ae_id")}})
+    grant = access.grant_for(db, live.crm, vp)
+    sam_grant = access.grant_for(db, live.crm, user("csu_csm1"))
+    assert sam_grant.sees(acc_id)
+    assignments.change(db, live.crm, vp, grant, customers.get_account(db, grant, acc_id), "csu_csm2", None, None,
+                       "Territory rebalance")
+    assert outbox.deliver(db, live.crm) == {"sent": 1}
+    assert live.store.accounts.find_one({"_id": acc_id})["csm_id"] == "usr_csm2"
+    assert db.csm_assignments.find_one({"_id": acc_id})["projection_status"] == "synced"
+    # Sam's grant was expired by the confirmation; the CRM no longer lists the account for him
+    assert live.csp_db.access_grants.find_one({"_id": "csu_csm1"})["stale"]
+    assert not access.grant_for(db, live.crm, user("csu_csm1")).sees(acc_id)
+    assert access.grant_for(db, live.crm, user("csu_csm2")).sees(acc_id)

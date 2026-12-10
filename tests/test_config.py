@@ -65,3 +65,21 @@ def test_defaults_are_safe_for_development(monkeypatch, tmp_path):
 def test_unusable_assertion_key_is_refused():
     with pytest.raises(ConfigError, match="Ed25519"):
         validate(make_settings(**{**PROD_OK, "crm_assertion_key": "not-a-key"}))
+
+
+def test_fake_crm_csp_owns_is_checked(monkeypatch):
+    validate(make_settings(fake_crm_csp_owns=("csm_assignment",)))
+    with pytest.raises(ConfigError, match="unknown capabilities"):
+        validate(make_settings(fake_crm_csp_owns=("everything",)))
+    with pytest.raises(ConfigError, match="only applies to CRM_MODE=fake"):
+        validate(make_settings(fake_crm_csp_owns=("csm_assignment",), crm_mode="http", crm_base_url="http://crm",
+                               crm_service_key="k", crm_assertion_key=TEST_SIGNING_KEY))
+    monkeypatch.setenv("FAKE_CRM_CSP_OWNS", "csm_assignment, health")
+    monkeypatch.setenv("CRM_MODE", "fake")
+    assert load_settings().fake_crm_csp_owns == ("csm_assignment", "health")
+
+
+def test_fake_ownership_setting_reaches_the_fake_crm(db):
+    from csp.web.app import create_app
+    app = create_app(make_settings(fake_crm_csp_owns=("csm_assignment",)))
+    assert app.state.crm.ownership["csm_assignment"] == "csp"

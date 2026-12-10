@@ -24,8 +24,10 @@ MODULES: tuple[Module, ...] = (
            "Your portfolio at a glance.", empty=False),
     Module("customers", "Customers", "/accounts", "crm_data", 4,
            "Customer list and Customer 360, from synchronized CRM data plus CSP-owned work.", empty=False),
+    Module("assignments", "CSM Assignments", "/assignments", "csm_assignment", 4,
+           "Primary and backup CSM and CS team per account; owned by the CSP after cutover.", empty=False),
     Module("products", "Products", "/products", "crm_data", 4,
-           "Product catalog and subscriptions by customer, from the CRM."),
+           "Product catalog and subscriptions by customer, from the CRM.", empty=False),
     Module("health", "Health Scores", "/health", "health", 5,
            "Configurable, versioned health models; the CSP becomes the source of health and writes it back."),
     Module("intelligence", "Customer Intelligence", "/intelligence", "intelligence", 6,
@@ -46,8 +48,8 @@ BY_KEY = {m.key: m for m in MODULES}
 # Customer 360 tabs (PRD 5.5): key, label, guide phase for the CSP-owned content.
 ACCOUNT_TABS: tuple[tuple[str, str, int], ...] = (
     ("overview", "Overview", 2),
-    ("contacts", "Contacts", 2),
-    ("products", "Products", 2),
+    ("contacts", "Contacts", 4),
+    ("products", "Products", 4),
     ("health", "Health", 5),
     ("revenue", "Revenue", 2),
     ("timeline", "Activities & Timeline", 4),

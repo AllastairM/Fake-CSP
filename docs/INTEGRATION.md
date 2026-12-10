@@ -82,7 +82,20 @@ Reconciliation compares the CRM's full id and version list (`sync_ids`) with the
 
 `integration/cache.py`: one collection per object (`crm_accounts`, `crm_contacts`, `crm_hierarchy_edges`, `crm_products`, `crm_contracts`, `crm_subscriptions`, `crm_renewals`, `crm_arr_movements`, `crm_opportunities`, `crm_usage`, `crm_support_summaries`, `crm_onboarding_projects`, `crm_user_records`). Each document is `{_id: CRM id, version, updated_at, deleted, record, account_id, synced_at, source}`. A write lands only when its version is newer, so events and sync pages can arrive in any order, any number of times.
 
-Records come from the integration user, so the cache holds COMMERCIAL fields but never restricted classes: the contract excludes them and `scrub` drops them again. **No page reads the cache yet.** Pages still read live as the signed-in user. Guide Phase 4 decides how cached data is shown, with each person's CRM access grant applied.
+Records come from the integration user, so the cache holds COMMERCIAL fields but never restricted classes: the contract excludes them and `scrub` drops them again. Since guide Phase 4, pages read the cache through each person's access grant (next section).
+
+## Access grants and freshness (guide Phase 4)
+
+`access.py` keeps each person's grant from `GET /me/access` in `access_grants` for at most 15 minutes (`account_scope`, `account_ids`, `object_scopes`, `field_classes`). `Grant.sees(account, object)` and `Grant.account_filter(object)` turn it into checks and Mongo filters; `Grant.redact` blanks COMMERCIAL fields. The inbox expires grants on access-related events; a confirmed CSM projection expires every assigned-scope grant.
+
+Freshness (`services/customers.freshness`) is the later of the object's last successful sync and the record's own sync time, against the BATCH_SYNC_CONTRACT section 6 targets: 15 minutes for accounts, contacts and hierarchy; 1 hour for subscriptions, contracts, renewals and ARR movements; 24 hours for usage and support. Customer 360 re-reads a stale account live as the person.
+
+## CSM assignment (guide Phase 4)
+
+`services/assignments.py`. Who owns the capability comes from the CRM's `GET /meta` ownership flags, cached for 60 seconds in `meta`.
+
+- **CRM owns (import and shadow).** `import_from_crm` re-matches users to the CRM directory, then copies each synced account's `cs_assignment` (or `csm_id`) into `csm_assignments`, with history entries (source `migration`), and raises the projection version floor to the CRM's `assignment_version`. The `assignments` job repeats it every 15 minutes. Edits are refused; the CSM Assignments page lists differences.
+- **CSP owns (after cutover).** People with `csm_assignment` write change the assignment on Customer 360, in bulk from Customers, or for all child sites. Each change writes the assignment (`projection_status: pending`), a history entry and an audit entry, and queues the outbox write. When the outbox closes the entry, `on_projection` sets `synced`, `failed` or `superseded`; `synced` also expires grants, so access follows. Imports then add only accounts the CSP has never assigned.
 
 ## Write-backs (CSP to CRM)
 
@@ -92,7 +105,7 @@ Records come from the integration user, so the cache holds COMMERCIAL fields but
 - **CSQL** expansion opportunities use the `csql_id` as the key. Queuing the same CSQL twice returns the first entry, and the CRM creates at most one opportunity for it.
 - Outcomes: `sent`; `superseded`; `failed` for other 409s (`not_owner`, `idempotency_mismatch`), 400, 422, 403 and 404, or after 8 attempts. CRM outages are retried after 30 seconds, then with the delay doubling up to 1 hour. Every outcome is audited (`*_writeback_sent`, `_superseded`, `_failed`). CS Ops can resend a failed entry.
 
-The CRM also audits each projection (`csm_assignment_projection`, `health_summary_projection`, `csql_create`), naming the CSP user in `detail.act`. The pages that queue these writes arrive in their phases (assignment in 4, health in 5, CSQL in 7). In Phase 3 the outbox functions are complete and tested.
+The CRM also audits each projection (`csm_assignment_projection`, `health_summary_projection`, `csql_create`), naming the CSP user in `detail.act`. CSM assignment is queued from the Phase 4 pages; health (Phase 5) and CSQL (Phase 7) arrive in their phases.
 
 ## Jobs and the worker
 

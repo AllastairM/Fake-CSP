@@ -43,13 +43,30 @@ def link_crm_user(db: Database, crm: CrmClient, user_doc: dict) -> dict:
     while it is down) and the skip is audited.
     """
     actor = CurrentUser.from_doc(user_doc)
-    previous = user_doc.get("crm_user_id")
     try:
         users = crm.list_users(integration(user_doc["_id"]))
     except CrmUnavailable:
         audit(db, actor, "crm_match_skipped", "user", user_doc["_id"], detail={"reason": "crm unavailable"})
         return user_doc
     refresh_directory(db, users)
+    return _apply(db, actor, user_doc, users)
+
+
+def link_all(db: Database, crm: CrmClient) -> int:
+    """Re-match every active CSP user against one read of the CRM directory, by the same email
+    rule as sign-in. Used before CSM assignment imports, so people who have not signed in yet
+    are still recognised. Returns how many links changed. CrmUnavailable propagates."""
+    users = crm.list_users(integration(None))
+    refresh_directory(db, users)
+    changed = 0
+    for doc in db.users.find({"active": True}):
+        after = _apply(db, None, doc, users)
+        changed += after.get("crm_user_id") != doc.get("crm_user_id")
+    return changed
+
+
+def _apply(db: Database, actor, user_doc: dict, users: list[dict]) -> dict:
+    previous = user_doc.get("crm_user_id")
     match = find_crm_user(users, user_doc["email"])
     if match:
         if match["id"] != previous:
