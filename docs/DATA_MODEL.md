@@ -62,6 +62,21 @@ Validators (`moderate` mode, real MongoDB only): `users` requires `_id, email, n
 
 `meta` gains `health_legacy_import` (when the CRM history was imported and how many rows). Seed version 4 adds the default model ("Standard health model", version 1: Product Adoption 30%, Customer Engagement 20%, Customer Sentiment 20%, Support Experience 15%, Commercial Health 15%) and three alert rules.
 
+## Collections built in guide Phase 6 (customer intelligence)
+
+| Collection | Holds | Key fields | Indexes |
+|---|---|---|---|
+| `intelligence_settings` | AI processing settings (one document, `_id` `default`) | `enabled`, `regions_enabled`, `sources.activities`, `send_cs_internal`, `send_commercial_banded`, `period_days`, `topics` (key: `label`, `keywords`, `active`), `external_approved`, `version`, `updated_at`, `updated_by` | — |
+| `intelligence_runs` | Each processing run, append-only, with the verified facts it used | `_id` (`irun_*`), `account_id`, `trigger`, `by`, `processed_at`, `period_from`, `period_to`, `region`, `status` (`ok`, `ai_off`, `failed`), `reason`, `provider`, `model_version`, `external`, `classes_sent`, `withheld_facts`, `excluded` (note ref, reason), `facts` (key, label, value, display, ref with collection, id and as-of, class, CRM object), `documents` (note refs used), `settings_version`, `data_region` | `(account_id, processed_at)` |
+| `intelligence_insights` | AI interpretation, append-only | `_id` (`ins_*`), `run_id`, `account_id`, `kind` (`summary`, `sentiment`, `topic`, `signal`, `next_action`), `key`, `content`, `refs`, `classes`, `objects`, `label` (always `ai_interpretation`), `provider`, `model_version`, `processed_at`, `processing_region`, `period_from`, `period_to`, `feedback` (by, at, helpful, comment); per kind: summary `items` (text, refs, classes, objects); sentiment `confidence`, `matched`; topic `evidence` (ref, snippet); signal `signal_kind`, `direction`; action `why` | `run_id`, `(account_id, kind)` |
+| `intelligence_current` | The latest run per account, for lists | `_id` (account), `run_id`, `processed_at`, `status`, `reason`, `provider`, `model_version`, `overall_sentiment` (after corrections), `signals`, `actions` (with status), `topics` (not dismissed), `data_region` | `status`, `overall_sentiment` |
+| `intelligence_corrections` | People's corrections, carried to later runs | `_id` (`icr_*`), `account_id`, `kind` (`sentiment`, `topic`), `key` (note ref or topic), `value`, `original`, `reason`, `by`, `at`, `insight_id`, `data_region` | unique `(account_id, kind, key)` |
+| `intelligence_action_state` | What happened to each recommended action | `_id` (`ias_*`), `account_id`, `key`, `status` (`open`, `done`, `not_relevant`), `note`, `by`, `at` | unique `(account_id, key)` |
+| `intelligence_queue` | Accounts waiting for a refresh | `_id` (account), `queued_at`, `reasons`, `gen`, `lease_until` | `queued_at`, `lease_until` |
+| `ai_requests` | One entry per AI call, metadata only | `_id` (`air_*`), `run_id`, `account_id`, `purpose`, `provider`, `model_version`, `region`, `external`, `field_classes_sent`, `documents_sent`, `facts_sent`, `documents_excluded`, `processed_at`, `status`, `error` (type only), `latency_ms` | `account_id`; TTL 30 days on `processed_at` |
+
+No prompt or response text is stored anywhere. Topic evidence keeps short quotes (up to 220 characters) from CS notes that passed screening; those notes are already in `activities`. In fake mode with `CSP_DEMO_ACTIVITIES`, `activities` gains eight synthetic notes marked `source: demo_seed`.
+
 ## Identity
 
 - CSP user ids are `csu_*`. CRM user ids are `usr_*`. `crm_user_id` is set only by `csp.identity` at sign-in, from the verified email; it is never typed in.

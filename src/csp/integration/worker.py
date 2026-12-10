@@ -59,6 +59,16 @@ def _health_events(db, crm, worker, now_fn):
     return health.process_queue(db, crm, now_fn)
 
 
+def _intelligence_events(db, crm, worker, now_fn):
+    from ..services import intelligence
+    return intelligence.process_queue(db, now_fn)
+
+
+def _intelligence_daily(db, crm, worker, now_fn):
+    from ..services import intelligence
+    return intelligence.run_daily(db, now_fn)
+
+
 def _health_daily(db, crm, worker, now_fn):
     from ..services import health
     return health.run_daily(db, crm, now_fn)
@@ -73,6 +83,8 @@ JOBS: dict[str, tuple[timedelta, Callable, str]] = {
     "assignments": (timedelta(minutes=15), _assignments, "Mirror CRM CSM assignments until cutover"),
     "health_events": (timedelta(seconds=30), _health_events, "Recalculate health after changes"),
     "health_daily": (timedelta(hours=1), _health_daily, "Daily health recalculation and CRM heartbeat"),
+    "intelligence_events": (timedelta(minutes=1), _intelligence_events, "Refresh customer intelligence after changes"),
+    "intelligence_daily": (timedelta(hours=1), _intelligence_daily, "Daily customer intelligence refresh"),
 }
 LEASE = timedelta(minutes=30)
 
@@ -150,6 +162,8 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     settings = load_settings()
     log.configure(settings.log_level)
+    from ..services import intelligence
+    intelligence.configure(settings.ai_provider)
     db = connect(settings.mongodb_uri, settings.db_name)
     ensure_schema(db, real=not settings.uses_mock_db)
     crm = make_client(settings)

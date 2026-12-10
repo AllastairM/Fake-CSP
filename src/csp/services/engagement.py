@@ -65,8 +65,10 @@ def set_relationship(db: Database, user: CurrentUser, grant: Grant, account: dic
           changes={k: {"from": before.get(k), "to": doc[k]} for k in ("roles", "relationship_status",
                                                                        "last_engagement_on") if before.get(k) != doc[k]},
           detail={"contact_id": contact["id"]})
+    from . import intelligence
     from .health import enqueue
     enqueue(db, account["id"], "relationship changed")
+    intelligence.enqueue(db, account["id"], "relationship changed")
     return doc
 
 
@@ -88,8 +90,10 @@ def add_activity(db: Database, user: CurrentUser, grant: Grant, account: dict, k
            "occurred_at": occurred, "user_id": user.id, "created_at": utcnow(), "data_region": account.get("data_region")}
     db.activities.insert_one(doc)
     audit(db, user, "activity_created", "account", account["id"], detail={"activity_id": doc["_id"], "type": kind})
+    from . import intelligence
     from .health import enqueue
     enqueue(db, account["id"], f"{kind} logged")
+    intelligence.enqueue(db, account["id"], f"{kind} logged")
     return doc
 
 

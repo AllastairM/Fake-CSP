@@ -61,7 +61,7 @@
     <thead><tr><th scope="col">Account</th><th scope="col">Score</th><th scope="col">Status</th><th scope="col">Trend</th><th scope="col" class="num">Change</th><th scope="col">Model</th><th scope="col">Calculated</th></tr></thead>
     <tbody>{% for r in data.rows %}<tr>
       <td><a href="/accounts/{{ r._id }}?tab=health">{{ r.name }}</a></td>
-      <td><div class="hbar"><div class="track" aria-hidden="true"><div class="fill" style="width: {{ r.effective_score }}%"></div></div><span class="val">{{ r.effective_score }}</span></div></td>
+      <td><div class="hbar"><svg class="track" viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true"><rect class="fill" width="{{ r.effective_score }}" height="8"/></svg><span class="val">{{ r.effective_score }}</span></div></td>
       <td>{{ r.effective_status }}{% if r.active_override %} <span class="badge" title="Manual override">override</span>{% endif %}{% if r.critical_missing %} <span class="badge warn" title="Critical input missing or stale">data</span>{% endif %}</td>
       <td>{{ {'up': '▲ up', 'down': '▼ down', 'flat': 'flat'}.get(r.trend, '—') }}</td>
       <td class="num">{{ '%+d' % r.score_change if r.score_change else '' }}</td>

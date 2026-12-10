@@ -55,6 +55,16 @@ Navigation shows a module only when the role may read its object, and the module
 - **What the CRM receives** is only the contract's health summary: no inputs, criteria, reasons or override text.
 - **No sensitive content:** inputs are counts, percentages and dates; free text appears only in model descriptions, override reasons and rule names, all length-limited.
 
+## Customer intelligence and AI (guide Phase 6)
+
+- **No external AI service is connected** (OI-06 open). `AI_PROVIDER` accepts only `local` (the built-in provider, in-process) or `off`; anything else stops start-up. An external adapter would also need `external_approved`, which the settings page cannot set.
+- **What the AI may read** (`services/ai.py` policy step): INTERNAL facts; CS-internal notes and relationship context when allowed; commercial values only as bands when allowed; never contact names or emails; restricted classes never exist in the CSP. Notes that look like they hold health information, government ids, contact details or payment details are left out entirely and listed on the page with the reason.
+- **Regional control:** an account is processed only when its data region is enabled and served by the provider; otherwise only verified facts are shown.
+- **Who may do what** (ROLE_MAPPING): every role except support and sales reads intelligence for the accounts their grant shows; feedback, corrections and action status need `ai_feedback` with the record-level rule; processing settings are read by executives, leaders and managers and changed by CS Ops (`ai_settings`, CSP-D-058). All checks are in the services; refusals are audited.
+- **Interpretation follows the grant:** each insight carries the classes and CRM objects of its sources and is hidden from anyone who cannot see them; the page says how many are hidden.
+- **Audit:** each run (`intelligence_generated`, with status, classes sent, notes left out, provider, version and region), manual refreshes, feedback (without the comment), corrections (before and after), action status and settings changes. `ai_requests` keeps metadata only, for 30 days.
+- **Insights never write** to the CRM or to verified CSP data, and recommended actions are never carried out automatically.
+
 ## Headers
 
 Every response carries `Content-Security-Policy: default-src 'self'` (no inline script or style), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin` and `X-Request-Id`. Signed-in pages also send `Cache-Control: no-store`. HSTS is added in production, and `X-Robots-Tag: noindex, nofollow` everywhere else.

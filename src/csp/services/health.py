@@ -206,6 +206,9 @@ def score_account(db: Database, crm: CrmClient | None, account_id: str, trigger:
     db.health_current.replace_one({"_id": account_id}, cur, upsert=True)
     from .health_alerts import evaluate as evaluate_alerts
     evaluate_alerts(db, acc, prev_cur, cur, result, now)
+    if (prev_cur.get("effective_status"), prev_cur.get("effective_score")) != (eff_status, eff_score):
+        from .intelligence import enqueue as refresh_intelligence
+        refresh_intelligence(db, account_id, "health changed")
     if crm is not None and result["scored"] and ownership(db, crm, now, "health") == "csp":
         _project(db, cur, now)
     return cur

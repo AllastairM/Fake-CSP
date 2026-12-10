@@ -56,6 +56,14 @@ INDEXES: dict[str, list[tuple[list[tuple[str, int]], dict]]] = {
                       ([("rule_id", 1), ("account_id", 1), ("status", 1)], {})],
     "notifications": [([("user_id", 1), ("read_at", 1), ("at", -1)], {})],
     "workflow_events": [([("type", 1), ("at", -1)], {}), ([("account_id", 1)], {})],
+    # guide Phase 6: customer intelligence
+    "intelligence_runs": [([("account_id", 1), ("processed_at", -1)], {})],
+    "intelligence_insights": [([("run_id", 1)], {}), ([("account_id", 1), ("kind", 1)], {})],
+    "intelligence_current": [([("status", 1)], {}), ([("overall_sentiment", 1)], {})],
+    "intelligence_corrections": [([("account_id", 1), ("kind", 1), ("key", 1)], {"unique": True})],
+    "intelligence_action_state": [([("account_id", 1), ("key", 1)], {"unique": True})],
+    "intelligence_queue": [([("queued_at", 1)], {}), ([("lease_until", 1)], {})],
+    "ai_requests": [([("account_id", 1)], {}), ([("processed_at", 1)], {"expireAfterSeconds": 30 * 24 * 3600})],
 }
 
 

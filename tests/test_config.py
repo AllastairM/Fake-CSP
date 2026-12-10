@@ -22,6 +22,8 @@ def test_valid_production_settings_pass():
     ({"crm_mode": "fake"}, "CRM_MODE=http"),
     ({"crm_base_url": "http://crm.example"}, "https://"),
     ({"crm_event_secret": None}, "CRM_EVENT_SECRET"),
+    ({"demo_activities": True}, "CSP_DEMO_ACTIVITIES"),
+    ({"ai_provider": "openai"}, "OI-06"),
 ])
 def test_production_refuses_unsafe_settings(override, message):
     with pytest.raises(ConfigError, match=message):
@@ -83,3 +85,10 @@ def test_fake_ownership_setting_reaches_the_fake_crm(db):
     from csp.web.app import create_app
     app = create_app(make_settings(fake_crm_csp_owns=("csm_assignment",)))
     assert app.state.crm.ownership["csm_assignment"] == "csp"
+
+
+def test_only_approved_ai_providers_are_accepted():
+    validate(make_settings(ai_provider="local"))
+    validate(make_settings(ai_provider="off"))
+    with pytest.raises(ConfigError, match="OI-06"):
+        validate(make_settings(ai_provider="some-cloud-llm"))
