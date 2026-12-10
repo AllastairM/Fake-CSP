@@ -33,10 +33,12 @@ class BadRequest(Exception):
 def create_app(settings: Settings | None = None, crm: CrmClient | None = None) -> FastAPI:
     settings = settings or load_settings()
     log.configure(settings.log_level)
-    app = FastAPI(title="Fake-CSP", version="0.5.0", docs_url="/api/docs", redoc_url=None,
+    app = FastAPI(title="Fake-CSP", version="0.6.0", docs_url="/api/docs", redoc_url=None,
                   openapi_url="/api/openapi.json")
     app.state.settings = settings
     app.state.crm = crm or make_client(settings)
+    from ..services import intelligence
+    intelligence.configure(settings.ai_provider)
     app.add_middleware(SessionMiddleware, secret_key=settings.secret_key, session_cookie="csp_session",
                        max_age=12 * 3600, same_site="lax", https_only=settings.is_production)
     app.mount("/static", StaticFiles(directory=str(Path(__file__).parent / "static")), name="static")
@@ -48,7 +50,7 @@ def create_app(settings: Settings | None = None, crm: CrmClient | None = None) -
         for capability in settings.fake_crm_csp_owns:
             app.state.crm.ownership[capability] = "csp"
         if settings.seed_on_start:
-            bootstrap_fake_cache(db, app.state.crm)
+            bootstrap_fake_cache(db, app.state.crm, demo_activities=settings.demo_activities)
     app.state.worker_stop = None
     if settings.worker_enabled:  # guide Phase 3: sync, events and write-backs in this process
         from ..integration import worker
@@ -231,25 +233,30 @@ def create_app(settings: Settings | None = None, crm: CrmClient | None = None) -
                 "crm": {"ok": crm.get("ok", False), "mode": crm.get("mode")}}
         return JSONResponse(body, status_code=200 if db_ok else 503)
 
-    from . import api, customer_routes, health_routes, integration_routes, routes
+    from . import api, customer_routes, health_routes, integration_routes, intelligence_routes, routes
     app.include_router(customer_routes.router)
     app.include_router(health_routes.router)
+    app.include_router(intelligence_routes.router)
     app.include_router(routes.router)
     app.include_router(api.router)
     app.include_router(integration_routes.router)
     return app
 
 
-def bootstrap_fake_cache(db, crm: CrmClient) -> None:
+def bootstrap_fake_cache(db, crm: CrmClient, demo_activities: bool = False) -> None:
     """Development with the fake CRM: fill the cache from the fixture once and import assignments,
     so pages have data without running the worker. Never used with CRM_MODE=http."""
     from ..integration import sync
-    from ..services import assignments, customers, health
+    from ..services import assignments, customers, demo, health, intelligence
     if not customers.cache_ready(db):
         sync.sync_all(db, crm, "startup")
         assignments.import_from_crm(db, crm, None, assignments.ownership(db, crm))
+    if demo_activities:
+        demo.add_activities(db)
     if not db.health_current.count_documents({}):  # first scores, so the health pages have data
         health.run_daily(db, crm)
+    if not db.intelligence_current.count_documents({}):  # first insights, so the intelligence pages have data
+        intelligence.run_daily(db)
 
 
 def get_app() -> FastAPI:  # uvicorn --factory csp.web.app:get_app

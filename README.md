@@ -2,7 +2,7 @@
 
 A standalone Customer Success Platform integrated with [Fake-CRM](https://github.com/AllastairM/Fake-CRM). The CRM keeps the commercial record (accounts, contacts, contracts, subscriptions, renewals). The CSP will own customer health, intelligence, success plans, playbooks and surveys, and write a health summary back to the CRM.
 
-**Status: guide Phase 5, configurable health scoring (awaiting review).** Pages read the CSP's synced copy of CRM data through each person's CRM access grant, so everyone sees exactly what the CRM lets them see. You can search and filter customers, open Customer 360 (overview, hierarchy and sites, contacts with CSP relationship context, products, revenue, and a filterable timeline with CS activities), see how fresh each piece of data is, and manage CSM assignments: mirrored from the CRM until cutover, then owned and edited in the CSP and projected back to the CRM. **Health Scores** calculates each customer's health from configurable, versioned models (categories, weights, rules, missing-data handling, segment assignment), keeps the history, explains every score, raises alerts, and, once the CRM hands health over, sends the CRM a read-only summary. With `CRM_MODE=http` the CSP talks to Fake-CRM's service API (sync, signed change events, write-backs); CS Ops and CS leaders see it on **Integration health**. Intelligence, playbooks and surveys are empty pages until their phases.
+**Status: guide Phase 6, customer intelligence (awaiting review).** Pages read the CSP's synced copy of CRM data through each person's CRM access grant, so everyone sees exactly what the CRM lets them see. You can search and filter customers, open Customer 360 (overview, hierarchy and sites, contacts with CSP relationship context, products, revenue, and a filterable timeline with CS activities), see how fresh each piece of data is, and manage CSM assignments: mirrored from the CRM until cutover, then owned and edited in the CSP and projected back to the CRM. **Health Scores** calculates each customer's health from configurable, versioned models (categories, weights, rules, missing-data handling, segment assignment), keeps the history, explains every score, raises alerts, and, once the CRM hands health over, sends the CRM a read-only summary. **Customer Intelligence** puts verified facts (with source and time) beside clearly labelled, source-cited AI interpretation: an account summary, sentiment per note, topics and concerns, renewal and expansion signals and recommended next actions, which people can rate and correct. The AI service is an interface with one built-in provider that runs inside the CSP; no external AI service is connected. With `CRM_MODE=http` the CSP talks to Fake-CRM's service API (sync, signed change events, write-backs); CS Ops and CS leaders see it on **Integration health**. Revenue, playbooks and surveys are empty pages until their phases.
 
 | Guide phase | What | State |
 |---|---|---|
@@ -11,8 +11,8 @@ A standalone Customer Success Platform integrated with [Fake-CRM](https://github
 | 2 | CSP application foundation | Done |
 | 3 | CRM integration enablement (service API and events, in Fake-CRM) | Done |
 | 4 | Customer 360 and data synchronization | Done |
-| 5 | Configurable health scoring | **Awaiting review** |
-| 6 | Customer intelligence | Not started |
+| 5 | Configurable health scoring | Done |
+| 6 | Customer intelligence | **Awaiting review** |
 | 7 | Revenue, renewals and expansion | Not started |
 | 8 | Playbooks, success plans and automation | Not started |
 | 9 | Surveys and customer feedback | Not started |

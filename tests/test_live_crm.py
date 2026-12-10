@@ -508,3 +508,36 @@ def test_health_scoring_shadow_cutover_and_read_only_summary(live, user):
     # nothing changed: no second summary; the heartbeat resends a day later
     health.score_account(db, live.crm, acc, "event", now=later)
     assert db.crm_outbox.count_documents({"kind": "health_summary", "account_id": acc}) == 1
+
+
+def test_intelligence_reads_real_crm_data_and_writes_nothing_back(live, user):
+    """Guide Phase 6 against the real Fake-CRM: facts come from data synced through the contract, every eligible
+    account is processed in its own region, and nothing goes back to the CRM."""
+    import json
+
+    from csp import access
+    from csp.services import health, intelligence
+    _fresh_cache(live)
+    db = live.csp_db
+    for name in ("health_current", "health_scores", "health_queue", "crm_outbox", "intelligence_current",
+                 "intelligence_runs", "intelligence_insights", "intelligence_queue", "ai_requests"):
+        db[name].delete_many({})
+    health.run_daily(db, live.crm)
+    crm_before = {n: json.dumps(list(live.store[n].find()), default=str, sort_keys=True)
+                  for n in ("accounts", "renewals", "contacts", "audit_log")}
+    eligible = live.store.accounts.count_documents({"account_type": "Customer", "status": "active",
+                                                    "org_role": {"$ne": "Site"}})
+    assert intelligence.run_daily(db)["generated"] == eligible
+    assert db.intelligence_current.count_documents({"status": "ok"}) == eligible
+    assert db.crm_outbox.count_documents({}) == 0
+    for n, before in crm_before.items():
+        assert json.dumps(list(live.store[n].find()), default=str, sort_keys=True) == before, n
+    acc = _customer_of(live, "usr_csm1")
+    run = db.intelligence_runs.find_one({"account_id": acc["_id"]})
+    assert run["region"] == acc["data_region"]
+    sources = {f["ref"]["collection"] for r in db.intelligence_runs.find() for f in r["facts"]}
+    assert {"crm_accounts", "crm_usage", "crm_support_summaries", "crm_renewals", "health_current"} <= sources
+    # a CSM's live CRM grant limits the portfolio to their accounts
+    grant = access.grant_for(db, live.crm, user("csu_csm1"))
+    rows = intelligence.portfolio(db, grant)["rows"]
+    assert rows and {r["id"] for r in rows} <= {a["_id"] for a in live.store.accounts.find({"csm_id": "usr_csm1"})}

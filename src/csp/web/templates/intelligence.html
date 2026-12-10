@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf_input with context %}
+{% import "_intel.html" as ix %}
+{% block title %}Customer Intelligence{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Customer Intelligence</h1>
+    <p class="muted">Sentiment, renewal and expansion signals and recommended actions for the customer accounts you can see. {{ ix.ai_label() }} items are generated and cite their sources; open an account for the verified facts beside them.</p></div>
+  <div class="inline">{% if can('ai_settings') %}<a class="btn secondary" href="/intelligence/settings">AI processing settings</a>{% endif %}</div>
+</div>
+
+<div class="card">
+  <h2>AI processing</h2>
+  {% if not provider %}
+  <p><span class="badge warn"><span aria-hidden="true">!</span> Off</span> No AI service is configured (<span class="mono">AI_PROVIDER=off</span>). Verified facts are still gathered; no interpretation is produced.</p>
+  {% elif not settings.enabled %}
+  <p><span class="badge warn"><span aria-hidden="true">!</span> Switched off</span> CS Ops have switched AI processing off. Verified facts are still gathered.</p>
+  {% else %}
+  <p><span class="badge good"><span aria-hidden="true">✓</span> On</span> {{ provider.name }} version {{ provider.version }}, {{ 'an external service' if provider.external else 'built into the CSP: nothing is sent outside it' }}. Regions: {{ settings.regions_enabled | join(', ') or 'none' }}.</p>
+  {% endif %}
+  <p class="source">Last 30 days: {{ stats.requests_30d }} processing runs, {{ stats.failed_30d }} failed, {{ stats.excluded_30d }} notes left out by screening. {{ stats.feedback }} feedback responses ({{ stats.helpful }} helpful), {{ stats.corrections }} corrections.{% if queued %} {{ queued }} accounts waiting for a refresh.{% endif %}</p>
+</div>
+
+<div class="grid g4 status-tiles">
+  <a class="stat" href="/intelligence?sentiment=negative" {% if sentiment == 'negative' %}aria-current="page"{% endif %}><div class="label">{{ ix.sentiment('negative') }}</div><div class="value">{{ data.counts.get('negative', 0) }}</div><div class="sub">accounts with negative notes</div></a>
+  <a class="stat" href="/intelligence?signal=renewal_risk" {% if signal == 'renewal_risk' %}aria-current="page"{% endif %}><div class="label"><span class="badge bad"><span aria-hidden="true">!</span> Renewal risk</span></div><div class="value">{{ data.counts.get('renewal_risk', 0) }}</div><div class="sub">accounts</div></a>
+  <a class="stat" href="/intelligence?signal=expansion" {% if signal == 'expansion' %}aria-current="page"{% endif %}><div class="label"><span class="badge good"><span aria-hidden="true">↗</span> Expansion</span></div><div class="value">{{ data.counts.get('expansion', 0) }}</div><div class="sub">accounts</div></a>
+  <div class="stat"><div class="label">Open recommendations</div><div class="value">{{ data.counts.get('open_actions', 0) }}</div><div class="sub">across {{ data.total }} accounts</div></div>
+</div>
+{% if signal or sentiment %}<p><a href="/intelligence">Clear filter</a></p>{% endif %}
+
+<div class="card ai-box">
+  <h2>Accounts {{ ix.ai_label() }}</h2>
+  {% if data.rows %}
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Account</th><th scope="col">Sentiment</th><th scope="col">Signals</th><th scope="col">Topics</th><th scope="col">Top recommendation</th><th scope="col">Processed</th></tr></thead>
+    <tbody>{% for r in data.rows %}<tr>
+      <td><a href="/accounts/{{ r.id }}?tab=intelligence">{{ r.name }}</a></td>
+      <td>{% if r.status == 'ok' %}{{ ix.sentiment(r.sentiment) }}{% else %}<span class="muted" title="{{ r.reason }}">No AI run</span>{% endif %}</td>
+      <td>{% if r.renewal_risk %}<span class="badge bad">{{ r.renewal_risk }} renewal risk{{ 's' if r.renewal_risk != 1 }}</span>{% endif %}
+          {% if r.expansion %}<span class="badge good">{{ r.expansion }} expansion</span>{% endif %}</td>
+      <td class="small">{{ r.topics | map('replace', '_', ' ') | join(', ') }}</td>
+      <td class="small">{% if r.actions %}{{ r.actions[0].text }}{% if r.actions | length > 1 %} <span class="muted">+{{ r.actions | length - 1 }}</span>{% endif %}{% endif %}</td>
+      <td class="small">{{ fdt(r.processed_at) }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% else %}<p class="empty">No accounts match.</p>{% endif %}
+  <p class="source">Ordered by renewal risk, then negative sentiment, then open recommendations. Signals that use data the CRM hides for your role are not counted.</p>
+</div>
+{% endblock %}

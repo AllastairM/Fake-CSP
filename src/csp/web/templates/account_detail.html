@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_macros.html" import health, restricted, placeholder, freshness, not_allowed, person, csrf_input with context %}
+{% import "_intel.html" as ix %}
 {% block title %}{{ account.display_name }}{% endblock %}
 {% block content %}
 {% set tree = tree %}
@@ -14,7 +15,7 @@
 </div>
 
 <nav class="tabs" aria-label="Customer 360 sections">
-  {% for key, label, phase in tabs %}
+  {% for key, label, phase in tabs if key != 'intelligence' or can('intelligence') %}
   <a href="/accounts/{{ account.id }}?tab={{ key }}" class="{{ 'active' if tab == key }}"{% if tab == key %} aria-current="page"{% endif %}>{{ label }}</a>
   {% endfor %}
 </nav>
@@ -390,7 +391,7 @@
               <td class="num">{{ k.score if k.score is not none else '—' }}</td></tr>{% endfor %}</tbody>
           </table></div></details></td>
           <td class="num">{{ cat.weight }}%{% if cat.effective_weight_pct and cat.effective_weight_pct != cat.weight %} <span class="small muted" title="Share after leaving out categories with no data">→ {{ cat.effective_weight_pct }}%</span>{% endif %}</td>
-          <td>{% if cat.score is not none %}<div class="hbar"><div class="track" aria-hidden="true"><div class="fill" style="width: {{ cat.score }}%"></div></div><span class="val">{{ cat.score }}</span></div>{% else %}<span class="muted">No data</span>{% endif %}</td>
+          <td>{% if cat.score is not none %}<div class="hbar"><svg class="track" viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true"><rect class="fill" width="{{ cat.score }}" height="8"/></svg><span class="val">{{ cat.score }}</span></div>{% else %}<span class="muted">No data</span>{% endif %}</td>
           <td class="num">{{ cat.points if cat.points is not none else '—' }}</td>
           <td class="num">{{ cat.coverage_pct }}%</td></tr>
       {% endfor %}
@@ -460,7 +461,141 @@
   </div>
   {% endif %}
 {% elif tab == 'intelligence' %}
-  {{ placeholder('Customer Intelligence', 6, 'Signals, risks and opportunities with explainable evidence.') }}
+  {% if intel_denied %}
+  <div class="card"><p class="empty">Your role does not include Customer Intelligence.</p></div>
+  {% elif not intel_eligible %}
+  <div class="card"><p class="empty">Intelligence is kept for active top-level customer accounts. {% if account.org_role == 'Site' %}This is a site: open its parent account.{% endif %}</p></div>
+  {% else %}{% set iv = intel %}{% set run = iv.run %}
+  <div class="card legend-card">
+    <p><strong>How to read this tab.</strong> {{ ix.fact_label() }} values are read from CRM and CSP records, with their source and time.
+      {{ ix.ai_label() }} items are generated from those facts and approved CS notes; each cites its sources. AI items never change records and nothing they recommend happens automatically.</p>
+    <div class="inline">
+      {% if run %}<span class="small muted">Processed {{ fdt(run.processed_at) }} ({{ run.trigger }}){% if run.status == 'ok' %} by {{ run.provider }} {{ run.model_version }} in {{ run.region }}{% endif %}.</span>{% endif %}
+      <form method="post" action="/accounts/{{ account.id }}/intelligence/refresh" class="inline">{{ csrf_input() }}<button class="btn secondary" type="submit">Refresh now</button></form>
+    </div>
+  </div>
+  {% if not run %}
+  <div class="card"><p class="empty">No insights yet. They are produced within a few minutes of a change and at least daily, or press Refresh now.</p></div>
+  {% else %}
+  {% if run.status != 'ok' %}<div class="flash warning" role="status"><strong>No AI interpretation for this run.</strong> {{ run.reason }} Verified facts are still shown.</div>{% endif %}
+  <div class="grid g2">
+    <div class="card">
+      <h2>Key facts {{ ix.fact_label() }}</h2>
+      <div class="table-wrap"><table class="small">
+        <thead><tr><th scope="col">Fact</th><th scope="col">Value</th><th scope="col">Source</th><th scope="col">As of</th></tr></thead>
+        <tbody>{% for f in iv.facts %}<tr id="fact-{{ f.key }}">
+          <td>{{ f.label }}</td><td>{{ f.display }}</td>
+          <td>{% if f.tab %}<a href="/accounts/{{ account.id }}?tab={{ f.tab }}">{{ f.source }}</a>{% else %}{{ f.source }}{% endif %}</td>
+          <td class="nowrap">{{ fdt(f.ref.as_of) if f.ref.as_of else '—' }}</td></tr>{% endfor %}</tbody>
+      </table></div>
+      {% if iv.hidden_facts %}<p class="small"><span class="restricted">{{ iv.hidden_facts }} fact{{ 's' if iv.hidden_facts != 1 }} hidden by CRM for your role</span></p>{% endif %}
+    </div>
+    <div class="card ai-box">
+      <h2>Account summary {{ ix.ai_label() }}</h2>
+      {% if run.status == 'ok' %}
+      {% for sec in iv.summary if sec['items'] %}
+        <h3>{{ sec.content }}</h3>
+        <ul class="plain">{% for i in sec['items'] %}<li>{{ i.text }} {{ ix.cites(iv.cite, i.refs) }}</li>{% endfor %}</ul>
+      {% else %}<p class="empty">Nothing to summarise from the available sources.</p>{% endfor %}
+      {% if iv.summary %}{{ ix.feedback(account.id, iv.summary[0], csrf_input) if iv.can_feedback }}{% endif %}
+      {% else %}<p class="empty">Not available for this run.</p>{% endif %}
+    </div>
+  </div>
+  {% if iv.hidden_insights %}<p class="small"><span class="restricted">{{ iv.hidden_insights }} AI item{{ 's' if iv.hidden_insights != 1 }} hidden because {{ 'it uses' if iv.hidden_insights == 1 else 'they use' }} data the CRM hides for your role</span></p>{% endif %}
+
+  {% if run.status == 'ok' %}
+  <div class="grid g2">
+    <div class="card ai-box">
+      <h2>Renewal and expansion signals {{ ix.ai_label() }}</h2>
+      {% for s in iv.signals %}
+      <div class="signal">
+        {% if s.signal_kind == 'renewal' %}<span class="badge bad"><span aria-hidden="true">!</span> Renewal risk</span>{% else %}<span class="badge good"><span aria-hidden="true">↗</span> Expansion</span>{% endif %}
+        {{ s.content }} {{ ix.cites(iv.cite, s.refs) }}
+        {% if iv.can_feedback %}{{ ix.feedback(account.id, s, csrf_input) }}{% endif %}
+      </div>
+      {% else %}<p class="empty">No renewal or expansion signals in the available sources.</p>{% endfor %}
+    </div>
+    <div class="card ai-box">
+      <h2>Recommended next actions {{ ix.ai_label() }}</h2>
+      <p class="small muted">Suggestions only: nothing here is done automatically. Mark each one once someone has acted on it.</p>
+      {% for a in iv.actions %}{% set st = (a.state or {}).get('status', 'open') %}
+      <div class="signal">
+        <strong>{{ a.content }}</strong>{% if st != 'open' %} <span class="badge {{ 'good' if st == 'done' }}">{{ {'done': 'Done', 'not_relevant': 'Not relevant'}[st] }}</span>{% endif %}<br>
+        <span class="small">{{ a.why }}</span> {{ ix.cites(iv.cite, a.refs) }}
+        {% if iv.can_feedback %}
+        <form method="post" action="/accounts/{{ account.id }}/intelligence/actions/{{ a.key }}" class="inline small">{{ csrf_input() }}
+          <label class="sr-only" for="act-{{ a.key }}">Status</label>
+          <select id="act-{{ a.key }}" name="status">{% for v, l in [('open', 'Open'), ('done', 'Done'), ('not_relevant', 'Not relevant')] %}<option value="{{ v }}" {{ 'selected' if v == st }}>{{ l }}</option>{% endfor %}</select>
+          <input name="note" maxlength="300" placeholder="Note (optional)" aria-label="Note">
+          <button class="btn secondary small" type="submit">Save</button></form>
+        {{ ix.feedback(account.id, a, csrf_input) }}
+        {% endif %}
+      </div>
+      {% else %}<p class="empty">No recommendations.</p>{% endfor %}
+    </div>
+  </div>
+
+  <div class="card ai-box">
+    <h2>Sentiment {{ ix.ai_label() }}</h2>
+    <p>Overall: {{ ix.sentiment(iv.overall) }} <span class="small muted">The majority reading of the notes below, after corrections.</span></p>
+    {% if iv.sentiment %}
+    <div class="table-wrap"><table class="small">
+      <thead><tr><th scope="col">Note</th><th scope="col">AI reading</th><th scope="col">Why</th><th scope="col">Correction</th></tr></thead>
+      <tbody>{% for s in iv.sentiment %}{% set d = iv.documents.get(s.key) or {} %}<tr>
+        <td><a href="#doc-{{ d.ref.id if d.ref }}">{{ iv.cite.get(s.key, {}).get('label', 'Note') }}</a> {{ (d.activity or {}).get('subject', '') }}</td>
+        <td>{{ ix.sentiment(s.content) }} <span class="small muted">{{ (s.confidence * 100) | round | int }}% confidence</span></td>
+        <td class="small">{{ s.matched | join(', ') or '—' }}</td>
+        <td>{% if s.correction %}{{ ix.sentiment(s.correction.value) }} <span class="small muted">by {{ names.get(s.correction.by, s.correction.by) }}</span>{% endif %}
+          {% if iv.can_feedback %}
+          <form method="post" action="/accounts/{{ account.id }}/intelligence/insights/{{ s._id }}/correct" class="inline small">{{ csrf_input() }}
+            <label class="sr-only" for="sc-{{ s._id }}">Correct sentiment</label>
+            <select id="sc-{{ s._id }}" name="value">{% for v in ['positive', 'neutral', 'negative'] %}<option value="{{ v }}" {{ 'selected' if v == (s.correction.value if s.correction else s.content) }}>{{ v | capitalize }}</option>{% endfor %}</select>
+            <input name="reason" maxlength="300" placeholder="Reason (optional)" aria-label="Reason">
+            <button class="btn secondary small" type="submit">Correct</button></form>
+          {% endif %}</td></tr>{% endfor %}</tbody>
+    </table></div>
+    {% else %}<p class="empty">No CS notes in the period were used.</p>{% endif %}
+  </div>
+
+  <div class="card ai-box">
+    <h2>Topics and customer concerns {{ ix.ai_label() }}</h2>
+    {% for t in iv.topics %}{% set dismissed = t.correction and t.correction.value == 'not_relevant' %}
+    <div class="signal{{ ' dismissed' if dismissed }}">
+      <strong>{{ t.content }}</strong>{% if dismissed %} <span class="badge">Marked not relevant by {{ names.get(t.correction.by, t.correction.by) }}</span>{% endif %}
+      <ul class="plain small">{% for e in t.evidence %}<li>“{{ e.snippet }}” {{ ix.cites(iv.cite, [e.ref]) }}</li>{% endfor %}</ul>
+      {% if iv.can_feedback %}
+      <form method="post" action="/accounts/{{ account.id }}/intelligence/insights/{{ t._id }}/correct" class="inline">{{ csrf_input() }}
+        <input type="hidden" name="value" value="{{ 'relevant' if dismissed else 'not_relevant' }}">
+        <button class="btn secondary small" type="submit">{{ 'Restore topic' if dismissed else 'Mark not relevant' }}</button></form>
+      {% endif %}
+    </div>
+    {% else %}<p class="empty">No configured topics found in the notes.</p>{% endfor %}
+  </div>
+  {% endif %}
+
+  <div class="card">
+    <h2>Sources and processing</h2>
+    <dl class="kv">
+      <dt>Status</dt><dd>{{ {'ok': 'Processed', 'ai_off': 'AI processing off', 'failed': 'AI service failed'}.get(run.status, run.status) }}{% if run.reason %}: {{ run.reason }}{% endif %}</dd>
+      <dt>AI service</dt><dd>{% if run.provider %}{{ run.provider }} version {{ run.model_version }} · {{ 'external' if run.external else 'runs inside the CSP; nothing leaves it' }}{% else %}None{% endif %}</dd>
+      <dt>Processed</dt><dd>{{ fdt(run.processed_at) }} · {{ run.trigger }} · region {{ run.region }}</dd>
+      <dt>Period</dt><dd>{{ fdate(run.period_from) }} to {{ fdate(run.period_to) }}</dd>
+      <dt>Data classes used</dt><dd>{{ run.classes_sent | join(', ') or 'None' }}{% if 'COMMERCIAL_BANDED' in run.classes_sent %} <span class="small muted">(commercial values as bands only, never amounts)</span>{% endif %}</dd>
+      <dt>Never used</dt><dd class="small">Restricted data (patient information, support ticket content, call recordings), contact names and email addresses.</dd>
+      {% if run.withheld_facts %}<dt>Facts withheld</dt><dd class="small">{{ run.withheld_facts | join(', ') }}</dd>{% endif %}
+      <dt>Not available yet</dt><dd class="small">{% for name, ph in iv.future_sources %}{{ name }} (guide Phase {{ ph }}){{ ', ' if not loop.last }}{% endfor %}</dd>
+    </dl>
+    <h3>CS notes in the period</h3>
+    {% if iv.documents %}
+    <ul class="plain small">{% for k, d in iv.documents.items() %}<li id="doc-{{ d.ref.id }}">
+      {{ iv.cite[k].label }}: {{ (d.activity or {}).get('subject', 'Activity no longer exists') }}
+      {% if k in iv.excluded %}<span class="badge warn"><span aria-hidden="true">!</span> {{ iv.excluded[k] }}</span>{% else %}<span class="badge">Used</span>{% endif %}
+      <a href="/accounts/{{ account.id }}?tab=timeline">Timeline</a></li>{% endfor %}</ul>
+    {% else %}<p class="empty">No CS notes in the period.</p>{% endif %}
+    <p class="source">Notes that look like they contain patient, government-ID, contact or payment details are left out of AI processing entirely and listed here.</p>
+  </div>
+  {% endif %}
+  {% endif %}
 {% elif tab == 'playbooks' %}
   {{ placeholder('Playbooks', 8, 'Triggered plays with tasks, owners, reviews and escalation.') }}
 {% elif tab == 'surveys' %}

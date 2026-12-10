@@ -54,6 +54,7 @@ _MATRIX: dict[str, tuple] = {
     "task":                 ("R", "W",  "WT", "WA", "W",  "WA", _,   _),
     "intelligence":         ("R", "R",  "R",  "R",  "R",  "R",  _,   _),
     "ai_feedback":          (_,   "W",  "WT", "WA", "W",  _,    _,   _),
+    "ai_settings":          ("R", "R",  "R",  _,    "W",  _,    _,   _),
     "renewal_assessment":   ("R", "W",  "WT", "WA", "R",  _,    _,   "R"),
     "csql":                 ("R", "W",  "WT", "WA", "R",  _,    _,   "R"),
     "revenue":              ("R", "R",  "R",  "R",  "R",  _,    _,   "R"),

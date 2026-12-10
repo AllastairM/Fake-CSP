@@ -17,7 +17,7 @@ from .. import access
 from ..audit import audit
 from ..crm_client import CrmForbidden, CrmNotFound, CrmNotLinked, CrmUnavailable
 from ..db import get_db, utcnow
-from ..security import CurrentUser, Forbidden, require, write_scope
+from ..security import CurrentUser, Forbidden, can, require, write_scope
 from ..services import Invalid, assignments, customers, engagement, timeline
 from ..services.modules import ACCOUNT_TABS
 from ..services.portfolio import acting_for
@@ -203,6 +203,15 @@ async def account_detail(request: Request, account_id: str, tab: str = "overview
         ctx["health_statuses"] = health.STATUSES
         ctx["hsignal_labels"] = {k: v.label for k, v in health.SIGNALS.items()}
         ctx["eligible"] = health.eligible(db.crm_accounts.find_one({"_id": account_id}))
+    elif tab == "intelligence":
+        from ..audit import audit
+        from ..services import intelligence
+        ctx["intel_denied"] = not can(user, "intelligence")
+        if ctx["intel_denied"]:  # support and sales: the role has no intelligence access (ROLE_MAPPING)
+            audit(db, user, "permission_denied", "intelligence", account_id, detail={"action": "read"})
+        ctx["intel_eligible"] = intelligence.eligible(db.crm_accounts.find_one({"_id": account_id}))
+        ctx["intel"] = (intelligence.view(db, grant, user, account)
+                        if ctx["intel_eligible"] and not ctx["intel_denied"] else None)
     return render(request, "account_detail.html", user, **ctx)
 
 

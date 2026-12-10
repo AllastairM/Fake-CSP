@@ -27,6 +27,7 @@ class ConfigError(RuntimeError):
 
 
 CRM_MODES = {"fake", "http"}
+AI_PROVIDERS = ("local", "off")
 
 
 @dataclass(frozen=True)
@@ -54,6 +55,8 @@ class Settings:
     worker_enabled: bool = False  # run the background integration worker inside the web process
     fake_crm_csp_owns: tuple[str, ...] = ()  # fake CRM only: capabilities it reports as already cut over to the CSP
     public_url: str | None = None  # the CSP's own address, for links the CRM shows back to it
+    ai_provider: str = "local"  # guide Phase 6: "local" (built-in, in-process) or "off"; others need approval (OI-06)
+    demo_activities: bool = False  # fake CRM only: add synthetic CS notes so intelligence has text to read
 
     @property
     def is_production(self) -> bool:
@@ -94,6 +97,9 @@ def load_settings() -> Settings:
         worker_enabled=os.environ.get("WORKER_ENABLED", "false").lower() == "true",
         fake_crm_csp_owns=tuple(x.strip() for x in (os.environ.get("FAKE_CRM_CSP_OWNS") or "").split(",") if x.strip()),
         public_url=(os.environ.get("CSP_PUBLIC_URL") or "").rstrip("/") or None,
+        ai_provider=(os.environ.get("AI_PROVIDER") or "local").lower(),
+        demo_activities=os.environ.get("CSP_DEMO_ACTIVITIES", "true" if env != "production" else "false").lower()
+        == "true",
     )
     validate(settings, secret_provided=bool(secret))
     return settings
@@ -118,6 +124,8 @@ def validate(s: Settings, secret_provided: bool = True) -> None:
     unknown = set(s.fake_crm_csp_owns) - {"csm_assignment", "health", "success_plans", "risk_plays"}
     if unknown:
         raise ConfigError(f"FAKE_CRM_CSP_OWNS has unknown capabilities: {', '.join(sorted(unknown))}")
+    if s.ai_provider not in AI_PROVIDERS:
+        raise ConfigError(f"AI_PROVIDER must be one of {', '.join(AI_PROVIDERS)}; other providers need approval (OI-06)")
     if s.fake_crm_csp_owns and s.crm_mode != "fake":
         raise ConfigError("FAKE_CRM_CSP_OWNS only applies to CRM_MODE=fake; the real CRM's flags are set in the CRM")
     if s.log_level not in {"DEBUG", "INFO", "WARNING", "ERROR"}:
@@ -137,3 +145,5 @@ def validate(s: Settings, secret_provided: bool = True) -> None:
             raise ConfigError("Production requires an https:// CRM_BASE_URL")
         if not s.crm_event_secret:
             raise ConfigError("Production requires CRM_EVENT_SECRET to verify CRM change events")
+        if s.demo_activities:
+            raise ConfigError("CSP_DEMO_ACTIVITIES adds synthetic notes and is for development only")

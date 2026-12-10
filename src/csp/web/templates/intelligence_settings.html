@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf_input with context %}
+{% block title %}AI processing settings{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>AI processing settings</h1>
+    <p class="muted">What the AI service may read, where it runs, and the topics it looks for. Changed by CS Ops; every change is audited and refreshes insights.</p></div>
+  <div class="inline"><a class="btn secondary" href="/intelligence">Back to Customer Intelligence</a></div>
+</div>
+
+<div class="card">
+  <h2>AI service</h2>
+  <dl class="kv">
+    <dt>Configured</dt><dd>{% if provider %}{{ provider.name }} version {{ provider.version }} · {{ 'external' if provider.external else 'built into the CSP; nothing leaves it' }} · regions {{ provider.regions | join(', ') }}{% else %}None (<span class="mono">AI_PROVIDER=off</span>){% endif %}</dd>
+    <dt>External services</dt><dd>Not approved (open item OI-06). An external provider can only be added by a deployment change after approval; it cannot be switched on here.</dd>
+    <dt>Never sent</dt><dd>Restricted data (patient information, support ticket content, call and meeting recordings, quota), contact names and email addresses. Notes that look like they contain patient, government-ID, contact or payment details are left out entirely.</dd>
+    <dt>Version</dt><dd>{{ settings.version }}{% if settings.updated_at %} · changed {{ fdt(settings.updated_at) }}{% endif %}</dd>
+  </dl>
+</div>
+
+<form method="post" action="/intelligence/settings">{{ csrf_input() }}
+<fieldset class="card" {{ 'disabled' if not can_edit }}>
+  <legend><h2>Processing</h2></legend>
+  <p><label><input type="checkbox" name="enabled" value="1" {{ 'checked' if settings.enabled }}> AI processing on</label></p>
+  <fieldset><legend>Data regions where processing may run</legend>
+    {% for r in regions %}<label class="inline-check"><input type="checkbox" name="regions_enabled" value="{{ r }}" {{ 'checked' if r in settings.regions_enabled }}> {{ r }}</label> {% endfor %}
+    <p class="small muted">An account is processed only in its own data region. Leave a region unticked to stop processing for its accounts.</p></fieldset>
+  <fieldset><legend>Sources</legend>
+    <label><input type="checkbox" name="source_activities" value="1" {{ 'checked' if settings.sources.activities }}> CS activities and notes (CS internal)</label>
+    <label><input type="checkbox" name="send_cs_internal" value="1" {{ 'checked' if settings.send_cs_internal }}> CS internal data</label>
+    <label><input type="checkbox" name="send_commercial_banded" value="1" {{ 'checked' if settings.send_commercial_banded }}> Commercial data as bands only (for example "100k to 250k", never amounts)</label></fieldset>
+  <p><label>Period in days (7 to 365) <input type="number" name="period_days" min="7" max="365" value="{{ settings.period_days }}"></label></p>
+</fieldset>
+<fieldset class="card" {{ 'disabled' if not can_edit }}>
+  <legend><h2>Topics</h2></legend>
+  <p class="small muted">Keywords and phrases, separated by commas. Matching is on whole words and ignores case.</p>
+  {% for key, t in settings.topics.items() %}
+  <div class="signal">
+    <label><input type="checkbox" name="topic_{{ key }}_active" value="1" {{ 'checked' if t.active }}> <strong>{{ t.label }}</strong></label>
+    <label class="sr-only" for="kw-{{ key }}">{{ t.label }} keywords</label>
+    <textarea id="kw-{{ key }}" name="topic_{{ key }}" rows="2" class="full-width">{{ t.keywords | join(', ') }}</textarea>
+  </div>
+  {% endfor %}
+</fieldset>
+{% if can_edit %}<button class="btn" type="submit">Save settings</button>{% else %}<p class="muted">Only CS Ops can change these settings.</p>{% endif %}
+</form>
+{% endblock %}

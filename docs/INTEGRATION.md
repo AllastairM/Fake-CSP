@@ -104,6 +104,10 @@ Freshness (`services/customers.freshness`) is the later of the object's last suc
 - **Shadow, then cutover.** While the CRM's `health` flag is `crm`, the CSP scores but sends nothing; the Health Scores page compares the two. CS Ops can import the CRM's history once from `/sync/health_history`. After the CRM administrator hands health to the CSP (the CSP sees it within 60 seconds), every scored account's summary is queued when its score, status or trend changes, and at least daily.
 - **The summary** (`PUT /accounts/{id}/health-summary`) carries score, status, CRM colour, trend, change, calculated time, model id and version, and `csp_url` (`CSP_PUBLIC_URL` plus the account's health tab; omitted when not set). The outbox result is recorded on the account (`projection.status_sent`).
 
+## Customer intelligence (guide Phase 6)
+
+No contract change and no CRM call. Intelligence reads only the cache and CSP records, through the same grant rules as Customer 360, and sends nothing to the CRM. A health score or status change queues the account's intelligence refresh (`intelligence_queue`), as do CSP activities and relationship changes.
+
 ## Write-backs (CSP to CRM)
 
 `integration/outbox.py`. A CSP action never calls the CRM inline. It records the intended write in `crm_outbox` with an audit entry (`*_writeback_queued`), and the worker delivers it:
@@ -127,6 +131,8 @@ The CRM also audits each projection (`csm_assignment_projection`, `health_summar
 | `assignments` | 15 minutes |
 | `health_events` | 30 seconds |
 | `health_daily` | 1 hour (rescoring anything older than 24 hours) |
+| `intelligence_events` | 1 minute (customer intelligence after CSP activity, relationship, health or settings changes) |
+| `intelligence_daily` | 1 hour (refreshing intelligence older than 24 hours) |
 
 Run it inside the web process with `WORKER_ENABLED=true`, or on its own with `python -m csp.integration.worker loop`. Use `once` to run what is due, or `job <name>` to run one job now.
 

@@ -32,7 +32,8 @@ MODULES: tuple[Module, ...] = (
            "Configurable, versioned health models; the CSP becomes the source of health and writes it back.",
            empty=False),
     Module("intelligence", "Customer Intelligence", "/intelligence", "intelligence", 6,
-           "Signals, risks and opportunities with explainable evidence."),
+           "Verified facts beside source-linked AI interpretation: summaries, sentiment, topics, signals and "
+           "recommended actions.", empty=False),
     Module("revenue", "Revenue", "/revenue", "revenue", 7,
            "Renewals, expansion and CSQLs; renewal risk assessments."),
     Module("playbooks", "Playbooks", "/playbooks", "playbook_execution", 8,

@@ -1,5 +1,27 @@
 # Release notes
 
+## 0.6.0: guide Phase 6, customer intelligence (unreleased)
+
+**New**
+- **Customer Intelligence tab** on every active customer: verified facts (lifecycle, products, health, usage, support, renewal, ARR movement, onboarding, CS activity, relationship roles), each with its source and as-of time and a link to where it lives, beside AI interpretation marked with its own colour, icon and label.
+- **AI interpretation, every item cited:** an account summary (status, objectives and priorities, recent accomplishments, outstanding issues, adoption concerns, sentiment, renewal outlook, expansion), sentiment for each CS note with the words that drove it, topics and customer concerns with quotes, renewal-risk and expansion signals, and recommended next actions with the reason. Citations jump to the fact or note they rest on.
+- **Processing details on the page:** provider and version, time, region, period, the data classes used, facts withheld and each note left out with the reason.
+- **Feedback and correction:** rate any insight, correct a note's sentiment, dismiss a topic, mark a recommendation done or not relevant. Corrections carry over to later runs, and the AI's original reading stays visible. Nothing is done automatically.
+- **Customer Intelligence page:** accounts by renewal risk, negative sentiment and open recommendations, with filters and processing and feedback figures.
+- **AI processing settings** for CS Ops: on/off, enabled data regions, sources, the CS-internal and banded-commercial switches, the period, and the topics and their keywords. Versioned and audited.
+- **Governed AI service:** one interface for any provider. Commercial values go only as bands, contact identity never, and notes that look like they hold patient, government-ID, contact or payment details are left out entirely. Processing only in enabled regions. A metadata-only request log, kept 30 days. The built-in provider (`AI_PROVIDER=local`) runs inside the CSP; no external AI service is connected.
+- **Refresh** within a minute of a logged activity, relationship change, health change or settings change, at least daily, or on request.
+
+**Changed**
+- New permission `ai_settings` (read: executives, leaders, managers; write: CS Ops).
+- New settings `AI_PROVIDER` and `CSP_DEMO_ACTIVITIES` (development only: eight synthetic CS notes).
+- **Fixed:** the health score bars were empty in browsers, because the page's own Content-Security-Policy blocks inline styles. They are now SVG.
+
+**Known limits**
+- The built-in provider is rule-based: it reads keywords, negation and record values, not meaning. An external model needs OI-06 approval.
+- Sources from later phases (renewal assessments, CSQLs, playbooks and success plans, surveys) are listed as not yet available.
+
+
 ## 0.5.0: guide Phase 5, configurable health scoring (unreleased)
 
 **New**
