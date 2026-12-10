@@ -32,6 +32,19 @@ The CSP has its own MongoDB database (`MONGODB_DB`, default `fake_csp`). It neve
 
 Validators (`moderate` mode, real MongoDB only): `users` requires `_id, email, name, role, active`; `audit_log` requires `_id, at, actor_id, action, object`.
 
+## Collections built in guide Phase 4 (Customer 360)
+
+| Collection | Holds | Key fields | Indexes |
+|---|---|---|---|
+| `access_grants` | Each person's CRM access grant, at most 15 minutes old | `_id` (CSP user), `crm_user_id`, `account_scope`, `account_ids`, `object_scopes`, `field_classes`, `crm_role`, `etag`, `fetched_at`, `expires_at`, `purge_at`, `stale` | `crm_user_id`; TTL on `purge_at` |
+| `csm_assignments` | Current CSM assignment per account (CSP-owned after cutover) | `_id` (account), `primary_csm_id`, `backup_csm_id`, `cs_team_id` (CSP ids), `crm_primary_csm_id`, `effective_at`, `assigned_by`, `reason`, `version`, `projection_status` (`not_projected`, `pending`, `synced`, `failed`, `superseded`), `projected_version`, `outbox_id`, `source` (`migration`, `csp`), `data_region` | `primary_csm_id`, `backup_csm_id`, `cs_team_id`, `projection_status` |
+| `csm_assignment_history` | Every assignment change, imported or made in the CSP | `_id` (`cah_*`), `account_id`, `from`, `to`, `effective_at`, `assigned_by`, `reason`, `source`, `data_region` | `(account_id, effective_at)`, `(source, effective_at)` |
+| `cs_teams` | CS teams (CSP-owned) | `_id` (`cst_*`), `name`, `manager_id`, `member_ids`, `active` | unique `name` |
+| `contact_relationships` | CSP relationship context for a CRM contact on an account | `_id` (`crl_*`), `account_id`, `contact_id`, `roles` (executive sponsor, champion, decision maker, primary relationship), `relationship_status`, `last_engagement_on`, `updated_by`, `data_region` | unique `(account_id, contact_id)` |
+| `activities` | Meetings, calls, emails and notes logged in the CSP | `_id` (`act_*`), `account_id`, `type`, `subject` (200), `body` (5,000), `occurred_at`, `user_id`, `data_region` | `(account_id, occurred_at)`, `user_id` |
+
+`meta` gains `crm_ownership` (the CRM's ownership flags and when they were read). New cache indexes: `crm_accounts` on `record.display_name` and `record.parent_id`, `crm_contacts` on `record.accounts.account_id`, `crm_subscriptions` on `record.product_id`. The timeline is computed on read and not stored (CSP-D-037).
+
 ## Identity
 
 - CSP user ids are `csu_*`. CRM user ids are `usr_*`. `crm_user_id` is set only by `csp.identity` at sign-in, from the verified email; it is never typed in.

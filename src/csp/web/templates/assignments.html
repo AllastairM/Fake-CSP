@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% from "_macros.html" import freshness, person, csrf_input with context %}
+{% block title %}CSM assignments{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>CSM assignments</h1>
+    <p class="muted">Who looks after each account you can see. Assignments are made per account in Customers or Customer 360.</p>
+    {{ freshness(fresh, 'Accounts') }}</div>
+</div>
+
+<div class="card">
+  <h2>Ownership</h2>
+  {% if owner == 'csp' %}
+  <p><span class="badge good"><span aria-hidden="true">✓</span> CSP owns CSM assignment</span> Changes are made here and sent to the CRM through the outbox. The CRM's access rules follow once it confirms each change.</p>
+  {% elif owner == 'crm' %}
+  <p><span class="badge warn"><span aria-hidden="true">!</span> CRM owns CSM assignment</span> Import and shadow stages: the CSP mirrors the CRM every 15 minutes and reports differences. Editing opens here at cutover, when the CRM's <span class="mono">csm_assignment</span> flag moves to the CSP.</p>
+  {% else %}
+  <p><span class="badge bad"><span aria-hidden="true">✕</span> Unknown</span> The CRM cannot be reached, so the CSP cannot confirm who owns assignment. Changes are refused until it can.</p>
+  {% endif %}
+  {% if last_import %}<p class="source">Last import {{ fdt(last_import.at) }}: {% for k, v in last_import.detail.items() if k != 'owner' %}{{ v }} {{ k }}{% if not loop.last %}, {% endif %}{% endfor %}</p>{% endif %}
+  {% if can_import %}
+  <form method="post" action="/assignments/import">{{ csrf_input() }}
+    <button class="btn secondary" type="submit">{{ 'Import from CRM now' if owner == 'crm' else 'Import accounts not yet assigned in the CSP' }}</button>
+  </form>
+  {% endif %}
+</div>
+
+<div class="grid g2">
+  <div class="card">
+    <h2>Workload</h2>
+    {% if workload %}
+    <div class="table-wrap"><table>
+      <thead><tr><th scope="col">Primary CSM</th><th scope="col" class="num">Customers</th></tr></thead>
+      <tbody>{% for w in workload %}<tr><td>{% if w.user_id %}<a href="/accounts?csm={{ w.user_id }}&amp;type=Customer">{{ w.name }}</a>{% else %}<a href="/accounts?unassigned=1&amp;type=Customer">Unassigned</a>{% endif %}</td><td class="num">{{ w.accounts }}</td></tr>{% endfor %}</tbody>
+    </table></div>
+    <p class="source">Customer accounts you can see</p>
+    {% else %}<p class="empty">No customers you can see.</p>{% endif %}
+  </div>
+  <div class="card">
+    <h2>CS teams</h2>
+    {% if teams %}
+    <ul class="plain">{% for t in teams %}<li><a href="/accounts?team={{ t._id }}">{{ t.name }}</a> · lead {{ person(names, t.manager_id) }} · {{ t.member_ids | length }} member{{ '' if t.member_ids | length == 1 else 's' }}</li>{% endfor %}</ul>
+    <p class="source">CSP-owned</p>
+    {% else %}<p class="empty">No CS teams yet.</p>{% endif %}
+  </div>
+</div>
+
+<div class="card">
+  <h2>Differences from the CRM</h2>
+  {% if diffs %}
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Account</th><th scope="col">CSP primary</th><th scope="col">CRM primary</th><th scope="col">CSP backup</th><th scope="col">CRM backup</th><th scope="col">Note</th></tr></thead>
+    <tbody>{% for d in diffs %}<tr>
+      <td><a href="/accounts/{{ d.account_id }}">{{ d.name }}</a></td>
+      <td>{{ person(names, d.csp.primary_csm_id) }}</td>
+      <td>{{ person(crm_people, d.crm.crm_primary_csm_id) }}</td>
+      <td>{{ person(names, d.csp.backup_csm_id) }}</td>
+      <td>{{ person(crm_people, d.crm.crm_backup_csm_id) }}</td>
+      <td class="small">{% if d.unmatched %}CRM names someone with no CSP account{% elif d.csp.projection_status == 'pending' %}CSP change not yet confirmed by the CRM{% elif d.csp.projection_status == 'failed' %}CRM update failed; see Integration health{% elif owner == 'crm' %}Next import resolves this{% else %}CRM differs from the CSP{% endif %}</td>
+    </tr>{% endfor %}</tbody>
+  </table></div>
+  {% else %}<p class="empty">The CSP and the CRM agree on every account you can see.</p>{% endif %}
+</div>
+
+<div class="card">
+  <h2>Recent changes made in the CSP</h2>
+  {% if recent %}
+  <ul class="plain">{% for h in recent %}<li>{{ fdt(h.effective_at) }} · <a href="/accounts/{{ h.account_id }}">{{ h.account_name }}</a>: {{ person(names, h['from'].primary_csm_id, 'Unassigned') }} → {{ person(names, h.to.primary_csm_id, 'Unassigned') }} · by {{ person(names, h.assigned_by) }} · {{ h.reason }}</li>{% endfor %}</ul>
+  {% else %}<p class="empty">No changes made in the CSP yet.</p>{% endif %}
+</div>
+{% endblock %}

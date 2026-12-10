@@ -33,12 +33,25 @@ INDEXES: dict[str, list[tuple[list[tuple[str, int]], dict]]] = {
     "sync_runs": [([("started_at", -1)], {}), ([("object", 1), ("started_at", -1)], {})],
     "sync_errors": [([("run_id", 1)], {}), ([("expires_at", 1)], {"expireAfterSeconds": 0})],
     "integration_alerts": [([("resolved", 1), ("at", -1)], {})],
+    # guide Phase 4: access grants, assignments and account work
+    "access_grants": [([("crm_user_id", 1)], {}), ([("purge_at", 1)], {"expireAfterSeconds": 0})],
+    "csm_assignments": [([("primary_csm_id", 1)], {}), ([("backup_csm_id", 1)], {}), ([("cs_team_id", 1)], {}),
+                        ([("projection_status", 1)], {})],
+    "csm_assignment_history": [([("account_id", 1), ("effective_at", -1)], {}), ([("source", 1), ("effective_at", -1)], {})],
+    "cs_teams": [([("name", 1)], {"unique": True})],
+    "contact_relationships": [([("account_id", 1), ("contact_id", 1)], {"unique": True})],
+    "activities": [([("account_id", 1), ("occurred_at", -1)], {}), ([("user_id", 1)], {})],
+    "crm_accounts": [([("record.display_name", 1)], {}), ([("record.parent_id", 1)], {})],
+    "crm_contacts": [([("record.accounts.account_id", 1)], {})],
+    "crm_subscriptions": [([("record.product_id", 1)], {})],
 }
 
 
 def _integration_indexes() -> None:
     from .integration.cache import INDEXES as CACHE_INDEXES
-    INDEXES.update(CACHE_INDEXES)
+    for coll, specs in CACHE_INDEXES.items():
+        have = INDEXES.setdefault(coll, [])
+        have.extend(spec for spec in specs if spec not in have)
 
 # Minimal $jsonSchema validators applied on a real MongoDB (mongomock ignores them).
 VALIDATORS: dict[str, dict] = {

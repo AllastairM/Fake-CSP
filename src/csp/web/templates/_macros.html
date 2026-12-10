@@ -20,3 +20,21 @@
 {% macro placeholder(title, phase, body) -%}
 <div class="placeholder" role="note"><strong>{{ title }}</strong>Arrives in guide Phase {{ phase }}. {{ body }}</div>
 {%- endmacro %}
+
+{# Data freshness and source (PRD 6; BATCH_SYNC_CONTRACT section 6) #}
+{% macro freshness(f, what='CRM data') -%}
+{%- if f -%}
+<p class="source{{ ' stale' if (f.stale and not f.live) or f.warning }}">
+{%- if f.live -%}Read live from the CRM {{ fdt(f.as_of) }}{% if f.note %}. {{ f.note }}{% endif %}
+{%- elif f.never -%}{{ what }} not synced into the CSP yet
+{%- else -%}{{ what }} synced {{ fdt(f.as_of) }}{% if f.stale %} · older than the {{ f.limit_label }} freshness target{% endif %}
+{%- endif -%}
+{%- if f.warning %} · {{ f.warning }}{% endif %} · source: {{ f.source }}</p>
+{%- endif -%}
+{%- endmacro %}
+
+{% macro not_allowed(what) -%}
+<p class="empty">The CRM does not let you see {{ what }} for this account.</p>
+{%- endmacro %}
+
+{% macro person(names, id, fallback='—') -%}{{ names.get(id, id) if id else fallback }}{%- endmacro %}

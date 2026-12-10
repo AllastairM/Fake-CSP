@@ -1,7 +1,7 @@
 {
- "_comment": "Synthetic fixture exported from the Fake-CRM seed (SEED_VERSION 4, seed day 2026-12-08). Shapes follow contracts/crm-api/openapi.yaml 1.0.0. Contains no real data.",
+ "_comment": "Synthetic fixture exported from the Fake-CRM seed (SEED_VERSION 4, seed day 2026-12-08). Shapes follow contracts/crm-api/openapi.yaml 1.1.0. Contains no real data.",
  "as_of": "2026-12-08T09:00:00Z",
- "contract_version": "1.0.0",
+ "contract_version": "1.1.0",
  "accounts": [
   {
    "id": "acc_00001",

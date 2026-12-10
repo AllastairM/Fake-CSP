@@ -55,11 +55,15 @@ def csrf_of(client, path: str = "/login") -> str:
 
 @pytest.fixture
 def app_factory(db):
-    from csp.web.app import create_app
+    from csp.web.app import bootstrap_fake_cache, create_app
 
-    def _make(**settings_kw):
+    def _make(sync_cache: bool = True, csp_owns: tuple[str, ...] = (), **settings_kw):
         app = create_app(make_settings(**settings_kw))
         csp_db._db = db  # create_app connects its own empty DB; point routes at the test copy
+        for capability in csp_owns:
+            app.state.crm.ownership[capability] = "csp"
+        if sync_cache and app.state.settings.crm_mode == "fake":
+            bootstrap_fake_cache(db, app.state.crm)  # what SEED_ON_START does in development
         return app
     return _make
 

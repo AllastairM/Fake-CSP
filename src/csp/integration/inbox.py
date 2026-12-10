@@ -18,7 +18,7 @@ from datetime import datetime, timedelta
 from pymongo import ReturnDocument
 from pymongo.database import Database
 
-from .. import log
+from .. import access, log
 from ..audit import audit
 from ..crm_client import CrmClient, CrmError, CrmUnavailable, integration
 from ..db import utcnow
@@ -91,8 +91,17 @@ def process(db: Database, crm: CrmClient, event: dict) -> str:
                          "event")
         outcome = "processed"
     if event["type"] == "access.changed":
-        outcome = "processed"  # the user record was refreshed above; grants are re-read per request
+        outcome = "processed"  # the user record was refreshed above
+    _expire_grants(db, event["type"], obj, rid)
     return outcome
+
+
+def _expire_grants(db: Database, kind: str, obj: str, rid: str) -> None:
+    """Changes that can alter who sees what end the affected access grants at once (guide Phase 4)."""
+    if kind in ("user.updated", "access.changed") and obj == "user":
+        access.expire(db, [rid])
+    elif kind in ("account.owners_changed", "account.hierarchy_changed", "account.created", "account.archived"):
+        access.expire(db, assigned_only=True)
 
 
 def run(db: Database, crm: CrmClient, worker: str = "worker", now_fn=utcnow, limit: int = 100) -> Counter:

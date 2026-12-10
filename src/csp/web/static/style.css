@@ -163,3 +163,17 @@ details[open] > summary { margin-bottom: 8px; }
 ul.plain { list-style: none; padding: 0; margin: 0; }
 ul.plain li { padding: 6px 0; border-bottom: 1px solid var(--border, #e5e7eb); }
 li form.inline { display: inline-flex; margin-left: 6px; }
+/* guide Phase 4 */
+.source.stale { color: #8a5300; }
+.source.stale::before { content: "! "; }
+.filters .field.check { display: flex; align-items: center; gap: .35rem; }
+.filters .field.check input { width: auto; }
+.bulk { border-top: 1px solid #e3e6ea; margin-top: 1rem; padding-top: 1rem; }
+.tree ul { margin: .25rem 0 0 1rem; padding: 0; list-style: none; }
+.tree li { margin: .2rem 0; }
+.checks { display: flex; flex-wrap: wrap; gap: .25rem 1rem; }
+.checks label { display: flex; gap: .3rem; align-items: center; font-weight: normal; }
+.checks input { width: auto; }
+.timeline .tag { font-size: .75rem; color: #555; margin-left: .4rem; }
+.timeline .upcoming { color: #0b5cad; }
+.pill { display: inline-block; padding: 0 .45rem; border-radius: 999px; background: #eef1f4; font-size: .8rem; margin-right: .2rem; }

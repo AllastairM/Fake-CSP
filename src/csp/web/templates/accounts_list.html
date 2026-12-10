@@ -1,42 +1,102 @@
 {% extends "base.html" %}
-{% from "_macros.html" import health, restricted with context %}
+{% from "_macros.html" import health, restricted, freshness, person, csrf_input with context %}
 {% block title %}Customers{% endblock %}
 {% block content %}
 <div class="page-head">
   <div><h1>Customers</h1>
-    <p class="source">From the CRM, filtered to what the CRM lets you see. Read-only here.</p></div>
+    <p class="muted">Accounts the CRM lets you see, from the CSP's synced copy of CRM data. CRM fields are read-only here.</p>
+    {{ freshness(fresh, 'Accounts') }}</div>
+  {% if can('csm_assignment') %}<div class="actions"><a class="btn secondary" href="/assignments">CSM assignments</a></div>{% endif %}
 </div>
-<form class="filters" method="get" action="/accounts" role="search">
-  <div class="field"><label for="acc-q">Name contains</label><input type="search" id="acc-q" name="q" value="{{ q }}"></div>
+{% if not ready %}
+<div class="flash warning" role="status">CRM data has not been synced into the CSP yet.{% if can('integration_health') %} Run the sync from <a href="/integration-health">Integration health</a>.{% endif %}</div>
+{% endif %}
+
+<form class="filters" method="get" action="/accounts" role="search" aria-label="Filter customers">
+  <div class="field"><label for="f-q">Name or CRM id</label><input type="search" id="f-q" name="q" value="{{ q }}"></div>
+  {% for key, label in [('type', 'Type'), ('lifecycle', 'Lifecycle'), ('industry', 'Industry'), ('region', 'Region'), ('data_region', 'Data region'), ('health', 'Health (CRM)')] %}
+  <div class="field"><label for="f-{{ key }}">{{ label }}</label>
+    <select id="f-{{ key }}" name="{{ key }}"><option value="">Any</option>
+      {% for v in options[key] %}<option value="{{ v }}"{% if filters[key] == v %} selected{% endif %}>{{ v }}</option>{% endfor %}
+    </select></div>
+  {% endfor %}
+  <div class="field"><label for="f-csm">CSM</label>
+    <select id="f-csm" name="csm"><option value="">Any</option>
+      {% for p in csms %}<option value="{{ p._id }}"{% if filters.csm == p._id %} selected{% endif %}>{{ p.name }}</option>{% endfor %}
+    </select></div>
+  <div class="field"><label for="f-team">CS team</label>
+    <select id="f-team" name="team"><option value="">Any</option>
+      {% for t in teams %}<option value="{{ t._id }}"{% if filters.team == t._id %} selected{% endif %}>{{ t.name }}</option>{% endfor %}
+    </select></div>
+  <div class="field"><label for="f-level">Hierarchy</label>
+    <select id="f-level" name="level"><option value="">All accounts</option>
+      <option value="top"{% if filters.level == 'top' %} selected{% endif %}>Top-level only</option>
+      <option value="child"{% if filters.level == 'child' %} selected{% endif %}>Child sites only</option>
+    </select></div>
+  <div class="field"><label for="f-sort">Sort by</label>
+    <select id="f-sort" name="sort">
+      <option value="name"{% if sort == 'name' %} selected{% endif %}>Name</option>
+      {% if commercial %}<option value="arr"{% if sort == 'arr' %} selected{% endif %}>ARR, highest first</option>{% endif %}
+      <option value="updated"{% if sort == 'updated' %} selected{% endif %}>Recently updated in CRM</option>
+    </select></div>
+  <div class="field check"><input type="checkbox" id="f-unassigned" name="unassigned" value="1"{% if unassigned %} checked{% endif %}><label for="f-unassigned">Unassigned only</label></div>
   <button class="btn secondary" type="submit">Filter</button>
-  {% if q %}<a class="btn link" href="/accounts">Clear</a>{% endif %}
+  <a class="btn link" href="/accounts">Clear</a>
 </form>
+
 <div class="card">
-  {% if page["items"] %}
+  {% if result["items"] %}
+  {% if can_bulk %}<form method="post" action="/accounts/assign">{{ csrf_input() }}<input type="hidden" name="back" value="/accounts?{{ base_qs }}">{% endif %}
   <div class="table-wrap"><table>
     <caption class="skip">Customers visible to you</caption>
-    <thead><tr><th scope="col">Account</th><th scope="col">Health (CRM)</th><th scope="col">Lifecycle</th>
-      <th scope="col">Role</th><th scope="col" class="num">ARR</th><th scope="col">Customer since</th></tr></thead>
+    <thead><tr>
+      {% if can_bulk %}<th scope="col"><span class="skip">Select</span></th>{% endif %}
+      <th scope="col">Account</th><th scope="col">Health (CRM)</th><th scope="col">Lifecycle</th>
+      <th scope="col">Primary CSM</th><th scope="col">Industry</th><th scope="col" class="num">ARR</th></tr></thead>
     <tbody>
-    {% for a in page["items"] %}
+    {% for a in result["items"] %}
+      {% set asg = a._assignment %}
       <tr>
-        <td><a href="/accounts/{{ a.id }}">{{ a.display_name }}</a>{% if a.parent_id %} <span class="small muted">child site</span>{% endif %}</td>
+        {% if can_bulk %}<td><input type="checkbox" name="account_ids" value="{{ a.id }}" aria-label="Select {{ a.display_name }}"></td>{% endif %}
+        <td><a href="/accounts/{{ a.id }}">{{ a.display_name }}</a>{% if a.parent_id %} <span class="small muted">child site</span>{% endif %}
+          <div class="small muted">{{ a.account_type }}{% if a.org_role %} · {{ a.org_role }}{% endif %}</div></td>
         <td>{{ health(a.health) }}</td>
         <td>{{ a.lifecycle_stage or '—' }}</td>
-        <td>{{ a.org_role or '—' }}</td>
+        <td>{% if asg and asg.primary_csm_id %}{{ person(people, asg.primary_csm_id) }}{% if asg.projection_status == 'pending' %} <span class="badge warn">CRM pending</span>{% elif asg.projection_status == 'failed' %} <span class="badge bad">CRM update failed</span>{% endif %}{% else %}<span class="muted">Unassigned</span>{% endif %}</td>
+        <td>{{ a.industry or '—' }}</td>
         <td class="num">{% call restricted(a, 'arr_usd') %}{{ a.arr_usd | money }}{% endcall %}</td>
-        <td>{{ fdate(a.customer_since) }}</td>
       </tr>
     {% endfor %}
     </tbody>
   </table></div>
   <div class="pager">
-    <span class="muted small">{{ page.total }} account{{ '' if page.total == 1 else 's' }}</span>
-    {% if prev_cursor is not none %}<a class="btn secondary small" href="/accounts?q={{ q | urlencode }}{% if prev_cursor %}&amp;cursor={{ prev_cursor }}{% endif %}">Previous</a>{% endif %}
-    {% if page.next_cursor %}<a class="btn secondary small" href="/accounts?q={{ q | urlencode }}&amp;cursor={{ page.next_cursor }}">Next</a>{% endif %}
+    <span class="muted small">{{ result.total }} account{{ '' if result.total == 1 else 's' }} · page {{ result.page }} of {{ result.pages }}</span>
+    {% if result.page > 1 %}<a class="btn secondary small" href="/accounts?{{ base_qs }}&amp;page={{ result.page - 1 }}">Previous</a>{% endif %}
+    {% if result.page < result.pages %}<a class="btn secondary small" href="/accounts?{{ base_qs }}&amp;page={{ result.page + 1 }}">Next</a>{% endif %}
   </div>
+  {% if can_bulk %}
+  <fieldset class="bulk"><legend>Reassign selected accounts</legend>
+    <div class="form-grid">
+      <div class="field"><label for="b-primary">Primary CSM</label>
+        <select id="b-primary" name="primary_csm_id" required><option value="">Choose…</option>
+          {% for p in bulk_people %}<option value="{{ p._id }}">{{ p.name }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="b-backup">Backup CSM</label>
+        <select id="b-backup" name="backup_csm_id"><option value="">None</option>
+          {% for p in bulk_people %}<option value="{{ p._id }}">{{ p.name }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="b-team">CS team</label>
+        <select id="b-team" name="cs_team_id"><option value="">None</option>
+          {% for t in teams %}<option value="{{ t._id }}">{{ t.name }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="b-reason">Reason</label><input type="text" id="b-reason" name="reason" maxlength="500" required></div>
+    </div>
+    <button class="btn" type="submit" data-confirm="Reassign the selected accounts? The CRM is updated too.">Reassign selected</button>
+    <p class="small muted">Each account is checked and saved on its own, so one refusal does not stop the others.</p>
+  </fieldset>
+  </form>
+  {% elif owner == 'crm' and can('csm_assignment', 'write') %}
+  <p class="source">The CRM still owns CSM assignment. Reassignment opens here at cutover.</p>
+  {% endif %}
   {% else %}
-  <p class="empty">{% if q %}No customers match “{{ q }}”.{% else %}The CRM shows you no customers.{% endif %}</p>
+  <p class="empty">{% if q or (filters.values() | select | list) %}No customers match these filters.{% elif ready %}The CRM shows you no customers.{% else %}Nothing to show until the first sync.{% endif %}</p>
   {% endif %}
 </div>
 {% endblock %}

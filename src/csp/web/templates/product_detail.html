@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% from "_macros.html" import restricted, freshness, health with context %}
+{% block title %}{{ product.name }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><p class="small muted"><a href="/products">Products</a> /</p>
+    <h1>{{ product.name }}</h1>
+    <p class="muted">{{ product.category or '' }}{% if product.description %} · {{ product.description }}{% endif %}</p>
+    {{ freshness(fresh, 'Subscriptions') }}</div>
+</div>
+<div class="card">
+  <h2>Subscriptions on accounts you can see</h2>
+  {% if rows is none %}<p class="empty">The CRM does not let you see subscriptions.</p>
+  {% elif rows %}
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Account</th><th scope="col">Health (CRM)</th><th scope="col">Status</th><th scope="col">Ends</th><th scope="col" class="num">Quantity</th><th scope="col" class="num">Active users</th><th scope="col" class="num">ARR</th></tr></thead>
+    <tbody>{% for s in rows %}{% set d = days_until(s.end_date) %}<tr>
+      <td><a href="/accounts/{{ s._account.id }}?tab=products">{{ s._account.display_name }}</a></td>
+      <td>{{ health(s._account.health, False) }}</td>
+      <td>{{ s.status }}</td>
+      <td>{{ fdate(s.end_date) }}{% if d is not none and 0 <= d <= 90 %} <span class="badge warn">in {{ d }} days</span>{% endif %}</td>
+      <td class="num">{{ s.quantity if s.quantity is not none else '—' }}</td>
+      <td class="num">{{ s._usage.active_users if s._usage and s._usage.active_users is not none else '—' }}</td>
+      <td class="num">{% call restricted(s, 'arr_usd') %}{{ s.arr_usd | money }}{% endcall %}</td>
+    </tr>{% endfor %}</tbody>
+  </table></div>
+  {% else %}<p class="empty">No account you can see subscribes to this product.</p>{% endif %}
+</div>
+{% endblock %}
