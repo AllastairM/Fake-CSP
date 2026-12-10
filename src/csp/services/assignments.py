@@ -38,19 +38,20 @@ FIELDS = ("primary_csm_id", "backup_csm_id", "cs_team_id")
 
 # ---- ownership --------------------------------------------------------------------------------
 
-def ownership(db: Database, crm: CrmClient, now: datetime | None = None) -> str:
-    """`crm`, `csp` or `unknown` (CRM unreachable and nothing known): who owns CSM assignment now."""
+def ownership(db: Database, crm: CrmClient, now: datetime | None = None, capability: str = "csm_assignment") -> str:
+    """`crm`, `csp` or `unknown` (CRM unreachable and nothing known): who owns `capability` now.
+    The CRM's flags (`GET /meta`) are cached for 60 seconds in `meta`."""
     now = now or utcnow()
     doc = db.meta.find_one({"_id": "crm_ownership"})
     if doc and now - as_utc(doc["fetched_at"]) < META_TTL:
-        return doc["ownership"].get("csm_assignment", "crm")
+        return doc["ownership"].get(capability, "crm")
     try:
         meta = crm.get_meta()
     except CrmError:
-        return (doc or {}).get("ownership", {}).get("csm_assignment", "unknown")
+        return (doc or {}).get("ownership", {}).get(capability, "unknown")
     db.meta.replace_one({"_id": "crm_ownership"}, {"_id": "crm_ownership", "ownership": meta["ownership"],
                                                     "fetched_at": now}, upsert=True)
-    return meta["ownership"].get("csm_assignment", "crm")
+    return meta["ownership"].get(capability, "crm")
 
 
 # ---- people and teams -------------------------------------------------------------------------

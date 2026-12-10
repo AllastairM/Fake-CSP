@@ -47,6 +47,14 @@ Navigation shows a module only when the role may read its object, and the module
 - **Writes** check, in the service and not the template: the CSP role (ROLE_MAPPING matrix), the grant, and the record-level rule (`W` all, `WT` team, `WA` assigned). Refusals are audited (`permission_denied`). CSM assignment also needs the CSP to own the capability and a CRM-linked user, and a team lead may only choose people on their team. Every change is audited with before and after values; activity text is never written to the audit log.
 - **No sensitive content.** Support appears as counts only, usage as summaries; activity forms remind people not to record patient or other sensitive personal information. `/accounts`, `/assignments` and `/products` responses are `no-store`.
 
+## Health scoring (guide Phase 5)
+
+- **Who may do what** (ROLE_MAPPING): everyone with CSP access reads health for the accounts their grant shows. Models are edited and published by CS Ops (`health_model` write); leaders, managers and executives read them. Alert rules: CS leaders and CS Ops. Recalculation: leaders and CS Ops for any account or all accounts, managers for their team, CSMs for their assigned accounts. Overrides: leaders, and managers for their team. Every check is in the service, refusals are audited.
+- **Explanations follow the grant.** Criterion values from COMMERCIAL signals (renewal, billing) or from objects the grant hides show as "Hidden by CRM"; the score, status and category scores stay visible.
+- **Audit:** model creation, every draft edit, publish, status and assignment changes, alert rule changes, overrides (without the reason text), recalculations, alerts raised and acknowledged, and the legacy import.
+- **What the CRM receives** is only the contract's health summary: no inputs, criteria, reasons or override text.
+- **No sensitive content:** inputs are counts, percentages and dates; free text appears only in model descriptions, override reasons and rule names, all length-limited.
+
 ## Headers
 
 Every response carries `Content-Security-Policy: default-src 'self'` (no inline script or style), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin` and `X-Request-Id`. Signed-in pages also send `Cache-Control: no-store`. HSTS is added in production, and `X-Robots-Tag: noindex, nofollow` everywhere else.

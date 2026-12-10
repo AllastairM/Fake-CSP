@@ -53,6 +53,7 @@ class Settings:
     crm_event_secret_previous: str | None = None  # accepted during secret rotation
     worker_enabled: bool = False  # run the background integration worker inside the web process
     fake_crm_csp_owns: tuple[str, ...] = ()  # fake CRM only: capabilities it reports as already cut over to the CSP
+    public_url: str | None = None  # the CSP's own address, for links the CRM shows back to it
 
     @property
     def is_production(self) -> bool:
@@ -92,6 +93,7 @@ def load_settings() -> Settings:
         crm_event_secret_previous=os.environ.get("CRM_EVENT_SECRET_PREVIOUS") or None,
         worker_enabled=os.environ.get("WORKER_ENABLED", "false").lower() == "true",
         fake_crm_csp_owns=tuple(x.strip() for x in (os.environ.get("FAKE_CRM_CSP_OWNS") or "").split(",") if x.strip()),
+        public_url=(os.environ.get("CSP_PUBLIC_URL") or "").rstrip("/") or None,
     )
     validate(settings, secret_provided=bool(secret))
     return settings

@@ -77,6 +77,10 @@ class FakeCrmClient:
         self._users = {u["id"]: u for u in self._data["users"]}
         self._accounts = {a["id"]: a for a in self._data["accounts"]}
         self._usage = {u["account_id"]: u for u in self._data.get("usage", [])}
+        if data is None:  # the product analytics connector refreshes daily: keep the demo's usage current
+            today = datetime.now(timezone.utc).strftime("%Y-%m-%dT00:00:00Z")
+            for u in self._usage.values():
+                u["as_of"] = max(u.get("as_of") or "", today)
 
     # ---- the CRM's checks on the acting identity -----------------------------------------
     def _user(self, acting: Acting | None) -> dict:
@@ -276,6 +280,12 @@ class FakeCrmClient:
             return [{"id": u["account_id"], "version": acc[u["account_id"]]["version"],
                      "updated_at": acc[u["account_id"]]["updated_at"], "record": u}
                     for u in self._data.get("usage", []) if u["account_id"] in acc]
+        if obj == "health_history":  # migration-only object: the CRM's own score history
+            return [{"id": f"hh_{a['id']}", "version": 1, "updated_at": a["health"].get("computed_at"),
+                     "record": {"id": f"hh_{a['id']}", "account_id": a["id"], "at": a["health"].get("computed_at"),
+                                "score": a["health"].get("score"), "status": a["health"].get("crm_status")}}
+                    for a in self._accounts.values() if (a.get("health") or {}).get("source", "crm") == "crm"
+                    and (a.get("health") or {}).get("score") is not None]
         if obj == "product":
             rows = self._products()
         elif obj == "hierarchy_edge":
@@ -359,7 +369,14 @@ class FakeCrmClient:
         return result
 
     def put_health_summary(self, acting, account_id, body, idempotency_key) -> dict:
-        return self._projection("health", "health", "summary_version", acting, account_id, body, idempotency_key)
+        result = self._projection("health", "health", "summary_version", acting, account_id, body, idempotency_key)
+        if not result.get("replayed"):  # as the CRM does: the account shows the CSP's read-only summary
+            acc = self._accounts[account_id]
+            acc["health"] = {**{k: body.get(k) for k in ("score", "status", "crm_status", "trend", "computed_at",
+                                                         "model_id", "model_version", "csp_url")}, "source": "csp"}
+            acc["version"] = int(acc.get("version") or 1) + 1
+            acc["updated_at"] = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+        return result
 
     def create_expansion(self, acting, body) -> dict:
         self._integration_only(acting)

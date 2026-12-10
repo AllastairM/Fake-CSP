@@ -45,6 +45,23 @@ Validators (`moderate` mode, real MongoDB only): `users` requires `_id, email, n
 
 `meta` gains `crm_ownership` (the CRM's ownership flags and when they were read). New cache indexes: `crm_accounts` on `record.display_name` and `record.parent_id`, `crm_contacts` on `record.accounts.account_id`, `crm_subscriptions` on `record.product_id`. The timeline is computed on read and not stored (CSP-D-037).
 
+## Collections built in guide Phase 5 (health scoring)
+
+| Collection | Holds | Key fields | Indexes |
+|---|---|---|---|
+| `health_models` | Each model and its editable draft | `_id` (`hmd_*`), `name`, `description`, `status` (`draft`, `active`, `retired`), `priority`, `is_default`, `assignment` (`lifecycle_stages`, `industries`, `regions`, `product_ids`), `draft` (the spec), `current_version` | unique `name`; `(status, priority)` |
+| `health_model_versions` | Published versions, never changed | `_id` (`hmv_*`), `model_id`, `version`, `spec`, `note`, `published_at`, `published_by` | unique `(model_id, version)` |
+| `health_scores` | Score history (append-only) | `_id` (`hsc_*`), `account_id`, `model_id`, `model_name`, `model_version`, `scored`, `score`, `status`, `coverage_pct`, `category_scores` (each criterion's value, source, matched rule, score), `missing`, `factors`, `changes`, `score_change`, `calculated_at`, `trigger`, `reasons`, `inputs_as_of`, `data_region` | `(account_id, calculated_at)`, `(model_id, model_version)` |
+| `health_current` | The latest result per account | `_id` (account), `score_id`, `score`, `status`, `effective_score`, `effective_status`, `trend`, `model_id`, `model_version`, `coverage_pct`, `calculated_at`, `trigger`, `critical_missing`, `override` (status, score, reason, by, expires), `projection` (what was sent to the CRM and its status), `data_region` | `effective_status`, `model_id` |
+| `health_queue` | Accounts waiting for recalculation | `_id` (account), `queued_at`, `reasons`, `gen`, `lease_until` | `queued_at`, `lease_until` |
+| `health_legacy_history` | The CRM's own health history, imported read-only | `_id`, `account_id`, `at`, `score`, `status` | `(account_id, at)` |
+| `health_alert_rules` | Alert rules | `_id` (`har_*`), `name`, `kind`, `params`, `severity`, `recipients`, `active` | `active` |
+| `health_alerts` | Raised alerts | `_id` (`hal_*`), `rule_id`, `account_id`, `title`, `detail`, `score`, `recipients`, `status` (`open`, `acknowledged`, `closed`, `resolved`), `raised_at`, `data_region` | `(account_id, raised_at)`, `(recipients, status)`, `(rule_id, account_id, status)` |
+| `notifications` | In-app notifications | `_id` (`ntf_*`), `user_id`, `kind`, `alert_id`, `account_id`, `title`, `at`, `read_at` | `(user_id, read_at, at)` |
+| `workflow_events` | Events for later phases' playbooks | `_id` (`wfe_*`), `type` (`health.alert_raised`), `account_id`, `alert_id`, `status`, `score`, `at`, `consumed_by` | `(type, at)`, `account_id` |
+
+`meta` gains `health_legacy_import` (when the CRM history was imported and how many rows). Seed version 4 adds the default model ("Standard health model", version 1: Product Adoption 30%, Customer Engagement 20%, Customer Sentiment 20%, Support Experience 15%, Commercial Health 15%) and three alert rules.
+
 ## Identity
 
 - CSP user ids are `csu_*`. CRM user ids are `usr_*`. `crm_user_id` is set only by `csp.identity` at sign-in, from the verified email; it is never typed in.

@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}{{ model.name }} v{{ version.version }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>{{ model.name }} · version {{ version.version }}</h1>
+    <p class="muted">Published {{ fdt(version.published_at) }}{% if version.note %}: {{ version.note }}{% endif %}. Read-only.</p></div>
+  <a class="btn secondary" href="/health/models/{{ model._id }}">Back to the model</a>
+</div>
+<div class="card">
+  <dl class="kv">
+    <dt>Healthy</dt><dd>{{ spec.thresholds['Healthy'] }}–100</dd><dt>Monitor</dt><dd>{{ spec.thresholds['Monitor'] }}–{{ spec.thresholds['Healthy'] - 1 }}</dd>
+    <dt>At Risk</dt><dd>{{ spec.thresholds['At Risk'] }}–{{ spec.thresholds['Monitor'] - 1 }}</dd><dt>Critical</dt><dd>0–{{ spec.thresholds['At Risk'] - 1 }}</dd>
+    <dt>Missing data</dt><dd>{{ missing_modes[spec.missing_data] }}{% if spec.missing_data == 'use_last_known' %} (up to {{ spec.last_known_max_days }} days){% endif %}</dd>
+    <dt>Stale after</dt><dd>{{ spec.stale_after_days }} days</dd><dt>Minimum coverage</dt><dd>{{ spec.min_coverage_pct }}%</dd>
+  </dl>
+</div>
+{% for cat in spec.categories %}
+<div class="card">
+  <h2>{{ cat.name }} <span class="small muted">{{ cat.weight }}%</span>{% if not cat.active %} <span class="badge">inactive</span>{% endif %}</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Criterion</th><th scope="col">Input</th><th scope="col" class="num">Weight</th><th scope="col">Rules</th><th scope="col" class="num">Otherwise</th></tr></thead>
+    <tbody>{% for k in cat.criteria %}<tr><td>{{ k.name }}{% if k.critical %} <span class="badge">critical</span>{% endif %}</td><td class="small">{{ signals[k.signal].label if k.signal in signals else k.signal }}</td><td class="num">{{ k.weight }}</td><td class="small">{{ rules_text[cat.key ~ '.' ~ k.key] | join('; ') }}</td><td class="num">{{ k.else_score }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+</div>
+{% endfor %}
+{% endblock %}

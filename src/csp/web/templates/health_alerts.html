@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf_input with context %}
+{% block title %}Health alerts{% endblock %}
+
+{% macro rule_form(r=None) %}
+<form method="post" action="/health/alerts/rules{% if r %}/{{ r._id }}{% endif %}" class="form-grid">{{ csrf_input() }}
+  {% set fid = r._id if r else 'new' %}
+  <div class="field"><label for="rn-{{ fid }}">Name</label><input id="rn-{{ fid }}" name="name" maxlength="80" value="{{ r.name if r else '' }}" required></div>
+  <div class="field"><label for="rk-{{ fid }}">Watch for</label><select id="rk-{{ fid }}" name="kind">{% for k, l in kinds.items() %}<option value="{{ k }}"{% if r and r.kind == k %} selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
+  <div class="field"><label for="rs-{{ fid }}">Severity</label><select id="rs-{{ fid }}" name="severity">{% for s in severities %}<option value="{{ s }}"{% if (r.severity if r else 'warning') == s %} selected{% endif %}>{{ s }}</option>{% endfor %}</select></div>
+  <fieldset class="field span2"><legend>Statuses (for "Enters a status")</legend>{% for s in statuses %}<label><input type="checkbox" name="statuses" value="{{ s }}"{% if r and s in (r.params.statuses or []) %} checked{% endif %}> {{ s }}</label> {% endfor %}</fieldset>
+  <div class="field"><label for="rt-{{ fid }}">Score (for "Falls below")</label><input id="rt-{{ fid }}" name="threshold" type="number" min="1" max="100" value="{{ r.params.threshold if r and r.params.threshold else '' }}"></div>
+  <div class="field"><label for="rp-{{ fid }}">Points (for "Declines")</label><input id="rp-{{ fid }}" name="points" type="number" min="1" max="100" value="{{ r.params.points if r and r.params.points else '' }}"></div>
+  <div class="field"><label for="rd-{{ fid }}">Within days (for "Declines")</label><input id="rd-{{ fid }}" name="days" type="number" min="1" max="365" value="{{ r.params.days if r and r.params.days else '' }}"></div>
+  <fieldset class="field span2"><legend>Tell</legend>
+    {% for k, l in recipients.items() %}<label><input type="checkbox" name="{{ k }}" value="1"{% if r and r.recipients[k] %} checked{% endif %}> {{ l }}</label> {% endfor %}
+    {% for role in roles %}<label><input type="checkbox" name="roles" value="{{ role }}"{% if r and role in r.recipients.roles %} checked{% endif %}> Every {{ role_names[role] }}</label> {% endfor %}</fieldset>
+  <div class="field"><label for="ru-{{ fid }}">And these people</label><select id="ru-{{ fid }}" name="user_ids" multiple size="4">{% for p in people %}<option value="{{ p._id }}"{% if r and p._id in r.recipients.user_ids %} selected{% endif %}>{{ p.name }}</option>{% endfor %}</select></div>
+  <div><button class="btn" type="submit">{{ 'Save rule' if r else 'Add rule' }}</button></div>
+</form>
+{% endmacro %}
+
+{% block content %}
+<div class="page-head">
+  <div><h1>Health alerts</h1>
+    <p class="muted">Raised when a score crosses a rule; each alert is also a workflow event that playbooks will use (guide Phase 8).</p></div>
+  <a class="btn secondary" href="/health">Back to Health Scores</a>
+</div>
+
+<div class="card">
+  <nav class="tabs" aria-label="Alert views">
+    <a href="/health/alerts?view=mine&amp;status={{ status }}" class="{{ 'active' if view == 'mine' }}"{% if view == 'mine' %} aria-current="page"{% endif %}>Sent to me</a>
+    {% if see_all %}<a href="/health/alerts?view=all&amp;status={{ status }}" class="{{ 'active' if view == 'all' }}"{% if view == 'all' %} aria-current="page"{% endif %}>All you can see</a>{% endif %}
+  </nav>
+  <form class="filters" method="get" action="/health/alerts"><input type="hidden" name="view" value="{{ view }}">
+    <div class="field"><label for="al-st">Status</label><select id="al-st" name="status">{% for k, l in [('open', 'Open'), ('resolved', 'Resolved'), ('dismissed', 'Dismissed'), ('', 'Any')] %}<option value="{{ k }}"{% if status == k %} selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
+    <div class="field"><button class="btn secondary" type="submit">Apply</button></div></form>
+  {% if alerts %}
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Alert</th><th scope="col">Raised</th><th scope="col">Status</th><th scope="col">Sent to</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+    <tbody>{% for a in alerts %}<tr>
+      <td><span class="badge {{ {'critical': 'bad', 'warning': 'warn'}.get(a.severity, 'info') }}">{{ a.severity }}</span> <a href="/accounts/{{ a.account_id }}?tab=health">{{ a.title }}</a><div class="small muted">{{ a.detail }}</div></td>
+      <td class="small">{{ fdt(a.raised_at) }}</td>
+      <td>{{ a.status }}{% if a.acknowledged_at %} <span class="small muted">· seen by {{ names.get(a.acknowledged_by, a.acknowledged_by) }}</span>{% endif %}</td>
+      <td class="small">{% for u in a.recipients %}{{ names.get(u, u) }}{% if not loop.last %}, {% endif %}{% else %}<span class="muted">nobody matched</span>{% endfor %}</td>
+      <td>{% if a.status == 'open' and (user.id in a.recipients or user.role in ('cs_leader', 'cs_ops')) %}
+        <form method="post" action="/health/alerts/{{ a._id }}" class="inline">{{ csrf_input() }}<input type="hidden" name="back" value="/health/alerts?view={{ view }}">
+          {% if not a.acknowledged_at %}<button class="btn secondary" type="submit" name="action" value="ack">Acknowledge</button>{% endif %}
+          <button class="btn secondary" type="submit" name="action" value="dismiss">Dismiss</button></form>{% endif %}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% else %}<p class="empty">No alerts.</p>{% endif %}
+  <p class="source">Open alerts resolve themselves when the condition clears; an alert is raised again only after that.</p>
+</div>
+
+{% if see_all %}
+<div class="card">
+  <h2>Alert rules</h2>
+  {% if rules %}
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Rule</th><th scope="col">Watches for</th><th scope="col">Tells</th><th scope="col">State</th></tr></thead>
+    <tbody>{% for r in rules %}<tr>
+      <td>{{ r.name }} <span class="badge {{ {'critical': 'bad', 'warning': 'warn'}.get(r.severity, 'info') }}">{{ r.severity }}</span></td>
+      <td class="small">{{ kinds[r.kind] }}{% if r.params.statuses %}: {{ r.params.statuses | join(', ') }}{% elif r.params.threshold %}: {{ r.params.threshold }}{% elif r.params.points %}: {{ r.params.points }} points in {{ r.params.days }} days{% endif %}</td>
+      <td class="small">{% for k, l in recipients.items() if r.recipients[k] %}{{ l }}{% if not loop.last %}, {% endif %}{% endfor %}{% for role in r.recipients.roles %}, every {{ role_names[role] }}{% endfor %}{% for u in r.recipients.user_ids %}, {{ names.get(u, u) }}{% endfor %}</td>
+      <td>{% if r.active %}<span class="badge good">active</span>{% else %}<span class="badge">paused</span>{% endif %}
+        {% if can_edit %}<form method="post" action="/health/alerts/rules/{{ r._id }}" class="inline">{{ csrf_input() }}<button class="btn secondary" type="submit" name="action" value="{{ 'pause' if r.active else 'resume' }}">{{ 'Pause' if r.active else 'Resume' }}</button></form>{% endif %}</td></tr>
+      {% if can_edit %}<tr><td colspan="4"><details{% if edit == r._id %} open{% endif %}><summary>Edit {{ r.name }}</summary>{{ rule_form(r) }}</details></td></tr>{% endif %}
+    {% endfor %}</tbody>
+  </table></div>
+  {% else %}<p class="empty">No alert rules.</p>{% endif %}
+  {% if can_edit %}<details><summary>Add an alert rule</summary>{{ rule_form() }}</details>{% else %}<p class="source">CS leaders and CS Ops change alert rules.</p>{% endif %}
+</div>
+{% endif %}
+{% endblock %}

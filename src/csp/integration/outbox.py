@@ -118,6 +118,9 @@ def _close(db: Database, entry: dict, status: str, now: datetime, error: str | N
     if entry["kind"] == "csm_assignment":  # guide Phase 4: the assignment shows whether the CRM has it
         from ..services.assignments import on_projection
         on_projection(db, entry, status)
+    elif entry["kind"] == "health_summary":  # guide Phase 5: the health tab shows whether the CRM has it
+        from ..services.health import on_projection as on_health_projection
+        on_health_projection(db, entry, status)
 
 
 def deliver(db: Database, crm: CrmClient, worker: str = "worker", now_fn=utcnow, limit: int = 50) -> dict[str, int]:

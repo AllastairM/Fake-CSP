@@ -33,7 +33,18 @@ PAGE_SIZE = 25
 SORTS = {"name": [("record.display_name", 1), ("_id", 1)], "arr": [("record.arr_usd", -1), ("_id", 1)],
          "updated": [("record.updated_at", -1), ("_id", 1)]}
 FILTER_FIELDS = {"type": "record.account_type", "lifecycle": "record.lifecycle_stage", "industry": "record.industry",
-                 "region": "record.region", "data_region": "record.data_region", "health": "record.health.crm_status"}
+                 "region": "record.region", "data_region": "record.data_region"}
+HEALTH_OPTIONS = ("Healthy", "Monitor", "At Risk", "Critical", "Not scored")
+
+
+def attach_health(db: Database, items: list[dict | None]) -> None:
+    """Add the CSP's own health (`csp_health`) to account records (guide Phase 5)."""
+    from .health import badge, current_for
+    ids = [i["id"] for i in items if i]
+    cur = current_for(db, ids) if ids else {}
+    for i in items:
+        if i:
+            i["csp_health"] = badge(cur.get(i["id"]))
 
 
 # ---- freshness -------------------------------------------------------------------------------
@@ -115,6 +126,13 @@ def search(db: Database, grant: Grant, q: str = "", filters: dict | None = None,
         elif key == "unassigned":
             assigned = [a["_id"] for a in db.csm_assignments.find({"primary_csm_id": {"$ne": None}}, {"_id": 1})]
             conds.append({"_id": {"$nin": assigned}})
+        elif key == "health":  # the CSP's own status (guide Phase 5)
+            scored = {c["_id"]: c.get("effective_status") for c in db.health_current.find(
+                {"scored": True}, {"effective_status": 1})}
+            if value == "Not scored":
+                conds.append({"_id": {"$nin": sorted(scored)}})
+            else:
+                conds.append({"_id": {"$in": sorted(a for a, s in scored.items() if s == value)}})
         elif key == "level":
             conds.append({"record.parent_id": None} if value == "top" else {"record.parent_id": {"$ne": None}})
     if sort == "arr" and not grant.commercial:
@@ -129,14 +147,17 @@ def search(db: Database, grant: Grant, q: str = "", filters: dict | None = None,
     assigned = assignments_by_account(db, [d["_id"] for d in docs])
     for item in items:
         item["_assignment"] = assigned.get(item["id"])
+    attach_health(db, items)
     return {"items": items, "total": total, "page": page, "pages": pages, "sort": sort}
 
 
 def filter_options(db: Database, grant: Grant) -> dict[str, list[str]]:
     base = _visible_query(grant)
     if base is None:
-        return {k: [] for k in FILTER_FIELDS}
-    return {key: sorted(v for v in db.crm_accounts.distinct(path, base) if v) for key, path in FILTER_FIELDS.items()}
+        return {**{k: [] for k in FILTER_FIELDS}, "health": []}
+    out = {key: sorted(v for v in db.crm_accounts.distinct(path, base) if v) for key, path in FILTER_FIELDS.items()}
+    out["health"] = list(HEALTH_OPTIONS)
+    return out
 
 
 def portfolio(db: Database, grant: Grant, now: datetime | None = None) -> dict:
@@ -147,9 +168,11 @@ def portfolio(db: Database, grant: Grant, now: datetime | None = None) -> dict:
         return {"total": 0, "statuses": Counter(), "at_risk": [], "unassigned": 0, "renewals_90d": None}
     docs = list(db.crm_accounts.find({**base}, {"record": 1, "synced_at": 1, "source": 1, "deleted": 1}))
     accounts = [record_of(grant, "account", d) for d in docs]
-    statuses = Counter(((a.get("health") or {}).get("crm_status") or "Not scored") for a in accounts)
-    at_risk = sorted([a for a in accounts if (a.get("health") or {}).get("crm_status") == "Red"],
-                     key=lambda a: (a.get("health") or {}).get("score") or 0)[:8]
+    attach_health(db, accounts)
+    statuses = Counter(((a.get("csp_health") or {}).get("status") or "Not scored") for a in accounts
+                       if a.get("account_type") == "Customer" and a.get("org_role") != "Site")
+    at_risk = sorted([a for a in accounts if (a.get("csp_health") or {}).get("status") in ("At Risk", "Critical")],
+                     key=lambda a: a["csp_health"]["score"])[:8]
     ids = [a["id"] for a in accounts if a.get("account_type") == "Customer"]
     assigned = {a["_id"] for a in db.csm_assignments.find({"_id": {"$in": ids}, "primary_csm_id": {"$ne": None}},
                                                           {"_id": 1})}
@@ -173,6 +196,7 @@ def hierarchy(db: Database, grant: Grant, account: dict) -> dict:
     if account.get("parent_id"):
         out["parent"] = get_account(db, grant, account["parent_id"])
         out["parent_hidden"] = out["parent"] is None
+        attach_health(db, [out["parent"]])
     kinds: dict[str, str] = {}
     related: list[tuple[str, str]] = []
     if grant.object_scope("hierarchy_edge") != "none":
@@ -200,13 +224,14 @@ def hierarchy(db: Database, grant: Grant, account: dict) -> dict:
             acc["_relationship"] = kind
             out["related"].append(acc)
     out["hidden_children"] = len(child_ids) - len(out["children"])
+    attach_health(db, out["children"] + out["related"])
     return out
 
 
 def rollup(grant: Grant, account: dict, children: list[dict]) -> dict:
     """Consolidated parent-level context over the parent and the children the person can see."""
     group = [account, *children]
-    statuses = Counter(((a.get("health") or {}).get("crm_status") or "Not scored") for a in group)
+    statuses = Counter(((a.get("csp_health") or {}).get("status") or "Not scored") for a in group)
     arr = sum(a.get("arr_usd") or 0 for a in group) if grant.commercial else None
     return {"accounts": len(group), "statuses": statuses, "arr_usd": arr}
 
@@ -278,6 +303,7 @@ def product_accounts(db: Database, grant: Grant, product_id: str) -> list[dict] 
         if acc is None or not grant.sees(s["account_id"]):
             continue
         s["_account"] = acc
+        attach_health(db, [acc])
         s["_usage"] = record_of(grant, "usage_summary", usage.get(s["account_id"])) if grant.sees(
             s["account_id"], "usage_summary") else None
         out.append(s)

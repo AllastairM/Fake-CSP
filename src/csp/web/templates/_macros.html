@@ -7,7 +7,7 @@
 {%- set label = health_label(h) -%}
 {%- set kind = {'Green': 'good', 'Healthy': 'good', 'Yellow': 'warn', 'Monitor': 'warn', 'Red': 'bad', 'At Risk': 'bad', 'Critical': 'bad'}.get(label, '') -%}
 {%- set icon = {'good': '✓', 'warn': '!', 'bad': '✕'}.get(kind, '·') -%}
-<span class="badge {{ kind }} health" title="Health {{ label }} {{ h.score }} · computed by the {{ h.source | upper }}"><span aria-hidden="true">{{ icon }}</span> {{ label }}{% if show_score %} {{ h.score }}{% endif %}</span>
+<span class="badge {{ kind }} health" title="Health {{ label }} {{ h.score }} · {% if h.overridden %}manual override · {% endif %}computed by the {{ h.source | upper }}"><span aria-hidden="true">{{ icon }}</span> {{ label }}{% if show_score %} {{ h.score }}{% endif %}{% if h.overridden %}<span class="skip"> (manual override)</span><span aria-hidden="true">*</span>{% endif %}</span>
 {%- if h.trend == 'down' %} <span class="small bad-text" title="Trend down">▼<span class="skip"> trending down</span></span>{% elif h.trend == 'up' %} <span class="small" title="Trend up">▲<span class="skip"> trending up</span></span>{% endif -%}
 {%- endif -%}
 {%- endmacro %}

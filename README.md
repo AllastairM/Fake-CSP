@@ -2,7 +2,7 @@
 
 A standalone Customer Success Platform integrated with [Fake-CRM](https://github.com/AllastairM/Fake-CRM). The CRM keeps the commercial record (accounts, contacts, contracts, subscriptions, renewals). The CSP will own customer health, intelligence, success plans, playbooks and surveys, and write a health summary back to the CRM.
 
-**Status: guide Phase 4, Customer 360 and data synchronization (awaiting review).** Pages read the CSP's synced copy of CRM data through each person's CRM access grant, so everyone sees exactly what the CRM lets them see. You can search and filter customers, open Customer 360 (overview, hierarchy and sites, contacts with CSP relationship context, products, revenue, and a filterable timeline with CS activities), see how fresh each piece of data is, and manage CSM assignments: mirrored from the CRM until cutover, then owned and edited in the CSP and projected back to the CRM. With `CRM_MODE=http` the CSP talks to Fake-CRM's service API (sync, signed change events, write-backs); CS Ops and CS leaders see it on **Integration health**. Health, intelligence, playbooks and surveys are empty pages until their phases.
+**Status: guide Phase 5, configurable health scoring (awaiting review).** Pages read the CSP's synced copy of CRM data through each person's CRM access grant, so everyone sees exactly what the CRM lets them see. You can search and filter customers, open Customer 360 (overview, hierarchy and sites, contacts with CSP relationship context, products, revenue, and a filterable timeline with CS activities), see how fresh each piece of data is, and manage CSM assignments: mirrored from the CRM until cutover, then owned and edited in the CSP and projected back to the CRM. **Health Scores** calculates each customer's health from configurable, versioned models (categories, weights, rules, missing-data handling, segment assignment), keeps the history, explains every score, raises alerts, and, once the CRM hands health over, sends the CRM a read-only summary. With `CRM_MODE=http` the CSP talks to Fake-CRM's service API (sync, signed change events, write-backs); CS Ops and CS leaders see it on **Integration health**. Intelligence, playbooks and surveys are empty pages until their phases.
 
 | Guide phase | What | State |
 |---|---|---|
@@ -10,8 +10,8 @@ A standalone Customer Success Platform integrated with [Fake-CRM](https://github
 | 1 | Architecture and data contracts ([docs/phase-1](docs/phase-1/), [contracts](contracts/)) | Done |
 | 2 | CSP application foundation | Done |
 | 3 | CRM integration enablement (service API and events, in Fake-CRM) | Done |
-| 4 | Customer 360 and data synchronization | **Awaiting review** |
-| 5 | Configurable health scoring | Not started |
+| 4 | Customer 360 and data synchronization | Done |
+| 5 | Configurable health scoring | **Awaiting review** |
 | 6 | Customer intelligence | Not started |
 | 7 | Revenue, renewals and expansion | Not started |
 | 8 | Playbooks, success plans and automation | Not started |
@@ -66,7 +66,7 @@ Good users to try:
 | Erik Lund | CS manager | His team's customers (CRM dependency C14, live with `CRM_MODE=http`; the fixture still shows his own) |
 | Elena Petrova | CS leader | Every customer |
 | Zoe Hart | Support | Every customer, but ARR and billing hidden by the CRM |
-| Tessa Wright | CS Ops | Integration health, with Run now and Retry |
+| Tessa Wright | CS Ops | Integration health, with Run now and Retry; edits and publishes health models and alert rules |
 | CSP Administrator | CS Ops, admin | Settings, users and audit log; no CRM data (no CRM user has this email) |
 
 ## How it fits together

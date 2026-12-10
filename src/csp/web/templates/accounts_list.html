@@ -14,7 +14,7 @@
 
 <form class="filters" method="get" action="/accounts" role="search" aria-label="Filter customers">
   <div class="field"><label for="f-q">Name or CRM id</label><input type="search" id="f-q" name="q" value="{{ q }}"></div>
-  {% for key, label in [('type', 'Type'), ('lifecycle', 'Lifecycle'), ('industry', 'Industry'), ('region', 'Region'), ('data_region', 'Data region'), ('health', 'Health (CRM)')] %}
+  {% for key, label in [('type', 'Type'), ('lifecycle', 'Lifecycle'), ('industry', 'Industry'), ('region', 'Region'), ('data_region', 'Data region'), ('health', 'Health')] %}
   <div class="field"><label for="f-{{ key }}">{{ label }}</label>
     <select id="f-{{ key }}" name="{{ key }}"><option value="">Any</option>
       {% for v in options[key] %}<option value="{{ v }}"{% if filters[key] == v %} selected{% endif %}>{{ v }}</option>{% endfor %}
@@ -60,7 +60,7 @@
         {% if can_bulk %}<td><input type="checkbox" name="account_ids" value="{{ a.id }}" aria-label="Select {{ a.display_name }}"></td>{% endif %}
         <td><a href="/accounts/{{ a.id }}">{{ a.display_name }}</a>{% if a.parent_id %} <span class="small muted">child site</span>{% endif %}
           <div class="small muted">{{ a.account_type }}{% if a.org_role %} · {{ a.org_role }}{% endif %}</div></td>
-        <td>{{ health(a.health) }}</td>
+        <td>{{ health(a.csp_health) }}</td>
         <td>{{ a.lifecycle_stage or '—' }}</td>
         <td>{% if asg and asg.primary_csm_id %}{{ person(people, asg.primary_csm_id) }}{% if asg.projection_status == 'pending' %} <span class="badge warn">CRM pending</span>{% elif asg.projection_status == 'failed' %} <span class="badge bad">CRM update failed</span>{% endif %}{% else %}<span class="muted">Unassigned</span>{% endif %}</td>
         <td>{{ a.industry or '—' }}</td>

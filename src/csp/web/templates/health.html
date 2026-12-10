@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf_input with context %}
+{% block title %}Health Scores{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Health Scores</h1>
+    <p class="muted">Calculated by the CSP's health models for the customer accounts you can see.</p></div>
+  <div class="inline">
+    {% if can('health_model') %}<a class="btn secondary" href="/health/models">Health models</a>{% endif %}
+    <a class="btn secondary" href="/health/alerts">Alerts{% if alerts %} ({{ alerts | length }}){% endif %}</a>
+  </div>
+</div>
+
+<div class="grid g4 status-tiles">
+  {% for s, kind, icon in [('Healthy', 'good', '✓'), ('Monitor', 'warn', '!'), ('At Risk', 'bad', '✕'), ('Critical', 'bad', '✕')] %}
+  <a class="stat" href="/health?status={{ s | urlencode }}" {% if status == s %}aria-current="page"{% endif %}>
+    <div class="label"><span class="badge {{ kind }}"><span aria-hidden="true">{{ icon }}</span> {{ s }}</span></div>
+    <div class="value">{{ data.counts.get(s, 0) }}</div>
+    <div class="sub">{% if data.total %}{{ (100 * data.counts.get(s, 0) / data.total) | round | int }}% of {{ data.total }}{% endif %}</div></a>
+  {% endfor %}
+</div>
+<p class="source">{{ data.total }} active top-level customer accounts you can see{% if data.unscored %}; {{ data.unscored }} not scored (not enough data, or not yet calculated){% endif %}.{% if queued %} {{ queued }} waiting for recalculation.{% endif %}</p>
+
+<div class="card">
+  <h2>Ownership</h2>
+  {% if owner == 'csp' %}
+  <p><span class="badge good"><span aria-hidden="true">✓</span> CSP owns health</span> The CRM shows a read-only summary sent from here whenever the score, status or trend changes, and at least daily.</p>
+  {% elif owner == 'crm' %}
+  <p><span class="badge warn"><span aria-hidden="true">!</span> Shadow stage</span> The CRM still computes and shows its own health. The CSP scores in parallel for comparison and sends nothing until the CRM's <span class="mono">health</span> flag moves to the CSP.</p>
+  {% else %}
+  <p><span class="badge bad"><span aria-hidden="true">✕</span> Unknown</span> The CRM cannot be reached, so the CSP cannot confirm who owns health. Nothing is sent until it can.</p>
+  {% endif %}
+  <div class="inline">
+    {% if can_recalc_all %}<form method="post" action="/health/recalculate">{{ csrf_input() }}<button class="btn secondary" type="submit">Recalculate every account</button></form>{% endif %}
+    {% if can_import %}<form method="post" action="/health/legacy-import">{{ csrf_input() }}<button class="btn secondary" type="submit">Import the CRM's health history</button></form>{% endif %}
+  </div>
+  {% if legacy %}<p class="source">CRM history last imported {{ fdt(legacy.at) }} ({{ legacy.rows }} rows).</p>{% endif %}
+</div>
+
+{% if shadow %}
+<div class="card">
+  <h2>Shadow comparison with the CRM</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Account</th><th scope="col" class="num">CSP score</th><th scope="col">CSP status</th><th scope="col" class="num">CRM score</th><th scope="col">CRM colour</th><th scope="col" class="num">Difference</th></tr></thead>
+    <tbody>{% for r in shadow %}<tr><td><a href="/accounts/{{ r.id }}?tab=health">{{ r.name }}</a></td><td class="num">{{ r.csp_score }}</td><td>{{ r.csp_status }}</td><td class="num">{{ r.crm_score }}</td><td>{{ r.crm_colour or '—' }}</td><td class="num">{{ '%+d' % r.difference }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  <p class="source">Largest differences first. The two use different inputs and scales; review them before the cutover.</p>
+</div>
+{% endif %}
+
+<div class="card">
+  <h2>Accounts{% if status %}: {{ status }} <a class="small" href="/health">show all</a>{% endif %}</h2>
+  <form class="filters" method="get" action="/health" aria-label="Filter health scores">
+    <div class="field"><label for="h-status">Status</label><select id="h-status" name="status"><option value="">Any</option>{% for s in statuses %}<option value="{{ s }}"{% if status == s %} selected{% endif %}>{{ s }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="h-model">Model</label><select id="h-model" name="model"><option value="">Any</option>{% for m in models if m.status == 'active' %}<option value="{{ m._id }}"{% if model == m._id %} selected{% endif %}>{{ m.name }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="h-sort">Sort</label><select id="h-sort" name="sort">{% for k, l in [('score', 'Lowest score'), ('change', 'Biggest drop'), ('name', 'Name')] %}<option value="{{ k }}"{% if sort == k %} selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
+    <div class="field"><button class="btn secondary" type="submit">Apply</button></div>
+  </form>
+  {% if data.rows %}
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Account</th><th scope="col">Score</th><th scope="col">Status</th><th scope="col">Trend</th><th scope="col" class="num">Change</th><th scope="col">Model</th><th scope="col">Calculated</th></tr></thead>
+    <tbody>{% for r in data.rows %}<tr>
+      <td><a href="/accounts/{{ r._id }}?tab=health">{{ r.name }}</a></td>
+      <td><div class="hbar"><div class="track" aria-hidden="true"><div class="fill" style="width: {{ r.effective_score }}%"></div></div><span class="val">{{ r.effective_score }}</span></div></td>
+      <td>{{ r.effective_status }}{% if r.active_override %} <span class="badge" title="Manual override">override</span>{% endif %}{% if r.critical_missing %} <span class="badge warn" title="Critical input missing or stale">data</span>{% endif %}</td>
+      <td>{{ {'up': '▲ up', 'down': '▼ down', 'flat': 'flat'}.get(r.trend, '—') }}</td>
+      <td class="num">{{ '%+d' % r.score_change if r.score_change else '' }}</td>
+      <td class="small">{{ r.model_name }} v{{ r.model_version }}</td>
+      <td class="small">{{ fdt(r.calculated_at) }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% else %}<p class="empty">No scored accounts match.</p>{% endif %}
+</div>
+{% endblock %}

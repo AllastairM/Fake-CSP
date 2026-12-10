@@ -177,3 +177,21 @@ li form.inline { display: inline-flex; margin-left: 6px; }
 .timeline .tag { font-size: .75rem; color: #555; margin-left: .4rem; }
 .timeline .upcoming { color: #0b5cad; }
 .pill { display: inline-block; padding: 0 .45rem; border-radius: 999px; background: #eef1f4; font-size: .8rem; margin-right: .2rem; }
+/* guide Phase 5: health */
+.hbar { display: flex; align-items: center; gap: 8px; min-width: 140px; }
+.hbar .track { flex: 1; height: 8px; background: var(--surface-2); border-radius: 4px; overflow: hidden; }
+.hbar .fill { height: 100%; background: var(--seq); border-radius: 4px; }
+.hbar .val { width: 2.5em; text-align: right; font-variant-numeric: tabular-nums; }
+.chart svg { width: 100%; max-width: 720px; height: auto; display: block; }
+.chart .gridline { stroke: var(--border); stroke-width: 1; stroke-dasharray: 3 3; }
+.chart .axis { stroke: var(--border); stroke-width: 1; }
+.chart .line { fill: none; stroke: var(--seq); stroke-width: 2; stroke-linejoin: round; }
+.chart .pt { fill: var(--seq); stroke: var(--surface); stroke-width: 2; }
+.chart .hit { fill: transparent; }
+.chart .hit:hover + .pt, .chart .pt:hover { r: 6; }
+.chart text { fill: var(--text-2); font-size: 11px; }
+.big-score { font-size: 40px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+.rules-table td, .rules-table th { padding: 4px 6px; }
+.rules-table input, .rules-table select { width: 100%; min-width: 4em; }
+.problem { color: var(--warn); }
+.status-tiles .stat .value { display: flex; align-items: center; gap: 6px; }

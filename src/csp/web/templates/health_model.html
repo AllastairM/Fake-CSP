@@ -1,0 +1,160 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf_input with context %}
+{% block title %}{{ model.name }} · Health model{% endblock %}
+
+{% macro rule_value(r) -%}{%- if r.value is iterable and r.value is not string -%}{{ r.value | join(', ') }}{%- elif r.value is not none -%}{{ r.value }}{%- endif -%}{%- endmacro %}
+
+{% macro criterion_form(cat, k=None) %}
+<form method="post" action="/health/models/{{ model._id }}/categories/{{ cat.key }}/criteria{% if k %}/{{ k.key }}{% endif %}">{{ csrf_input() }}
+  {% set fid = cat.key ~ '-' ~ (k.key if k else 'new') %}
+  <div class="form-grid">
+    <div class="field"><label for="sig-{{ fid }}">Input</label>
+      <select id="sig-{{ fid }}" name="signal" required>
+        {% for key, s in signals.items() %}<option value="{{ key }}"{% if k and k.signal == key %} selected{% endif %}>{{ categories_hint[s.category] }}: {{ s.label }}{% if s.unit %} ({{ s.unit }}){% endif %}</option>{% endfor %}
+      </select></div>
+    <div class="field"><label for="nm-{{ fid }}">Name (optional)</label><input id="nm-{{ fid }}" name="name" maxlength="60" value="{{ k.name if k else '' }}"></div>
+    <div class="field"><label for="wt-{{ fid }}">Weight in the category</label><input id="wt-{{ fid }}" name="weight" type="number" min="1" max="100" value="{{ k.weight if k else 1 }}" required></div>
+    <div class="field"><label for="el-{{ fid }}">Score when no rule matches</label><input id="el-{{ fid }}" name="else_score" type="number" min="0" max="100" value="{{ k.else_score if k else 0 }}" required></div>
+    <div class="field"><label><input type="checkbox" name="critical" value="1"{% if k and k.critical %} checked{% endif %}> Critical input (alert when missing or stale)</label></div>
+  </div>
+  <table class="rules-table small"><caption class="sr-only">Rules, checked in order</caption>
+    <thead><tr><th scope="col">#</th><th scope="col">When the input</th><th scope="col">Value</th><th scope="col">and (between)</th><th scope="col">Score</th></tr></thead>
+    <tbody>{% for i in range(8) %}{% set r = (k.rules[i] if k and i < k.rules | length else None) %}<tr>
+      <td>{{ i + 1 }}</td>
+      <td><select name="op_{{ i }}" aria-label="Rule {{ i + 1 }} comparison"><option value="">(none)</option>{% for op, label in ops.items() %}<option value="{{ op }}"{% if r and r.op == op %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></td>
+      <td><input name="value_{{ i }}" aria-label="Rule {{ i + 1 }} value" value="{{ rule_value(r) if r else '' }}"></td>
+      <td><input name="value2_{{ i }}" aria-label="Rule {{ i + 1 }} upper value" value="{{ r.value2 if r and r.value2 is not none else '' }}"></td>
+      <td><input name="score_{{ i }}" type="number" min="0" max="100" aria-label="Rule {{ i + 1 }} score" value="{{ r.score if r else '' }}"></td></tr>{% endfor %}</tbody>
+  </table>
+  <p class="small muted">The first matching rule gives the score. Numbers use the input's unit; choices are separated by commas (for "is one of"); yes/no inputs use "is yes" or "is no".</p>
+  <div class="inline"><button class="btn" type="submit">{{ 'Save criterion' if k else 'Add criterion' }}</button>
+    {% if k %}<button class="btn secondary" type="submit" name="action" value="delete">Remove criterion</button>{% endif %}</div>
+</form>
+{% endmacro %}
+
+{% block content %}
+<div class="page-head">
+  <div><h1>{{ model.name }}</h1>
+    <p class="muted">{{ model.description }}</p>
+    <p><span class="badge {{ {'active': 'good', 'draft': 'info'}.get(model.status, '') }}">{{ model.status }}</span>
+      {% if model.current_version %}Published version {{ model.current_version }} scores {{ scored }} account{{ '' if scored == 1 else 's' }}.{% else %}Not published yet.{% endif %}
+      {% if model.is_default %}<span class="badge info">Default model</span>{% endif %}</p></div>
+  <div class="inline"><a class="btn secondary" href="/health/models">All models</a>
+    <a class="btn secondary" href="/health/models/{{ model._id }}/preview">Preview the draft</a></div>
+</div>
+
+<div class="card">
+  <h2>Draft{% if changed and model.current_version %} <span class="badge warn">Unpublished changes</span>{% endif %}</h2>
+  {% if errors %}
+  <div class="flash error" role="alert"><strong>Not ready to publish:</strong><ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul></div>
+  {% elif changed %}
+  <p><span class="badge good"><span aria-hidden="true">✓</span> Valid</span> Active category weights total {{ weight_total }}. Preview it, then publish it as version {{ (model.current_version or 0) + 1 }}.</p>
+  {% else %}
+  <p class="muted">The draft matches version {{ model.current_version }}. Edits below change the draft only; scores change when you publish.</p>
+  {% endif %}
+  {% if can_edit %}
+  <div class="inline">
+    {% if changed and not errors %}
+    <form method="post" action="/health/models/{{ model._id }}/publish" class="inline">{{ csrf_input() }}
+      <label class="sr-only" for="pub-note">What changed</label><input id="pub-note" name="note" maxlength="300" placeholder="What changed (optional)">
+      <button class="btn" type="submit">Publish version {{ (model.current_version or 0) + 1 }}</button></form>
+    {% endif %}
+    {% if changed and model.current_version %}<form method="post" action="/health/models/{{ model._id }}/discard">{{ csrf_input() }}<button class="btn secondary" type="submit">Discard draft changes</button></form>{% endif %}
+    {% if model.status == 'active' and not model.is_default %}<form method="post" action="/health/models/{{ model._id }}/status">{{ csrf_input() }}<input type="hidden" name="status" value="retired"><button class="btn secondary" type="submit">Retire model</button></form>{% endif %}
+    {% if model.status == 'retired' %}<form method="post" action="/health/models/{{ model._id }}/status">{{ csrf_input() }}<input type="hidden" name="status" value="active"><button class="btn secondary" type="submit">Reactivate model</button></form>{% endif %}
+  </div>
+  {% endif %}
+</div>
+
+<div class="card">
+  <h2>Thresholds and data treatment</h2>
+  {% if can_edit %}
+  <form method="post" action="/health/models/{{ model._id }}/settings" class="form-grid">{{ csrf_input() }}
+    {% for s in ['Healthy', 'Monitor', 'At Risk'] %}
+    <div class="field"><label for="th-{{ loop.index }}">{{ s }} from</label><input id="th-{{ loop.index }}" name="threshold_{{ s }}" type="number" min="1" max="100" value="{{ spec.thresholds[s] }}" required></div>
+    {% endfor %}
+    <div class="field"><span class="label">Critical</span><p class="small muted">Below At Risk ({{ spec.thresholds['At Risk'] }})</p></div>
+    <div class="field span2"><label for="md">Missing data</label><select id="md" name="missing_data">{% for k, l in missing_modes.items() %}<option value="{{ k }}"{% if spec.missing_data == k %} selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="lk">Last known value usable for (days)</label><input id="lk" name="last_known_max_days" type="number" min="1" max="365" value="{{ spec.last_known_max_days }}"></div>
+    <div class="field"><label for="st">Data is stale after (days)</label><input id="st" name="stale_after_days" type="number" min="1" max="365" value="{{ spec.stale_after_days }}"></div>
+    <div class="field"><label for="mc">Score only with at least (% of weight with data)</label><input id="mc" name="min_coverage_pct" type="number" min="0" max="100" value="{{ spec.min_coverage_pct }}"></div>
+    <div><button class="btn" type="submit">Save settings</button></div>
+  </form>
+  {% else %}
+  <dl class="kv">
+    <dt>Healthy</dt><dd>{{ spec.thresholds['Healthy'] }}–100</dd><dt>Monitor</dt><dd>{{ spec.thresholds['Monitor'] }}–{{ spec.thresholds['Healthy'] - 1 }}</dd>
+    <dt>At Risk</dt><dd>{{ spec.thresholds['At Risk'] }}–{{ spec.thresholds['Monitor'] - 1 }}</dd><dt>Critical</dt><dd>0–{{ spec.thresholds['At Risk'] - 1 }}</dd>
+    <dt>Missing data</dt><dd>{{ missing_modes[spec.missing_data] }}</dd><dt>Stale after</dt><dd>{{ spec.stale_after_days }} days</dd>
+    <dt>Minimum coverage</dt><dd>{{ spec.min_coverage_pct }}%</dd>
+  </dl>
+  {% endif %}
+</div>
+
+<h2>Categories <span class="small muted">active weights total {{ weight_total }} (must be 100)</span></h2>
+{% for cat in spec.categories %}
+<div class="card" id="cat-{{ cat.key }}">
+  <h2>{{ cat.name }} <span class="small muted">{{ cat.weight }}%</span>{% if not cat.active %} <span class="badge">inactive</span>{% endif %}</h2>
+  {% if cat.criteria %}
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Criterion</th><th scope="col">Input</th><th scope="col" class="num">Weight</th><th scope="col">Rules (first match wins)</th><th scope="col" class="num">Otherwise</th></tr></thead>
+    <tbody>{% for k in cat.criteria %}<tr>
+      <td>{{ k.name }}{% if k.critical %} <span class="badge">critical</span>{% endif %}</td>
+      <td class="small">{{ signals[k.signal].label if k.signal in signals else k.signal }}{% if signals[k.signal] and signals[k.signal].field_class %} <span class="badge" title="Values hidden from people without the CRM's commercial access">commercial</span>{% endif %}</td>
+      <td class="num">{{ k.weight }}</td>
+      <td class="small">{{ rules_text[cat.key ~ '.' ~ k.key] | join('; ') }}</td>
+      <td class="num">{{ k.else_score }}</td></tr>
+      {% if can_edit %}<tr><td colspan="5"><details{% if edit == cat.key ~ '.' ~ k.key %} open{% endif %}><summary>Edit {{ k.name }}</summary>{{ criterion_form(cat, k) }}</details></td></tr>{% endif %}
+    {% endfor %}</tbody>
+  </table></div>
+  {% else %}<p class="empty">No criteria yet.</p>{% endif %}
+  {% if can_edit %}
+  <details><summary>Add a criterion</summary>{{ criterion_form(cat) }}</details>
+  <details><summary>Rename, reweight or switch off this category</summary>
+    <form method="post" action="/health/models/{{ model._id }}/categories/{{ cat.key }}" class="form-grid">{{ csrf_input() }}
+      <div class="field"><label for="cn-{{ cat.key }}">Name</label><input id="cn-{{ cat.key }}" name="name" value="{{ cat.name }}" maxlength="60" required></div>
+      <div class="field"><label for="cw-{{ cat.key }}">Weight (%)</label><input id="cw-{{ cat.key }}" name="weight" type="number" min="1" max="100" value="{{ cat.weight }}" required></div>
+      <div class="inline"><button class="btn" type="submit" name="action" value="save">Save</button>
+        <button class="btn secondary" type="submit" name="action" value="{{ 'deactivate' if cat.active else 'activate' }}">{{ 'Switch off' if cat.active else 'Switch on' }}</button>
+        <button class="btn secondary" type="submit" name="action" value="delete">Delete</button></div>
+    </form></details>
+  {% endif %}
+</div>
+{% endfor %}
+
+{% if can_edit %}
+<div class="card">
+  <h2>Add a category</h2>
+  <form method="post" action="/health/models/{{ model._id }}/categories" class="form-grid">{{ csrf_input() }}
+    <div class="field"><label for="nc-name">Name</label><input id="nc-name" name="name" maxlength="60" required></div>
+    <div class="field"><label for="nc-w">Weight (%)</label><input id="nc-w" name="weight" type="number" min="1" max="100" value="10" required></div>
+    <div><button class="btn" type="submit">Add category</button></div>
+  </form>
+</div>
+{% endif %}
+
+<div class="card">
+  <h2>Which accounts this model scores</h2>
+  <p class="small muted">Takes effect at once (no publish needed) and is audited. Lower priority numbers are matched first; within a model, every chosen field must match.</p>
+  {% if can_edit %}
+  <form method="post" action="/health/models/{{ model._id }}/assignment" class="form-grid">{{ csrf_input() }}
+    <div class="field"><label for="as-pr">Priority</label><input id="as-pr" name="priority" type="number" min="1" max="999" value="{{ model.priority }}"></div>
+    <div class="field"><label><input type="checkbox" name="is_default" value="1"{% if model.is_default %} checked{% endif %}> Default model (scores every account no other model takes)</label></div>
+    {% for f, label, opts in [('lifecycle_stages', 'Lifecycle stage', options.lifecycle), ('industries', 'Industry', options.industry), ('regions', 'Region', options.region)] %}
+    <div class="field"><label for="as-{{ f }}">{{ label }}</label><select id="as-{{ f }}" name="{{ f }}" multiple size="5">{% for v in opts %}<option value="{{ v }}"{% if v in model.assignment[f] %} selected{% endif %}>{{ v }}</option>{% endfor %}</select></div>
+    {% endfor %}
+    <div class="field"><label for="as-prod">Product</label><select id="as-prod" name="product_ids" multiple size="5">{% for p in products %}<option value="{{ p._id }}"{% if p._id in model.assignment.product_ids %} selected{% endif %}>{{ p.record.name }}</option>{% endfor %}</select></div>
+    <div><button class="btn" type="submit">Save assignment</button></div>
+  </form>
+  {% else %}
+  <p>{% if model.is_default %}Default model.{% else %}{% for f, vals in model.assignment.items() if vals %}{{ fields[f] }}: {{ vals | join(', ') }}{% if not loop.last %}; {% endif %}{% endfor %}{% endif %} Priority {{ model.priority }}.</p>
+  {% endif %}
+</div>
+
+<div class="card">
+  <h2>Published versions</h2>
+  {% if versions %}
+  <ul class="plain">{% for v in versions %}<li><a href="/health/models/{{ model._id }}/versions/{{ v.version }}">Version {{ v.version }}</a> · {{ fdt(v.published_at) }}{% if v.note %} · {{ v.note }}{% endif %}{% if v.version == model.current_version %} <span class="badge good">current</span>{% endif %}</li>{% endfor %}</ul>
+  <p class="source">Published versions never change. Each stored score names the version that produced it.</p>
+  {% else %}<p class="empty">Nothing published yet.</p>{% endif %}
+</div>
+{% endblock %}

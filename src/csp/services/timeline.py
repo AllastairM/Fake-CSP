@@ -23,7 +23,7 @@ from .assignments import names
 from .engagement import ACTIVITY_TYPES
 
 KINDS = {"activity": "CS activities", "assignment": "CSM assignment", "lifecycle": "Lifecycle",
-         "health": "Health (CRM)", "renewal": "Renewals", "subscription": "Subscriptions", "contract": "Contracts",
+         "health": "Health", "renewal": "Renewals", "subscription": "Subscriptions", "contract": "Contracts",
          "arr": "ARR movements", "onboarding": "Onboarding", "usage": "Usage", "support": "Support"}
 MAX_ENTRIES = 300
 
@@ -84,10 +84,19 @@ def build(db: Database, grant: Grant, account: dict, kinds: set[str] | None = No
     add("lifecycle", "CRM", account.get("customer_since"), "Became a customer")
     add("lifecycle", "CRM", account.get("go_live_date"), "Went live")
     add("lifecycle", "CRM", account.get("churned_at"), "Churned")
-    h = account.get("health") or {}
-    if h:
-        add("health", "CRM", h.get("computed_at"), f"Health (CRM): {h.get('crm_status') or '—'} {h.get('score', '')}",
-            f"Trend {h.get('trend') or 'flat'}. The CSP's own health history starts in guide Phase 5.")
+    # CSP health: status changes and moves of 5 points or more (guide Phase 5); CRM history from migration
+    last = None
+    for sc in sorted(db.health_scores.find({"account_id": aid, "scored": True},
+                                           {"score": 1, "status": 1, "calculated_at": 1, "model_name": 1,
+                                            "model_version": 1, "trigger": 1}), key=lambda d: d["calculated_at"]):
+        if last is None or sc["status"] != last["status"] or abs(sc["score"] - last["score"]) >= 5:
+            moved = f" (from {last['status']} {last['score']})" if last else ""
+            add("health", "CSP", sc["calculated_at"], f"Health {sc['status']} {sc['score']}{moved}",
+                f"{sc.get('model_name')} v{sc.get('model_version')}, {sc.get('trigger')} calculation.")
+        last = sc
+    for lh in db.health_legacy_history.find({"account_id": aid}).sort("at", -1).limit(20):
+        add("health", "CRM", lh.get("at"), f"Health (CRM, before the CSP took over): {lh.get('status') or '—'} "
+            f"{lh.get('score', '')}", "Imported from the CRM's health history.")
 
     renewals = customers.records(db, grant, "renewal", aid)
     if renewals is None:

@@ -1,6 +1,6 @@
 [project]
 name = "fake-csp"
-version = "0.4.0"
+version = "0.5.0"
 description = "Customer Success Platform that connects to Fake-CRM over a versioned HTTP contract (see docs/phase-1)"
 requires-python = ">=3.12"
 

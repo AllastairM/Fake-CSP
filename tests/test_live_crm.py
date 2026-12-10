@@ -456,3 +456,55 @@ def test_csp_assignment_change_reaches_the_crm_and_moves_access(live, user):
     assert live.csp_db.access_grants.find_one({"_id": "csu_csm1"})["stale"]
     assert not access.grant_for(db, live.crm, user("csu_csm1")).sees(acc_id)
     assert access.grant_for(db, live.crm, user("csu_csm2")).sees(acc_id)
+
+
+# ---- guide Phase 5: health scoring against the real CRM ----------------------------------------
+
+def test_health_scoring_shadow_cutover_and_read_only_summary(live, user):
+    """Score from real CRM data, shadow-compare, import the CRM's history, cut over, project the
+    summary through the contract, and check the CRM shows only the read-only summary."""
+    import re
+
+    from csp.access import Grant
+    from csp.services import health
+    _fresh_cache(live)
+    db = live.csp_db
+    for name in ("health_current", "health_scores", "health_queue", "health_alerts", "notifications",
+                 "workflow_events", "crm_outbox"):
+        db[name].delete_many({})
+    # shadow stage: the CRM owns health, the CSP scores and sends nothing
+    health.run_daily(db, live.crm)
+    eligible = live.store.accounts.count_documents({"account_type": "Customer", "status": "active",
+                                                    "org_role": {"$ne": "Site"}})
+    assert db.health_current.count_documents({}) == eligible
+    assert db.health_current.count_documents({"scored": True}) == eligible
+    assert db.crm_outbox.count_documents({"kind": "health_summary"}) == 0
+    assert any(c["key"] == "support" and c["score"] is not None
+               for s in db.health_scores.find() for c in s["category_scores"])  # real support summaries
+    assert health.shadow_compare(db, Grant("x", "all"))
+    assert health.import_legacy(db, live.crm, user("csu_ops1"))["rows"] > 0  # /sync/health_history
+    # cutover: the CRM hands health to the CSP
+    live.give_csp("health")
+    db.meta.delete_one({"_id": "crm_ownership"})
+    later = utcnow() + timedelta(hours=25)
+    health.run_daily(db, live.crm, now_fn=lambda: later)
+    assert outbox.deliver(db, live.crm, limit=500) == {"sent": eligible}  # each body checked against the contract
+    acc = _customer_of(live, "usr_csm1")["_id"]
+    cur = health.current(db, acc)
+    stored = live.store.accounts.find_one({"_id": acc})["health"]
+    assert (stored["source"], stored["score"], stored["csp_status"], stored["model_version"]) == \
+        ("csp", cur["effective_score"], cur["effective_status"], cur["model_version"])
+    assert "components" not in stored
+    view = live.crm.get_account(live.as_user("usr_vpcx"), acc)["health"]
+    assert view["source"] == "csp" and view["status"] == cur["effective_status"]
+    assert db.health_current.find_one({"_id": acc})["projection"]["status_sent"] == "sent"
+    # the CRM's own page shows the summary read-only
+    crm_ui = TestClient(live.crm._http.app)
+    tok = re.search(r'name="csrf_token" value="([^"]+)"', crm_ui.get("/login").text).group(1)
+    crm_ui.post("/auth/dev", data={"csrf_token": tok, "user_id": "usr_vpcx"}, follow_redirects=False)
+    page = crm_ui.get(f"/accounts/{acc}?tab=success").text
+    assert "Managed in the Customer Success Platform" in page
+    assert "Recompute now" not in page and "Override health" not in page and "Contributing signals" not in page
+    # nothing changed: no second summary; the heartbeat resends a day later
+    health.score_account(db, live.crm, acc, "event", now=later)
+    assert db.crm_outbox.count_documents({"kind": "health_summary", "account_id": acc}) == 1
