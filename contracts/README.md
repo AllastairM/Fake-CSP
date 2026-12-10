@@ -1,6 +1,6 @@
 # Contracts between Fake-CSP and Fake-CRM
 
-**Status: version 1.0.0, approved in Phase 1 and implemented in guide Phase 3.** Fake-CRM serves it at `/api/service/v1` and publishes an exact copy in its `contracts/csp-service-api/`; `tests/test_live_crm.py` fails if the copies differ. The CSP's HTTP client validates every response against these files, and its fake client and contract tests are held to them too. Change them here first, then in Fake-CRM in the same release. The documents that explain these files are in [docs/phase-1/](../docs/phase-1/).
+**Status: version 1.1.0.** 1.0.0 was approved in Phase 1 and implemented in guide Phase 3; 1.1.0 (guide Phase 4) adds the optional `object_scopes` to the access grant, an additive change. Fake-CRM serves it at `/api/service/v1` and publishes an exact copy in its `contracts/csp-service-api/`; `tests/test_live_crm.py` fails if the copies differ. The CSP's HTTP client validates every response against these files, and its fake client and contract tests are held to them too. Change them here first, then in Fake-CRM in the same release. The documents that explain these files are in [docs/phase-1/](../docs/phase-1/).
 
 | File | Direction | What it is | Explained in |
 |---|---|---|---|

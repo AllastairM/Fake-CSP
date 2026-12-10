@@ -52,6 +52,7 @@ class Settings:
     crm_assertion_kid: str = "csp-1"  # key id the CRM uses to pick the public key
     crm_event_secret_previous: str | None = None  # accepted during secret rotation
     worker_enabled: bool = False  # run the background integration worker inside the web process
+    fake_crm_csp_owns: tuple[str, ...] = ()  # fake CRM only: capabilities it reports as already cut over to the CSP
 
     @property
     def is_production(self) -> bool:
@@ -90,6 +91,7 @@ def load_settings() -> Settings:
         crm_assertion_kid=os.environ.get("CRM_ASSERTION_KEY_ID") or "csp-1",
         crm_event_secret_previous=os.environ.get("CRM_EVENT_SECRET_PREVIOUS") or None,
         worker_enabled=os.environ.get("WORKER_ENABLED", "false").lower() == "true",
+        fake_crm_csp_owns=tuple(x.strip() for x in (os.environ.get("FAKE_CRM_CSP_OWNS") or "").split(",") if x.strip()),
     )
     validate(settings, secret_provided=bool(secret))
     return settings
@@ -111,6 +113,11 @@ def validate(s: Settings, secret_provided: bool = True) -> None:
             load_signing_key(s.crm_assertion_key)
         except ValueError as exc:
             raise ConfigError(f"CRM_ASSERTION_PRIVATE_KEY is not a usable Ed25519 key: {exc}") from None
+    unknown = set(s.fake_crm_csp_owns) - {"csm_assignment", "health", "success_plans", "risk_plays"}
+    if unknown:
+        raise ConfigError(f"FAKE_CRM_CSP_OWNS has unknown capabilities: {', '.join(sorted(unknown))}")
+    if s.fake_crm_csp_owns and s.crm_mode != "fake":
+        raise ConfigError("FAKE_CRM_CSP_OWNS only applies to CRM_MODE=fake; the real CRM's flags are set in the CRM")
     if s.log_level not in {"DEBUG", "INFO", "WARNING", "ERROR"}:
         raise ConfigError("LOG_LEVEL must be DEBUG, INFO, WARNING or ERROR")
     if s.is_production:

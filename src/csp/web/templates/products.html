@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% from "_macros.html" import freshness with context %}
+{% block title %}Products{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Products</h1>
+    <p class="muted">The CRM product catalog, with how many of the accounts you can see hold an active subscription.</p>
+    {{ freshness(fresh, 'Products') }}</div>
+</div>
+<div class="card">
+  {% if products %}
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Product</th><th scope="col">Category</th><th scope="col">Status</th><th scope="col" class="num">Accounts</th></tr></thead>
+    <tbody>{% for p in products %}<tr><td><a href="/products/{{ p.id }}">{{ p.name }}</a>{% if p.description %}<div class="small muted">{{ p.description }}</div>{% endif %}</td><td>{{ p.category or '—' }}</td><td>{{ p.status }}</td><td class="num">{{ p._accounts if p._accounts is not none else '—' }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% if not subs_visible %}<p class="source">The CRM does not let you see subscriptions, so account counts are hidden.</p>{% endif %}
+  {% else %}<p class="empty">No products synced from the CRM.</p>{% endif %}
+</div>
+{% endblock %}

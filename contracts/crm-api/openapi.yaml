@@ -1,8 +1,8 @@
 openapi: 3.1.0
 info:
   title: Fake-CRM service API for Fake-CSP
-  version: 1.0.0
-  summary: "What the CSP needs from the CRM. DRAFT: not implemented in Fake-CRM yet (guide Phase 3)."
+  version: 1.1.0
+  summary: "What the CSP needs from the CRM. Implemented by Fake-CRM at /api/service/v1. 1.1.0 adds object_scopes to the access grant."
   description: |
     Status: **draft for Phase 1 review.** Fake-CRM implements this in guide Phase 3 through
     its own pull requests. Rules that shapes cannot express are in
@@ -49,8 +49,8 @@ paths:
     get:
       tags: [access]
       operationId: getAccessGrant
-      summary: The acting user's access grant (visible accounts and readable field classes)
-      description: Context `user` only. The CSP enforces this grant on its cache for 15 minutes at most.
+      summary: The acting user's access grant (visible accounts, objects and readable field classes)
+      description: Context `user` only. The CSP enforces this grant on its cache for 15 minutes at most. Since 1.1.0 the grant also says, per object, how far the user's scope reaches (`object_scopes`), so the CSP can serve cached child records (contacts, renewals and so on) under the CRM's own object rules.
       parameters: [{$ref: "#/components/parameters/RequestId"}]
       responses:
         "200": {description: Grant, content: {application/json: {schema: {$ref: "#/components/schemas/AccessGrant"}}}}
@@ -354,7 +354,7 @@ components:
       required: [contract_version, server_time, ownership]
       additionalProperties: false
       properties:
-        contract_version: {type: string, examples: [1.0.0]}
+        contract_version: {type: string, examples: [1.1.0]}
         server_time: {$ref: "#/components/schemas/DateTime"}
         ownership:
           type: object
@@ -378,6 +378,14 @@ components:
           items: {type: string, pattern: "^acc_"}
           description: Visible account ids when account_scope is assigned. Empty when it is all (every account the integration user can see) or none.
         field_classes: {type: array, items: {$ref: "#/components/schemas/FieldClass"}}
+        object_scopes:
+          type: object
+          description: >-
+            Since 1.1.0. Per sync object, which of the visible accounts the user may see that object on:
+            `all` (every visible account), `assigned` (only the accounts in account_ids) or `none`.
+            An object that is missing means `none`. The CRM keeps applying its own rules on live reads.
+          propertyNames: {$ref: "#/components/schemas/SyncObjectName"}
+          additionalProperties: {enum: [all, assigned, none]}
         etag: {type: string}
         expires_at: {$ref: "#/components/schemas/DateTime"}
     CsAssignment:

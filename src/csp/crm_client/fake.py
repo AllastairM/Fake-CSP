@@ -23,7 +23,7 @@ from pathlib import Path
 from . import INTEGRATION_USER_ID, Acting, CrmConflict, CrmForbidden, CrmNotFound, CrmNotLinked, CrmRejected, scrub
 
 FIXTURE = Path(__file__).parent / "fixtures" / "crm_fixture.json"
-CONTRACT_VERSION = "1.0.0"
+CONTRACT_VERSION = "1.1.0"
 
 ALL, ASSIGNED = "all", "assigned"
 
@@ -39,7 +39,18 @@ CRM_SCOPE: dict[str, dict[str, str]] = {
                 "finance": ALL, "integration_csp": ALL},
     "subscription": {"ceo": ALL, "coo": ALL, "vp_sales": ALL, "vp_cx": ALL, "ae": ASSIGNED, "csm": ASSIGNED,
                      "onboarding": ASSIGNED, "finance": ALL, "integration_csp": ALL},
+    "onboarding": {"ceo": ALL, "coo": ALL, "vp_sales": ALL, "vp_cx": ALL, "ae": ASSIGNED, "csm": ASSIGNED,
+                   "onboarding": ASSIGNED, "integration_csp": ALL},
+    "support": {"ceo": ALL, "coo": ALL, "head_eng": ALL, "vp_cx": ALL, "vp_sales": ALL, "ae": ASSIGNED,
+                "csm": ASSIGNED, "onboarding": ASSIGNED, "support": ALL, "integration_csp": ALL},
+    "opportunity": {"ceo": ALL, "coo": ALL, "vp_sales": ALL, "vp_marketing": ALL, "vp_cx": ALL, "sdr": ASSIGNED,
+                    "ae": ASSIGNED, "csm": ASSIGNED, "finance": ALL, "integration_csp": ALL},
 }
+# Contract 1.1.0 object_scopes: contract object -> the scope rule above that governs it (as in Fake-CRM)
+GRANT_OBJECTS = {"account": "account", "hierarchy_edge": "account", "usage_summary": "account", "contact": "contact",
+                 "contract": "subscription", "subscription": "subscription", "arr_movement": "subscription",
+                 "renewal": "renewal", "opportunity": "opportunity", "support_summary": "support",
+                 "onboarding_project": "onboarding"}
 COMMERCIAL_ROLES = {"ceo", "coo", "vp_sales", "vp_cx", "ae", "csm", "sdr", "onboarding", "finance", "vp_marketing",
                     "integration_csp"}
 COMMERCIAL_FIELDS = {
@@ -62,7 +73,7 @@ class FakeCrmClient:
     mode = "fake"
 
     def __init__(self, data: dict | None = None):
-        self._data = data or _load()
+        self._data = copy.deepcopy(data or _load())  # writes below change it; never share the cached fixture
         self._users = {u["id"]: u for u in self._data["users"]}
         self._accounts = {a["id"]: a for a in self._data["accounts"]}
         self._usage = {u["account_id"]: u for u in self._data.get("usage", [])}
@@ -81,7 +92,9 @@ class FakeCrmClient:
         return user
 
     def _assigned(self, user: dict) -> set[str]:
-        mine = {a["id"] for a in self._accounts.values() if any(a.get(f) == user["id"] for f in OWNER_FIELDS)}
+        mine = {a["id"] for a in self._accounts.values()
+                if any(a.get(f) == user["id"] for f in OWNER_FIELDS)
+                or (a.get("cs_assignment") or {}).get("backup_csm_id") == user["id"]}  # C13
         children = {a["id"] for a in self._accounts.values() if a.get("parent_id") in mine}
         return mine | children
 
@@ -132,7 +145,7 @@ class FakeCrmClient:
     def get_meta(self) -> dict:
         return {"contract_version": CONTRACT_VERSION,
                 "server_time": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
-                "ownership": {"csm_assignment": "crm", "health": "crm", "success_plans": "crm", "risk_plays": "crm"}}
+                "ownership": dict(self.ownership)}
 
     def get_access(self, acting: Acting | None) -> dict:
         user = self._user(acting)
@@ -141,7 +154,12 @@ class FakeCrmClient:
         scope = self._scope(user, "account")
         ids = sorted(self._assigned(user)) if scope == ASSIGNED else []
         expires = datetime.now(timezone.utc) + timedelta(minutes=GRANT_MINUTES)
+        objects = {"product": "all"}
+        for obj, rule in GRANT_OBJECTS.items():
+            s = CRM_SCOPE[rule].get(user["role"], "none")
+            objects[obj] = "none" if "none" in (s, scope) else ("all" if s == scope == ALL else ASSIGNED)
         return {"crm_user_id": user["id"], "crm_role": user["role"], "account_scope": scope, "account_ids": ids,
+                "object_scopes": objects,
                 "field_classes": ["COMMERCIAL"] if user["role"] in COMMERCIAL_ROLES else [],
                 "etag": hashlib.sha256(f"{user['id']}|{scope}|{ids}".encode()).hexdigest()[:16],
                 "expires_at": expires.isoformat().replace("+00:00", "Z")}
@@ -231,9 +249,24 @@ class FakeCrmClient:
         self._account_or_404(self._user(acting), account_id)
         return []
 
+    def _products(self) -> list[dict]:
+        """The fixture has no catalog: derive one product per product id on its subscriptions."""
+        seen: dict[str, dict] = {}
+        for sub in self._data["subscriptions"]:
+            seen.setdefault(sub["product_id"], {
+                "id": sub["product_id"], "name": sub.get("product_name") or sub["product_id"], "category": None,
+                "description": None, "status": "Active", "owner_id": None, "version": 1,
+                "updated_at": self._data.get("as_of") or "2026-12-08T00:00:00Z"})
+        return sorted(seen.values(), key=lambda r: r["id"])
+
+    def _edges(self) -> list[dict]:
+        return [{"id": f"hie_{a['id']}", "parent_id": a["parent_id"], "child_id": a["id"], "type": "Site",
+                 "effective_from": None, "effective_to": None, "version": 1, "updated_at": a["updated_at"]}
+                for a in self._accounts.values() if a.get("parent_id")]
+
     def list_products(self, acting) -> list[dict]:
         self._user(acting)
-        return []
+        return copy.deepcopy(self._products())
 
     def _sync_rows(self, obj: str) -> list[dict]:
         source = {"account": "accounts", "contact": "contacts", "renewal": "renewals", "subscription": "subscriptions",
@@ -243,7 +276,12 @@ class FakeCrmClient:
             return [{"id": u["account_id"], "version": acc[u["account_id"]]["version"],
                      "updated_at": acc[u["account_id"]]["updated_at"], "record": u}
                     for u in self._data.get("usage", []) if u["account_id"] in acc]
-        rows = self._data.get(source, []) if source else []
+        if obj == "product":
+            rows = self._products()
+        elif obj == "hierarchy_edge":
+            rows = self._edges()
+        else:
+            rows = self._data.get(source, []) if source else []
         return [{"id": r["id"], "version": r.get("version", 1), "updated_at": r.get("updated_at"), "record": r}
                 for r in rows]
 
@@ -309,8 +347,16 @@ class FakeCrmClient:
         return result
 
     def put_csm_assignment(self, acting, account_id, body, idempotency_key) -> dict:
-        return self._projection("csm", "csm_assignment", "assignment_version", acting, account_id, body,
-                                idempotency_key)
+        result = self._projection("csm", "csm_assignment", "assignment_version", acting, account_id, body,
+                                  idempotency_key)
+        if not result.get("replayed"):  # as the CRM does: the projection drives csm_id and therefore access
+            acc = self._accounts[account_id]
+            acc["csm_id"] = body["primary_csm_id"]
+            acc["cs_assignment"] = {k: body.get(k) for k in ("primary_csm_id", "backup_csm_id", "cs_team",
+                                                             "effective_at", "assignment_version")}
+            acc["version"] = int(acc.get("version") or 1) + 1
+            acc["updated_at"] = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+        return result
 
     def put_health_summary(self, acting, account_id, body, idempotency_key) -> dict:
         return self._projection("health", "health", "summary_version", acting, account_id, body, idempotency_key)

@@ -389,11 +389,12 @@ def test_ops_can_see_and_run_jobs(client_for, db):
     c = client_for("csu_ops1")
     html = c.get("/integration-health").text
     assert "Integration health" in html and "Run now" in html
+    before = db.sync_runs.count_documents({"kind": "sync"})  # the test app's startup sync
     r = c.post("/integration-health/jobs/sync", data={"csrf_token": csrf_of(c, "/integration-health")},
                follow_redirects=False)
     assert r.status_code == 303
     assert db.audit_log.find_one({"action": "integration_job_run", "record_id": "sync"})
-    assert db.sync_runs.count_documents({"kind": "sync"}) == len(sync.OBJECTS)
+    assert db.sync_runs.count_documents({"kind": "sync"}) == before + len(sync.OBJECTS)
     assert "account" in c.get("/integration-health").text
 
 
@@ -414,8 +415,9 @@ def test_csm_cannot_see_the_page(client_for):
 
 def test_run_needs_csrf(client_for, db):
     c = client_for("csu_ops1")
+    before = db.sync_runs.count_documents({})
     r = c.post("/integration-health/jobs/sync", data={"csrf_token": "wrong"}, follow_redirects=False)
-    assert r.status_code == 303 and db.sync_runs.count_documents({}) == 0
+    assert r.status_code == 303 and db.sync_runs.count_documents({}) == before
 
 
 # ---- HTTP client (mock transport) ----------------------------------------------------------
@@ -425,7 +427,7 @@ def _client(handler, **kw):
                          http=httpx.Client(transport=httpx.MockTransport(handler)), sleep=lambda s: None, **kw)
 
 
-META = {"contract_version": "1.0.0", "server_time": "2026-12-09T10:00:00Z",
+META = {"contract_version": "1.1.0", "server_time": "2026-12-09T10:00:00Z",
         "ownership": {"csm_assignment": "crm", "health": "crm", "success_plans": "crm", "risk_plays": "crm"}}
 
 
@@ -480,7 +482,7 @@ def test_retries_honour_retry_after_then_succeed():
 
     c = HttpCrmClient("https://crm.example/api/service/v1", "k", TEST_SIGNING_KEY,
                       http=httpx.Client(transport=httpx.MockTransport(handler)), sleep=sleeps.append)
-    assert c.get_meta()["contract_version"] == "1.0.0"
+    assert c.get_meta()["contract_version"] == "1.1.0"
     assert sleeps == [2.0, 1.0] and len({r.headers["x-csp-assertion"] for r in calls}) == 3
 
 

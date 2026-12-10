@@ -34,9 +34,18 @@ Navigation shows a module only when the role may read its object, and the module
 - **Outbound calls** carry the service key and a fresh Ed25519-signed assertion per attempt (55 seconds, single-use `jti`, bound to method and path). The private key never leaves the CSP; the CRM holds only the public key and a hash of the service key. Settings validation refuses an `CRM_ASSERTION_PRIVATE_KEY` that is not an Ed25519 key.
 - **Responses are checked** against the contract before use. A CRM that starts returning an unexpected shape, or a restricted field, is refused rather than stored.
 - **Inbound events** need a valid HMAC signature (current or previous secret, constant-time compare) over a timestamp within 5 minutes. Bodies are limited to 64 KB and checked against the schema. Events carry references only; the CSP re-reads records through the API. The receiver is exempt from session auth and CSRF because the CRM, not a browser, calls it; the signature is its authentication.
-- **The cache** is read as the integration user, so it holds COMMERCIAL fields for all accounts. No page shows it yet. When Phase 4 does, each person's CRM access grant must be applied. Restricted classes never reach it.
+- **The cache** is read as the integration user, so it holds COMMERCIAL fields for all accounts. Pages show it only through each person's CRM access grant (next section). Restricted classes never reach it.
 - **Write-backs** are audited when queued and when they land, fail or are superseded, and the CRM audits them too, naming the CSP user. A CSM assignment can only be queued by a user linked to a CRM identity.
 - **Integration health** shows ids, counts and error types, never record content. Run now and Retry need `integration_health` write (CS Ops) and CSRF, and are audited.
+
+## Customer data visibility (guide Phase 4)
+
+- **The CRM decides.** Every page that shows cached CRM data, or CSP data attached to an account (assignments, relationship context, activities, timeline), checks the person's access grant from `GET /me/access`: the accounts they may see (`all` or the listed `assigned` ids), the objects they may see on them (`object_scopes`, contract 1.1.0), and whether COMMERCIAL fields may be shown. Hidden fields are blanked and marked "Hidden by CRM"; ARR sorting is offered only with the class.
+- **Fail closed.** A person with no CRM link, or whom the CRM refuses, sees no customer data. If the CRM cannot be reached and no valid grant is stored, pages answer 503. Grants are stored for at most 15 minutes and purged a day after they expire.
+- **Prompt revocation.** CRM events that can change access (`user.updated`, `access.changed`, `account.owners_changed`, `account.hierarchy_changed`, `account.created`, `account.archived`) and every confirmed CSM projection mark the affected grants stale, so the next request asks the CRM again. A stale account is re-read live as the person; a CRM 404 then shows "not found", expires the grant and is audited (`crm_denied`).
+- **Hidden means not found.** An account outside the grant answers 404 on every page and form, including bulk actions, so its existence is not disclosed. Rollups and counts cover only visible accounts and say so.
+- **Writes** check, in the service and not the template: the CSP role (ROLE_MAPPING matrix), the grant, and the record-level rule (`W` all, `WT` team, `WA` assigned). Refusals are audited (`permission_denied`). CSM assignment also needs the CSP to own the capability and a CRM-linked user, and a team lead may only choose people on their team. Every change is audited with before and after values; activity text is never written to the audit log.
+- **No sensitive content.** Support appears as counts only, usage as summaries; activity forms remind people not to record patient or other sensitive personal information. `/accounts`, `/assignments` and `/products` responses are `no-store`.
 
 ## Headers
 

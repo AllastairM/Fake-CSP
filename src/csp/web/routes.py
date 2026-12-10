@@ -1,8 +1,7 @@
-"""Pages: dashboard, customers and Customer 360 (CRM data), module shells, admin and audit.
+"""Pages: module shells for later phases, admin and audit.
 
-CRM data is read through `request.app.state.crm` as the signed-in user's CRM
-identity (services.portfolio). Nothing read from the CRM is stored in the CSP
-database, apart from the CRM user directory used for matching and names.
+The dashboard, customers, Customer 360, assignments and products are in
+`customer_routes.py` (guide Phase 4).
 """
 from __future__ import annotations
 
@@ -10,45 +9,10 @@ from fastapi import APIRouter, Request
 
 from ..db import get_db
 from ..security import require
-from ..services import portfolio
-from ..services.modules import ACCOUNT_TABS, BY_KEY, MODULES
+from ..services.modules import BY_KEY, MODULES
 from .deps import current_user, render
 
 router = APIRouter()
-
-
-@router.get("/")
-async def home(request: Request):
-    user = current_user(request)
-    summary = portfolio.dashboard(request.app.state.crm, user)
-    upcoming = [m for m in MODULES if m.phase > 2]
-    return render(request, "home.html", user, summary=summary, upcoming=upcoming)
-
-
-@router.get("/accounts")
-async def accounts_list(request: Request, q: str = "", cursor: str | None = None):
-    user = current_user(request)
-    require(get_db(), user, "crm_data")
-    q = q.strip()[:100]
-    if cursor is not None and not cursor.isdigit():
-        cursor = None
-    page = request.app.state.crm.list_accounts(portfolio.acting_for(user), q=q, cursor=cursor, limit=25)
-    prev_cursor = None
-    if cursor:
-        prev = int(cursor) - 25
-        prev_cursor = str(prev) if prev > 0 else ""
-    return render(request, "accounts_list.html", user, page=page, q=q, cursor=cursor, prev_cursor=prev_cursor)
-
-
-@router.get("/accounts/{account_id}")
-async def account_detail(request: Request, account_id: str, tab: str = "overview"):
-    user = current_user(request)
-    db = get_db()
-    require(db, user, "crm_data", record_id=account_id)
-    keys = [t[0] for t in ACCOUNT_TABS]
-    tab = tab if tab in keys else "overview"
-    ctx = portfolio.account_view(request.app.state.crm, db, user, account_id, tab)
-    return render(request, "account_detail.html", user, tab=tab, tabs=ACCOUNT_TABS, **ctx)
 
 
 def _module_page(key: str):

@@ -1,10 +1,11 @@
 {% extends "base.html" %}
-{% from "_macros.html" import health with context %}
+{% from "_macros.html" import health, freshness with context %}
 {% block title %}Dashboard{% endblock %}
 {% block content %}
 <div class="page-head">
   <div><h1>Welcome, {{ user.name.split(' ')[0] }}</h1>
-    <p class="muted">Your portfolio as the CRM shows it to you.</p></div>
+    <p class="muted">Your portfolio as the CRM lets you see it.</p>
+    {% if summary.fresh %}{{ freshness(summary.fresh, 'Accounts') }}{% endif %}</div>
 </div>
 
 {% if summary.error %}
@@ -12,10 +13,10 @@
 {% else %}
   {% set s = summary.statuses %}
   <div class="grid g4">
-    <div class="stat"><div class="label">Customers you can see</div><div class="value">{{ summary.total }}</div><div class="sub"><a href="/accounts">View customers</a></div></div>
-    <div class="stat"><div class="label"><span aria-hidden="true">✓</span> Green</div><div class="value">{{ s.get('Green', 0) }}</div><div class="sub">CRM health</div></div>
-    <div class="stat"><div class="label"><span aria-hidden="true">!</span> Yellow</div><div class="value">{{ s.get('Yellow', 0) }}</div><div class="sub">CRM health</div></div>
-    <div class="stat"><div class="label"><span aria-hidden="true">✕</span> Red</div><div class="value">{{ s.get('Red', 0) }}</div><div class="sub">{{ s.get('Not scored', 0) }} not scored (mostly child sites)</div></div>
+    <div class="stat"><div class="label">Accounts you can see</div><div class="value">{{ summary.total }}</div><div class="sub"><a href="/accounts">View customers</a></div></div>
+    <div class="stat"><div class="label"><span aria-hidden="true">✕</span> Red (CRM health)</div><div class="value">{{ s.get('Red', 0) }}</div><div class="sub">{{ s.get('Yellow', 0) }} Yellow · {{ s.get('Green', 0) }} Green</div></div>
+    <div class="stat"><div class="label">Unassigned customers</div><div class="value">{{ summary.unassigned }}</div><div class="sub">of {{ summary.customers }} customers{% if summary.unassigned %} · <a href="/accounts?unassigned=1&amp;type=Customer">View</a>{% endif %}</div></div>
+    <div class="stat"><div class="label">Renewals in 90 days</div><div class="value">{{ summary.renewals_90d if summary.renewals_90d is not none else '—' }}</div><div class="sub">{% if summary.renewals_90d is none %}The CRM does not show you renewals{% else %}Open renewals{% endif %}</div></div>
   </div>
   <p class="source">Health shown here is still computed by the CRM (Green, Yellow, Red). The CSP takes it over in guide Phase 5, on the PRD scale Healthy, Monitor, At Risk, Critical.</p>
 

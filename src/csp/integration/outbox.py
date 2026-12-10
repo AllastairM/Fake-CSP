@@ -115,6 +115,9 @@ def _close(db: Database, entry: dict, status: str, now: datetime, error: str | N
     if result:
         detail.update({k: result[k] for k in ("stored_version", "opportunity_id", "replayed") if k in result})
     audit(db, None, f"{entry['kind']}_writeback_{status}", "account", entry["account_id"], detail=detail)
+    if entry["kind"] == "csm_assignment":  # guide Phase 4: the assignment shows whether the CRM has it
+        from ..services.assignments import on_projection
+        on_projection(db, entry, status)
 
 
 def deliver(db: Database, crm: CrmClient, worker: str = "worker", now_fn=utcnow, limit: int = 50) -> dict[str, int]:

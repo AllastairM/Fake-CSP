@@ -16,9 +16,10 @@ from ..crm_client import CrmClient, CrmForbidden, CrmNotLinked, CrmUnavailable, 
 from ..db import connect, get_db, utcnow
 from ..identity import link_crm_user
 from ..security import CurrentUser, Forbidden
+from ..services import Invalid
 from .deps import CSRFError, LoginRequired, csrf_token, flash, form_data, maybe_user, render, safe_back, safe_next
 
-NO_STORE_PREFIXES = ("/accounts", "/products", "/health", "/intelligence", "/revenue", "/playbooks", "/automation",
+NO_STORE_PREFIXES = ("/accounts", "/assignments", "/products", "/health", "/intelligence", "/revenue", "/playbooks", "/automation",
                      "/surveys", "/reports", "/admin", "/audit", "/api", "/integration")
 logger = log.get_logger("web")
 
@@ -32,7 +33,7 @@ class BadRequest(Exception):
 def create_app(settings: Settings | None = None, crm: CrmClient | None = None) -> FastAPI:
     settings = settings or load_settings()
     log.configure(settings.log_level)
-    app = FastAPI(title="Fake-CSP", version="0.3.0", docs_url="/api/docs", redoc_url=None,
+    app = FastAPI(title="Fake-CSP", version="0.4.0", docs_url="/api/docs", redoc_url=None,
                   openapi_url="/api/openapi.json")
     app.state.settings = settings
     app.state.crm = crm or make_client(settings)
@@ -43,6 +44,11 @@ def create_app(settings: Settings | None = None, crm: CrmClient | None = None) -
     db = connect(settings.mongodb_uri, settings.db_name)
     if settings.seed_on_start:
         seed.run(db)
+    if settings.crm_mode == "fake":
+        for capability in settings.fake_crm_csp_owns:
+            app.state.crm.ownership[capability] = "csp"
+        if settings.seed_on_start:
+            bootstrap_fake_cache(db, app.state.crm)
     app.state.worker_stop = None
     if settings.worker_enabled:  # guide Phase 3: sync, events and write-backs in this process
         from ..integration import worker
@@ -121,6 +127,13 @@ def create_app(settings: Settings | None = None, crm: CrmClient | None = None) -
     @app.exception_handler(LookupError)
     async def _missing(request: Request, exc: LookupError):
         return error_page(request, 404, "Not found", "That record does not exist.")
+
+    @app.exception_handler(Invalid)
+    async def _invalid(request: Request, exc: Invalid):
+        if wants_json(request):
+            return JSONResponse({"detail": exc.message}, status_code=422)
+        flash(request, exc.message, "error")
+        return RedirectResponse(safe_back(request), status_code=303)
 
     @app.exception_handler(BadRequest)
     async def _bad(request: Request, exc: BadRequest):
@@ -218,11 +231,22 @@ def create_app(settings: Settings | None = None, crm: CrmClient | None = None) -
                 "crm": {"ok": crm.get("ok", False), "mode": crm.get("mode")}}
         return JSONResponse(body, status_code=200 if db_ok else 503)
 
-    from . import api, integration_routes, routes
+    from . import api, customer_routes, integration_routes, routes
+    app.include_router(customer_routes.router)
     app.include_router(routes.router)
     app.include_router(api.router)
     app.include_router(integration_routes.router)
     return app
+
+
+def bootstrap_fake_cache(db, crm: CrmClient) -> None:
+    """Development with the fake CRM: fill the cache from the fixture once and import assignments,
+    so pages have data without running the worker. Never used with CRM_MODE=http."""
+    from ..integration import sync
+    from ..services import assignments, customers
+    if not customers.cache_ready(db):
+        sync.sync_all(db, crm, "startup")
+        assignments.import_from_crm(db, crm, None, assignments.ownership(db, crm))
 
 
 def get_app() -> FastAPI:  # uvicorn --factory csp.web.app:get_app

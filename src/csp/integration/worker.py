@@ -45,12 +45,22 @@ def _reconcile(db, crm, worker, now_fn):
     return sync.reconcile_all(db, crm, worker, now_fn)
 
 
+def _assignments(db, crm, worker, now_fn):
+    """While the CRM still owns CSM assignment, keep the CSP copy in step with it (shadow)."""
+    from ..services import assignments
+    owner = assignments.ownership(db, crm)
+    if owner != "crm":
+        return {"skipped": f"owner is {owner}"}
+    return assignments.import_from_crm(db, crm, None, owner)
+
+
 # name: (interval, function, what the health page calls it)
 JOBS: dict[str, tuple[timedelta, Callable, str]] = {
     "inbox": (timedelta(seconds=10), _inbox, "Process CRM change events"),
     "outbox": (timedelta(seconds=10), _outbox, "Deliver write-backs to the CRM"),
     "sync": (timedelta(minutes=15), _sync, "Incremental sync from the CRM"),
     "reconcile": (timedelta(hours=24), _reconcile, "Reconcile the cache with the CRM"),
+    "assignments": (timedelta(minutes=15), _assignments, "Mirror CRM CSM assignments until cutover"),
 }
 LEASE = timedelta(minutes=30)
 
