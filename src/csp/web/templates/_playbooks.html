@@ -1,0 +1,116 @@
+{% from "_macros.html" import csrf_input with context %}
+{# Guide Phase 8: playbook diagram, condition editor and status badges. No inline styles: SVG positions use attributes. #}
+
+{% macro status(s) -%}
+{%- set kind = {'running': 'info', 'paused': 'warn', 'completed': 'good', 'cancelled': '', 'failed': 'bad',
+                'published': 'good', 'draft': 'warn', 'archived': '', 'active': 'good', 'inactive': '',
+                'queued': 'info', 'succeeded': 'good', 'skipped': '', 'dead': 'bad', 'open': 'info', 'done': 'good',
+                'planned': 'info', 'missed': 'bad', 'on_track': 'good', 'at_risk': 'bad', 'achieved': 'good',
+                'not_started': '', 'closed': ''}.get(s, '') -%}
+{%- set icon = {'good': '✓', 'warn': '!', 'bad': '✕', 'info': '•'}.get(kind, '·') -%}
+<span class="badge {{ kind }}"><span aria-hidden="true">{{ icon }}</span> {{ (s or '—') | replace('_', ' ') | capitalize }}</span>
+{%- endmacro %}
+
+{% macro progress_bar(pct, label='Progress') -%}
+<span class="meter" role="img" aria-label="{{ label }} {{ pct }}%"><svg viewBox="0 0 100 8" width="100" height="8" aria-hidden="true" focusable="false"><rect class="track" x="0" y="0" width="100" height="8" rx="4"/><rect class="fill" x="0" y="0" width="{{ [pct or 0, 100] | min }}" height="8" rx="4"/></svg> <span class="small">{{ pct }}%</span></span>
+{%- endmacro %}
+
+{# The flow drawn as SVG. `link` is a prefix for node links (builder) or none (read-only). #}
+{% macro diagram(d, link=None, selected=None, done=(), current=None, describe=None) -%}
+<div class="flow" role="group" aria-label="Playbook flow">
+<svg viewBox="0 0 {{ d.w | int }} {{ d.h | int }}" width="{{ d.w | int }}" height="{{ d.h | int }}" role="img" aria-labelledby="flow-title">
+  <title id="flow-title">Playbook flow with {{ d.nodes | length }} steps</title>
+  <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="arrowhead"/></marker></defs>
+  {% for e in d.edges %}
+  <path d="{{ e.path }}" class="edge{{ ' back' if e.back }}" marker-end="url(#arrow)"/>
+  {% if e.label %}<text x="{{ e.lx | int }}" y="{{ e.ly | int }}" class="edge-label">{{ e.label | truncate(18, True, '…') }}</text>{% endif %}
+  {% endfor %}
+  {% for n in d.nodes %}
+  {% set cls = 'node t-' ~ n.type ~ (' selected' if selected and n.id == selected) ~ (' done' if n.id in done) ~ (' current' if current and n.id == current) %}
+  {% if link %}<a href="{{ link }}{{ n.id }}#node-form" aria-label="{{ n.kind }}: {{ n.label }}{{ ' (selected)' if selected and n.id == selected }}">{% endif %}
+  <g class="{{ cls }}" transform="translate({{ n.x | int }},{{ n.y | int }})">
+    <rect width="{{ d.nw }}" height="{{ d.nh }}" rx="8"/>
+    <text x="10" y="20" class="kind">{{ n.kind }}{% if n.id in done %} ✓{% elif current and n.id == current %} ●{% endif %}</text>
+    <text x="10" y="40" class="label">{{ n.label | truncate(26, True, '…') }}</text>
+    <title>{{ n.kind }}: {{ n.label }}{% if describe %} · {{ describe(n) }}{% endif %}</title>
+  </g>
+  {% if link %}</a>{% endif %}
+  {% endfor %}
+</svg>
+</div>
+<details class="small"><summary>Steps as a list</summary>
+<ol class="plain">{% for n in d.nodes %}<li><strong>{{ n.kind }}</strong>: {{ n.label }}{% if describe %} <span class="muted">· {{ describe(n) }}</span>{% endif %}{% if n.id in done %} <span class="good-text">(done)</span>{% elif current and n.id == current %} <span class="badge info">current</span>{% endif %}
+  {% set outs = d.edges | selectattr('from', 'equalto', n.id) | list %}{% if outs %}<span class="muted"> → {% for e in outs %}{{ e.label ~ ': ' if e.label }}{{ (d.nodes | selectattr('id', 'equalto', e.to) | first).label }}{{ ', ' if not loop.last }}{% endfor %}</span>{% endif %}</li>{% endfor %}</ol>
+</details>
+{%- endmacro %}
+
+{# Condition rows: match all/any, up to six rules, and the JSON editor for nested groups. #}
+{% macro condition_editor(prefix, group, fields, ops, legend='Conditions') -%}
+{% set g = group or {'match': 'all', 'rules': []} %}
+{% set nested = g.rules | selectattr('rules', 'defined') | list %}
+<fieldset class="conditions">
+  <legend>{{ legend }}</legend>
+  {% if nested %}
+  <p class="small muted">These conditions have nested groups, so edit them as JSON.</p>
+  <div class="field"><label for="{{ prefix }}-json">Conditions (JSON)</label><textarea id="{{ prefix }}-json" name="{{ prefix }}_json" rows="6" class="mono">{{ g | tojson }}</textarea></div>
+  {% else %}
+  <div class="field inline"><label for="{{ prefix }}-match">Match</label>
+    <select id="{{ prefix }}-match" name="{{ prefix }}_match"><option value="all"{{ ' selected' if g.match == 'all' }}>All of these (AND)</option><option value="any"{{ ' selected' if g.match == 'any' }}>Any of these (OR)</option></select></div>
+  <p class="small muted">No rules means the step always matches.</p>
+  {% set rows = g.rules + [{}] * ([6 - (g.rules | length), 2] | max) %}
+  {% for r in rows[:8] %}
+  <div class="rule-row">
+    <select name="{{ prefix }}_field_{{ loop.index }}" aria-label="Rule {{ loop.index }} field"><option value="">—</option>{% for k, f in fields.items() %}<option value="{{ k }}"{{ ' selected' if r.field == k }}>{{ f.label }}</option>{% endfor %}</select>
+    <select name="{{ prefix }}_op_{{ loop.index }}" aria-label="Rule {{ loop.index }} operator">{% for k, label in ops.items() %}<option value="{{ k }}"{{ ' selected' if r.op == k }}>{{ label }}</option>{% endfor %}</select>
+    <input name="{{ prefix }}_value_{{ loop.index }}" value="{{ r.value if r.value is not none else '' }}" maxlength="120" aria-label="Rule {{ loop.index }} value">
+  </div>
+  {% endfor %}
+  <details class="small"><summary>Nested AND/OR groups (JSON)</summary>
+    <p class="muted">Leave empty to use the rows above. Shape: {"match": "any", "rules": [{"field": "health.status", "op": "eq", "value": "Critical"}, {"match": "all", "rules": [...]}]}; at most 3 levels and 25 rules.</p>
+    <textarea name="{{ prefix }}_json" rows="4" class="mono" aria-label="Conditions as JSON"></textarea>
+  </details>
+  {% endif %}
+</fieldset>
+{%- endmacro %}
+
+{% macro selector(name, value, sel, multiple=False, kind='owner', id=None) -%}
+<select name="{{ name }}" id="{{ id or name }}"{{ ' multiple size=6' if multiple }}>
+  <optgroup label="Roles on the account">{% for k, label in sel[kind] %}<option value="{{ k }}"{{ ' selected' if (value == k if not multiple else k in (value or [])) }}>{{ label }}</option>{% endfor %}</optgroup>
+  <optgroup label="A named person">{% for k, label in sel.people %}<option value="{{ k }}"{{ ' selected' if (value == k if not multiple else k in (value or [])) }}>{{ label }}</option>{% endfor %}</optgroup>
+</select>
+{%- endmacro %}
+
+{# A condition check, rule by rule, with what each rule saw. #}
+{% macro explain(rows) -%}
+{% if rows %}<ul class="plain small">{% for x in rows %}<li>{% if x.rules is defined %}{{ '✓' if x.holds else '✕' }} {{ 'All' if x.group == 'all' else 'Any' }} of: {{ explain(x.rules) }}{% else %}{{ '✓' if x.holds else '✕' }} {{ x.text }} <span class="muted">(saw: {{ '—' if x.seen is none else x.seen }})</span>{% endif %}</li>{% endfor %}</ul>
+{% else %}<p class="small muted">No rules: always matches.</p>{% endif %}
+{%- endmacro %}
+
+{% macro tabs(view, can_templates) -%}
+<nav class="tabs" aria-label="Playbooks views">
+  <a href="/playbooks?view=work" class="{{ 'active' if view == 'work' }}"{% if view == 'work' %} aria-current="page"{% endif %}>My work</a>
+  <a href="/playbooks?view=running" class="{{ 'active' if view == 'running' }}"{% if view == 'running' %} aria-current="page"{% endif %}>Executions</a>
+  {% if can_templates %}<a href="/playbooks?view=library" class="{{ 'active' if view == 'library' }}"{% if view == 'library' %} aria-current="page"{% endif %}>Template library</a>{% endif %}
+  <a href="/playbooks?view=plans" class="{{ 'active' if view == 'plans' }}"{% if view == 'plans' %} aria-current="page"{% endif %}>Success plans</a>
+</nav>
+{%- endmacro %}
+
+{% macro task_row(t, names, account_names=None, next='/playbooks', people=None) -%}
+<tr>
+  <td><strong>{{ t.title }}</strong>{% if t.description %}<div class="small muted">{{ t.description | truncate(120) }}</div>{% endif %}
+    {% if t.source_ref and t.source_ref.execution_id %}<div class="small"><a href="/playbooks/executions/{{ t.source_ref.execution_id }}">{{ t.source_ref.template_name or 'Playbook' }}</a></div>{% elif t.source == 'automation' %}<div class="small muted">From the automation {{ (t.source_ref or {}).template_name }}</div>{% endif %}
+    {% if t.depends_on %}<div class="small muted">Depends on {{ t.depends_on | length }} other task(s)</div>{% endif %}</td>
+  {% if account_names is not none %}<td><a href="/accounts/{{ t.account_id }}?tab=playbooks">{{ account_names.get(t.account_id, t.account_id) }}</a></td>{% endif %}
+  <td class="small">{{ names.get(t.owner_id, '—') }}</td>
+  <td class="nowrap small">{% if t.due_date %}<span class="{{ 'bad-text' if t.overdue }}">{{ fdate(t.due_date) }}{% if t.overdue %} ({{ t.overdue }} days overdue){% endif %}</span>{% else %}—{% endif %}{% if t.escalated_at %}<div><span class="badge bad"><span aria-hidden="true">!</span> Escalated</span></div>{% endif %}</td>
+  <td class="small">{{ t.priority | capitalize }}</td>
+  <td class="nowrap">{% if t.status == 'open' and t.may_change is not false %}
+    <form method="post" action="/tasks/{{ t._id }}/complete" class="inline">{{ csrf_input() }}<input type="hidden" name="next" value="{{ next }}"><button class="btn small" type="submit">Done</button></form>
+    {% if people %}<details class="inline-menu"><summary class="btn small secondary">More</summary>
+      <form method="post" action="/tasks/{{ t._id }}/reassign">{{ csrf_input() }}<input type="hidden" name="next" value="{{ next }}"><label class="skip" for="ra-{{ t._id }}">New owner</label><select id="ra-{{ t._id }}" name="owner_id">{% for p in people %}<option value="{{ p._id }}"{{ ' selected' if p._id == t.owner_id }}>{{ p.name }}</option>{% endfor %}</select> <button class="btn small secondary" type="submit">Reassign</button></form>
+      <form method="post" action="/tasks/{{ t._id }}/note">{{ csrf_input() }}<input type="hidden" name="next" value="{{ next }}"><label class="skip" for="tn-{{ t._id }}">Note</label><input id="tn-{{ t._id }}" name="text" maxlength="1000" placeholder="Add a note" required> <button class="btn small secondary" type="submit">Add note</button></form>
+      {% for n in t.notes or [] %}<p class="small muted">{{ fdt(n.at) }} · {{ names.get(n.by, '—') }}: {{ n.text }}</p>{% endfor %}
+    </details>{% endif %}
+  {% else %}{{ status(t.status) }}{% endif %}</td>
+</tr>
+{%- endmacro %}

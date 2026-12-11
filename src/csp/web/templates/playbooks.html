@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+{% import "_playbooks.html" as pb with context %}
+{% block title %}Playbooks{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Playbooks</h1>
+    <p class="muted">Repeatable Customer Success work: playbooks run step by step on an account, create tasks with owners and due dates, wait, branch on the account's data and escalate. Every execution stays on the published version it started with.</p></div>
+  {% if view == 'library' and can_edit_templates %}<a class="btn" href="/playbooks/templates/new">New template</a>{% endif %}
+</div>
+{{ pb.tabs(view, can_templates) }}
+
+{% if view == 'work' %}
+<div class="card">
+  <h2>{{ 'My team’s open tasks' if team else 'My open tasks' }}
+    {% if is_manager %}<a class="btn small secondary" href="/playbooks?view=work{{ '' if team else '&team=1' }}">{{ 'Show only mine' if team else 'Include my team' }}</a>{% endif %}</h2>
+  {% if tasks %}
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Task</th><th scope="col">Account</th><th scope="col">Owner</th><th scope="col">Due</th><th scope="col">Priority</th><th scope="col">Action</th></tr></thead>
+    <tbody>{% for t in tasks %}{{ pb.task_row(t, names, account_names, '/playbooks?view=work' ~ ('&team=1' if team else '')) }}{% endfor %}</tbody>
+  </table></div>
+  {% else %}<p class="empty">No open tasks. Tasks come from playbooks, automations, and tasks people add on an account's Playbooks tab.</p>{% endif %}
+</div>
+<div class="card">
+  <h2>Playbooks I own</h2>
+  {% if mine %}
+  <ul class="plain">{% for e in mine %}<li><a href="/playbooks/executions/{{ e._id }}">{{ e.template_name }}</a> on <a href="/accounts/{{ e.account_id }}?tab=playbooks">{{ account_names.get(e.account_id, e.account_id) }}</a> · {{ pb.status(e.status) }} <span class="small muted">started {{ fdt(e.started_at) }}</span></li>{% endfor %}</ul>
+  {% else %}<p class="empty">You do not own a running playbook.</p>{% endif %}
+</div>
+
+{% elif view == 'running' %}
+<form class="filters" method="get" action="/playbooks" aria-label="Filter executions">
+  <input type="hidden" name="view" value="running">
+  <div class="field"><label for="f-status">Status</label><select id="f-status" name="status"><option value="active"{{ ' selected' if status == 'active' }}>Running, paused or failed</option><option value=""{{ ' selected' if not status }}>Any</option>{% for s in statuses %}<option value="{{ s }}"{{ ' selected' if status == s }}>{{ s | capitalize }}</option>{% endfor %}</select></div>
+  <div class="field"><label for="f-template">Playbook</label><select id="f-template" name="template"><option value="">Any</option>{% for t in templates %}<option value="{{ t._id }}"{{ ' selected' if template_filter == t._id }}>{{ t.name }}</option>{% endfor %}</select></div>
+  <button class="btn secondary" type="submit">Apply</button>
+</form>
+<div class="card">
+  <h2>Executions</h2>
+  {% if rows %}
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Playbook</th><th scope="col">Account</th><th scope="col">Status</th><th scope="col">Current step</th><th scope="col">Owner</th><th scope="col">Started</th><th scope="col">How</th></tr></thead>
+    <tbody>{% for e in rows %}<tr>
+      <td><a href="/playbooks/executions/{{ e._id }}">{{ e.template_name }}</a> <span class="small muted">v{{ e.version }}</span></td>
+      <td><a href="/accounts/{{ e.account_id }}?tab=playbooks">{{ account_names.get(e.account_id, e.account_id) }}</a></td>
+      <td>{{ pb.status(e.status) }}{% if e.escalated %} <span class="badge bad"><span aria-hidden="true">!</span> Escalated</span>{% endif %}</td>
+      <td class="small">{{ e.current_label }}</td>
+      <td class="small">{{ names.get(e.owner_id, '—') }}</td>
+      <td class="small nowrap">{{ fdt(e.started_at) }}</td>
+      <td class="small">{{ (e.trigger or {}).summary or (e.trigger or {}).kind }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% else %}<p class="empty">No executions match.</p>{% endif %}
+</div>
+
+{% elif view == 'library' %}
+<form class="filters" method="get" action="/playbooks" aria-label="Filter templates">
+  <input type="hidden" name="view" value="library">
+  <div class="field"><label for="f-cat">Category</label><select id="f-cat" name="category"><option value="">Any</option>{% for c in categories %}<option{{ ' selected' if category == c }}>{{ c }}</option>{% endfor %}</select></div>
+  <div class="field"><label for="f-st">Show</label><select id="f-st" name="status"><option value="">Drafts and published</option><option value="archived"{{ ' selected' if status == 'archived' }}>Archived</option></select></div>
+  <button class="btn secondary" type="submit">Apply</button>
+</form>
+<div class="card">
+  <h2>Template library</h2>
+  {% if templates %}
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Template</th><th scope="col">Category</th><th scope="col">Status</th><th scope="col">Published version</th><th scope="col">Starts</th><th scope="col" class="num">Running</th></tr></thead>
+    <tbody>{% for t in templates %}<tr>
+      <td><a href="/playbooks/templates/{{ t._id }}">{{ t.name }}</a>{% if t.description %}<div class="small muted">{{ t.description | truncate(110) }}</div>{% endif %}</td>
+      <td class="small">{{ t.category }}</td>
+      <td>{{ pb.status(t.status) }}{% if t.draft_changed and t.current_version %} <span class="small muted">draft has changes</span>{% endif %}</td>
+      <td class="small">{{ 'v' ~ t.current_version if t.current_version else '—' }}</td>
+      <td class="small">{{ 'Automatically and by hand' if t.trigger else 'By hand' }}</td>
+      <td class="num">{{ t.running }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% else %}<p class="empty">No templates match.</p>{% endif %}
+  <p class="source">The ten starter templates follow the PRD library. Customer Onboarding here covers the CS side only: the onboarding project itself stays in the CRM and is shown read-only on the account.</p>
+</div>
+
+{% else %}
+<div class="card">
+  <h2>Success plans</h2>
+  {% if plan_owner != 'csp' %}<p class="source stale">The CRM still owns success plans. Plans imported from the CRM are shown read-only until the success plan cutover.</p>{% endif %}
+  {% if plans %}
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Account</th><th scope="col">Status</th><th scope="col">Owner</th><th scope="col">Objectives</th><th scope="col">Milestones</th><th scope="col">Progress</th><th scope="col">Updated</th></tr></thead>
+    <tbody>{% for p in plans %}<tr>
+      <td><a href="/accounts/{{ p.account_id }}?tab=success-plans">{{ account_names.get(p.account_id, p.account_id) }}</a>{% if p.source == 'migration' %} <span class="small muted">(imported)</span>{% endif %}</td>
+      <td>{{ pb.status(p.status) }}</td>
+      <td class="small">{{ names.get(p.owner_id, '—') }}</td>
+      <td class="num">{{ p.objectives | length }}</td>
+      <td class="num">{{ p.milestones | selectattr('status', 'equalto', 'done') | list | length }}/{{ p.milestones | length }}</td>
+      <td>{{ pb.progress_bar(p.progress) }}</td>
+      <td class="small nowrap">{{ fdt(p.updated_at) }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% else %}<p class="empty">No success plans on the accounts you can see.</p>{% endif %}
+</div>
+{% endif %}
+{% endblock %}

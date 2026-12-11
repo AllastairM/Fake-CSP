@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% import "_playbooks.html" as pb with context %}
+{% block title %}{{ v.name }} v{{ v.version }}{% endblock %}
+{% block content %}
+<p class="small"><a href="/playbooks/templates/{{ v.template_id }}">← {{ v.name }}</a></p>
+<div class="page-head"><div><h1>{{ v.name }}: version {{ v.version }}</h1>
+  <p class="muted">Published {{ fdt(v.published_at) }} by {{ names.get(v.published_by, 'the system (starter library)') }} · {{ runs }} execution(s) started on this version · {{ v.category }}</p></div></div>
+<p class="source">Published versions are immutable. {% if checksum_ok %}This version's checksum matches what was published.{% else %}<strong class="bad-text">This version's checksum does not match what was published.</strong>{% endif %}
+  {% if v.trigger %} Starts automatically on: {{ v.trigger.event }}.{% endif %}
+  {% if v.target_segment %} Target segment: {{ v.target_segment.field }} in {{ v.target_segment['values'] | join(', ') }}.{% endif %}</p>
+<div class="card"><h2>Flow</h2>{{ pb.diagram(diagram, describe=describe) }}</div>
+{% endblock %}

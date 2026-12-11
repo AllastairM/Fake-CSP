@@ -10,8 +10,8 @@ checks every active rule against the change from the previous score to the new o
 
 An alert fires on the transition only: while an alert for the same rule and account is open, it
 is not raised again. It resolves itself when the condition clears. Each alert notifies the chosen
-people (`notifications`) and writes a `workflow_events` entry that playbooks (guide Phase 8) will
-consume. Notifications are shown only where the recipient's CRM grant shows the account.
+people (`notifications`) and emits a `health.alert_raised` workflow event that automations and
+playbooks consume (guide Phase 8). Notifications are shown only where the recipient's CRM grant shows the account.
 """
 from __future__ import annotations
 
@@ -198,11 +198,11 @@ def _raise(db: Database, rule: dict, account_doc: dict, cur: dict, detail: str, 
         db.notifications.insert_one({"_id": new_id("ntf"), "user_id": uid, "kind": "health_alert",
                                      "alert_id": alert_id, "account_id": aid, "title": title, "detail": detail,
                                      "severity": rule.get("severity", "warning"), "at": now, "read_at": None})
-    # Phase 8 playbooks subscribe to these; nothing consumes them yet.
-    db.workflow_events.insert_one({"_id": new_id("wfe"), "type": "health.alert_raised", "account_id": aid,
-                                   "alert_id": alert_id, "rule_id": rule["_id"], "kind": rule["kind"],
-                                   "status": cur.get("effective_status"), "score": cur.get("effective_score"),
-                                   "at": now, "consumed_by": []})
+    from . import events  # playbooks and automations react to alerts (guide Phase 8)
+    events.emit(db, "health.alert_raised", aid, {"alert_id": alert_id, "rule_id": rule["_id"], "kind": rule["kind"],
+                                                 "status": cur.get("effective_status"),
+                                                 "score": cur.get("effective_score")},
+                f"health.alert_raised:{alert_id}", at=now)
     audit(db, None, "health_alert_raised", "account", aid,
           detail={"alert_id": alert_id, "rule_id": rule["_id"], "recipients": len(recipients)})
     return alert_id

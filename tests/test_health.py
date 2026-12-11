@@ -275,7 +275,7 @@ def test_alerts_fire_on_the_transition_and_resolve(app, db):
     a = db.health_alerts.find_one({"account_id": NOVAGEN, "rule_id": rule["_id"]})
     assert a["status"] == "open" and a["recipients"] == ["csu_csm1"] and a["status_at_raise"] == "At Risk"
     assert db.notifications.find_one({"alert_id": a["_id"], "user_id": "csu_csm1", "read_at": None})
-    assert db.workflow_events.find_one({"alert_id": a["_id"], "type": "health.alert_raised", "consumed_by": []})
+    assert db.workflow_events.find_one({"alert_id": a["_id"], "type": "health.alert_raised", "processed_at": None})
     later = utcnow() + timedelta(hours=25)
     health.score_account(db, crm, NOVAGEN, "scheduled", now=later)  # still At Risk: no second alert
     assert db.health_alerts.count_documents({"account_id": NOVAGEN, "rule_id": rule["_id"]}) == 1

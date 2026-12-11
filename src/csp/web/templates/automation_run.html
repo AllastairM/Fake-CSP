@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf_input with context %}
+{% import "_playbooks.html" as pb with context %}
+{% block title %}Automation run{% endblock %}
+{% block content %}
+<p class="small"><a href="/automation/{{ run.automation_id }}">← {{ run.automation_name }}</a> · <a href="/automation?view=runs">All runs</a></p>
+<div class="page-head"><div><h1>Run of {{ run.automation_name }} {{ pb.status(run.status) }}</h1>
+  <p class="muted">Version {{ run.version }} · {{ run.event_type }}{% if run.account_id %} on <a href="/accounts/{{ run.account_id }}">{{ account_name }}</a>{% endif %} · created {{ fdt(run.created_at) }} · runs as {{ names.get(run.run_as, '—') }}</p></div>
+  {% if can_edit %}<div class="inline">
+    {% if run.status == 'failed' %}<form method="post" action="/automation/runs/{{ run._id }}/retry">{{ csrf_input() }}<button class="btn" type="submit">Retry</button></form>{% endif %}
+    {% if run.status == 'queued' %}<form method="post" action="/automation/runs/{{ run._id }}/cancel">{{ csrf_input() }}<button class="btn danger" type="submit">Cancel</button></form>{% endif %}
+  </div>{% endif %}
+</div>
+{% if run.error %}<div class="card" role="alert"><h2>Error</h2><p class="bad-text">{{ run.error }}</p></div>{% endif %}
+<div class="grid g2">
+<div class="card"><h2>Conditions</h2>
+  {% if run.matched is none %}<p class="empty">Not checked yet.</p>{% else %}
+  <p>{{ 'Matched: the actions ran.' if run.matched else 'Did not match: nothing was done.' }}</p>
+  {{ pb.explain(run.explain) }}{% endif %}
+</div>
+<div class="card"><h2>Actions</h2>
+  <ol>{% for a in run.actions %}<li>{{ action_types.get(a.type, [a.type])[0] }} · {{ pb.status('done' if a.status == 'done' else a.status) }}{% if a.result %} · {{ a.result }}{% endif %}{% if a.error %}<div class="small bad-text">{{ a.error }}</div>{% endif %}</li>{% endfor %}</ol>
+  <p class="source">Each action has its own key, so a retry repeats only what did not finish.</p>
+</div>
+</div>
+{% if item %}<div class="card"><h2>Work item</h2><p class="small">{{ pb.status(item.status) }} · attempt {{ item.attempts }}/{{ item.max_attempts }} · due {{ fdt(item.run_after) }}{% if item.recovered %} · recovered after a restart{% endif %}{% if item.last_error %} · <span class="bad-text">{{ item.last_error }}</span>{% endif %}</p></div>{% endif %}
+{% endblock %}

@@ -1,0 +1,155 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf_input with context %}
+{% import "_playbooks.html" as pb with context %}
+{% block title %}{{ t.name }}{% endblock %}
+{% block content %}
+<p class="small"><a href="/playbooks?view=library">← Template library</a></p>
+<div class="page-head">
+  <div><h1>{{ t.name }} {{ pb.status(t.status) }}</h1>
+    <p class="muted">{{ t.category }}{% if t.current_version %} · published version {{ t.current_version }}{% endif %}{% if t.draft_changed and t.current_version %} · the draft below has unpublished changes{% endif %} · {{ running }} running</p>
+    {% if t.description %}<p>{{ t.description }}</p>{% endif %}</div>
+  {% if can('playbook_template', 'write') %}
+  <div class="inline">
+    {% if editable %}<form method="post" action="/playbooks/templates/{{ t._id }}/publish">{{ csrf_input() }}<input type="hidden" name="version" value="{{ t.version }}"><button class="btn" type="submit"{{ ' disabled' if problems or not t.draft_changed }}>{{ ('Publish version ' ~ ((t.current_version or 0) + 1)) if t.draft_changed else 'No changes to publish' }}</button></form>{% endif %}
+    <form method="post" action="/playbooks/templates/{{ t._id }}/duplicate">{{ csrf_input() }}<button class="btn secondary" type="submit">Duplicate</button></form>
+    {% if t.status == 'archived' %}<form method="post" action="/playbooks/templates/{{ t._id }}/restore">{{ csrf_input() }}<button class="btn secondary" type="submit">Restore</button></form>
+    {% elif not t.hidden %}<form method="post" action="/playbooks/templates/{{ t._id }}/archive">{{ csrf_input() }}<button class="btn danger" type="submit">Archive</button></form>{% endif %}
+  </div>
+  {% endif %}
+</div>
+
+{% if t.status == 'archived' %}<p class="source stale">Archived: it cannot be launched or edited. Executions already running carry on. Restore it to change it.</p>{% endif %}
+{% if t.hidden %}<p class="source">This template holds risk plays imported from the CRM. It cannot be launched by hand.</p>{% endif %}
+{% if editable %}
+  {% if problems %}
+  <div class="card" role="status"><h2>Before this draft can be published</h2><ul>{% for p in problems %}<li class="problem">{{ p }}</li>{% endfor %}</ul></div>
+  {% elif t.draft_changed %}<p class="source">The draft is complete and can be published. Publishing freezes it as a new version; executions already running stay on the version they started with.</p>{% endif %}
+{% endif %}
+
+<div class="builder">
+  <div class="card">
+    <h2>{{ 'Draft flow' if editable else 'Flow' }}</h2>
+    {{ pb.diagram(diagram, '?node=', selected.id if selected else None, describe=describe) }}
+    <p class="source">Select a step to change it. Steps run one at a time from the start; a condition or branch picks one path. Paths cannot loop back.</p>
+  </div>
+
+  <div>
+  <div class="card" id="node-form">
+    {% if selected %}
+    {% set c = selected.config %}
+    <h2>{{ node_types[selected.type][0] }}: {{ selected.label }}</h2>
+    <p class="small muted">{{ node_types[selected.type][1] }}</p>
+    {% if editable %}
+    <form method="post" action="/playbooks/templates/{{ t._id }}/nodes/{{ selected.id }}">
+      {{ csrf_input() }}<input type="hidden" name="version" value="{{ t.version }}">
+      <div class="field"><label for="n-label">Step name</label><input id="n-label" name="label" value="{{ selected.label }}" maxlength="60" required></div>
+      {% if selected.type == 'trigger' %}
+        <div class="field"><label for="n-event">When this happens</label><select id="n-event" name="event">{% for k, tr in triggers.items() %}<option value="{{ k }}"{{ ' selected' if c.event == k }}{{ ' disabled' if not tr[2] }}>{{ tr[0] }}{{ ' (guide Phase 9)' if not tr[2] }}</option>{% endfor %}</select></div>
+        {{ pb.condition_editor('c', c.conditions, fields, ops, 'Only if the account matches') }}
+      {% elif selected.type == 'condition' %}
+        {{ pb.condition_editor('c', c.conditions, fields, ops, 'Go down “yes” if') }}
+      {% elif selected.type == 'branch' %}
+        {% for i in range(1, 6) %}{% set o = (c.options or [])[i - 1] if (c.options or []) | length >= i else {} %}
+        <fieldset class="conditions"><legend>Option {{ i }}</legend>
+          <div class="field"><label for="opt-{{ i }}">Name (leave empty to remove)</label><input id="opt-{{ i }}" name="opt_label_{{ i }}" value="{{ o.label or '' }}" maxlength="40"></div>
+          {% if o or i == (c.options or []) | length + 1 %}{{ pb.condition_editor('o' ~ i, o.conditions, fields, ops, 'Taken if') }}{% endif %}
+        </fieldset>{% endfor %}
+        <p class="small muted">Options are checked in order; the first that matches wins, otherwise the “default” path.</p>
+      {% elif selected.type == 'task' %}
+        <div class="field"><label for="n-title">Task</label><input id="n-title" name="title" value="{{ c.title }}" maxlength="120" required></div>
+        <div class="field"><label for="n-desc">Instructions</label><textarea id="n-desc" name="description" rows="3" maxlength="1000">{{ c.description }}</textarea></div>
+        <div class="form-grid">
+          <div class="field"><label for="owner">Owner</label>{{ pb.selector('owner', c.owner, sel) }}</div>
+          <div class="field"><label for="n-due">Due in (days)</label><input id="n-due" name="due_in_days" type="number" min="0" max="365" value="{{ c.due_in_days }}" required></div>
+          <div class="field"><label for="n-pri">Priority</label><select id="n-pri" name="priority">{% for p in priorities %}<option{{ ' selected' if c.priority == p }}>{{ p }}</option>{% endfor %}</select></div>
+          <div class="field"><label for="n-esc">Escalate after (days overdue)</label><input id="n-esc" name="escalate_after_days" type="number" min="1" max="90" value="{{ c.escalate_after_days or '' }}" placeholder="Default from settings"></div>
+        </div>
+        <div class="field check"><input id="n-wait" type="checkbox" name="wait" value="1"{{ ' checked' if c.wait }}><label for="n-wait">Wait until the task is done before the next step</label></div>
+      {% elif selected.type == 'wait' %}
+        <div class="form-grid">
+          <div class="field"><label for="n-days">Days</label><input id="n-days" name="days" type="number" min="0" max="365" value="{{ c.days }}"></div>
+          <div class="field"><label for="n-hours">Hours</label><input id="n-hours" name="hours" type="number" min="0" max="23" value="{{ c.hours }}"></div>
+        </div>
+      {% elif selected.type in ('notification', 'email', 'escalation') %}
+        <div class="field"><label for="recipients">{{ 'Escalate to' if selected.type == 'escalation' else 'Send to' }}</label>{{ pb.selector('recipients', c.recipients or c.to, sel, True, 'recipients') }}<p class="small muted">Hold Ctrl or ⌘ to choose more than one.</p></div>
+        {% if selected.type == 'notification' %}<div class="field"><label for="n-msg">Message</label><input id="n-msg" name="message" value="{{ c.message }}" maxlength="300" required></div>
+        {% elif selected.type == 'email' %}<div class="field"><label for="n-subj">Subject</label><input id="n-subj" name="subject" value="{{ c.subject }}" maxlength="150" required></div>
+          <div class="field"><label for="n-body">Text</label><textarea id="n-body" name="body" rows="4" maxlength="3000">{{ c.body }}</textarea></div>
+          <p class="small muted">Emails go to CSP users only and are recorded in the outbox; an email provider arrives with guide Phase 10.</p>
+        {% else %}<div class="field"><label for="n-reason">Reason</label><input id="n-reason" name="reason" value="{{ c.reason }}" maxlength="300" required></div>{% endif %}
+      {% elif selected.type == 'assignment' %}
+        <div class="field"><label for="owner">New playbook owner</label>{{ pb.selector('owner', c.owner, sel) }}</div>
+        <div class="field check"><input id="n-rot" type="checkbox" name="reassign_open_tasks" value="1"{{ ' checked' if c.reassign_open_tasks }}><label for="n-rot">Also move the playbook's open tasks</label></div>
+      {% elif selected.type == 'survey' %}
+        <div class="field"><label for="n-survey">Survey</label><input id="n-survey" name="survey" value="{{ c.survey }}" maxlength="80" required></div>
+        <div class="field"><label for="n-note">Note</label><input id="n-note" name="note" value="{{ c.note }}" maxlength="300"></div>
+        <p class="small muted">Records a survey request. Surveys are sent from guide Phase 9.</p>
+      {% elif selected.type == 'milestone' %}
+        <div class="field"><label for="n-mtitle">Milestone</label><input id="n-mtitle" name="title" value="{{ c.title }}" maxlength="120" required></div>
+        <div class="field"><label for="n-mdue">Target in (days)</label><input id="n-mdue" name="due_in_days" type="number" min="0" max="730" value="{{ c.due_in_days }}" required></div>
+        <p class="small muted">Added to the account's success plan once the CSP owns success plans; skipped (and logged) before then.</p>
+      {% elif selected.type == 'completion' %}
+        <div class="field"><label for="n-out">Outcome</label><input id="n-out" name="outcome" value="{{ c.outcome }}" maxlength="60" required></div>
+      {% endif %}
+      <button class="btn" type="submit">Save step</button>
+    </form>
+    {% if selected.type != 'start' %}
+    <form method="post" action="/playbooks/templates/{{ t._id }}/nodes/{{ selected.id }}/remove" class="inline">{{ csrf_input() }}<input type="hidden" name="version" value="{{ t.version }}"><button class="btn danger small" type="submit">Remove this step</button></form>
+    {% endif %}
+    {% set outs = out_labels(selected) %}
+    {% if outs %}
+    {% set my_edges = graph.edges | selectattr('from', 'equalto', selected.id) | list %}
+    {% set first = my_edges | selectattr('label', 'equalto', outs[0]) | first %}
+    <p class="small">Now: {% for l in outs %}{{ l or 'next' }} → {% set e = my_edges | selectattr('label', 'equalto', l) | first %}{% if e %}{% for n in graph.nodes if n.id == e.to %}{{ n.label }}{% endfor %}{% else %}<span class="warn-text">not connected</span>{% endif %}{% if not loop.last %}; {% endif %}{% endfor %}</p>
+    <form method="post" action="/playbooks/templates/{{ t._id }}/connect" class="inline">{{ csrf_input() }}<input type="hidden" name="version" value="{{ t.version }}">
+      <div class="field"><label for="c-from">Path</label><select id="c-from" name="from">{% for l in outs %}<option value="{{ selected.id }}|{{ l }}">{{ l or 'next' }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="c-to">goes to</label><select id="c-to" name="to">{% for n in graph.nodes if n.id != selected.id and n.type != 'start' %}<option value="{{ n.id }}"{% if first and n.id == first.to %} selected{% endif %}>{{ n.label }}</option>{% endfor %}</select></div>
+      <button class="btn secondary small" type="submit">Change path</button>
+    </form>
+    {% endif %}
+    {% else %}
+    <p>{{ describe(selected) }}</p>
+    {% endif %}
+    {% else %}
+    <h2>Step</h2><p class="empty">Select a step in the flow to see or change it.</p>
+    {% endif %}
+  </div>
+
+  {% if editable %}
+  <div class="card">
+    <h2>Add a step</h2>
+    <form method="post" action="/playbooks/templates/{{ t._id }}/nodes">
+      {{ csrf_input() }}<input type="hidden" name="version" value="{{ t.version }}">
+      <div class="field"><label for="a-kind">Type</label><select id="a-kind" name="kind">{% for k in addable %}<option value="{{ k }}">{{ node_types[k][0] }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="a-after">After</label><select id="a-after" name="after">{% for n in graph.nodes %}{% for l in out_labels(n) %}<option value="{{ n.id }}|{{ l }}"{{ ' selected' if selected and n.id == selected.id }}>{{ n.label }}{{ ' (' ~ l ~ ')' if l }}</option>{% endfor %}{% endfor %}</select></div>
+      <button class="btn secondary" type="submit">Add step</button>
+    </form>
+    <ul class="small muted">{% for k in addable %}<li><strong>{{ node_types[k][0] }}</strong>: {{ node_types[k][1] }}</li>{% endfor %}</ul>
+  </div>
+
+  <div class="card">
+    <h2>Details</h2>
+    <form method="post" action="/playbooks/templates/{{ t._id }}/details">
+      {{ csrf_input() }}<input type="hidden" name="version" value="{{ t.version }}">
+      <div class="field"><label for="d-name">Name</label><input id="d-name" name="name" value="{{ t.name }}" maxlength="120" required></div>
+      <div class="field"><label for="d-cat">Category</label><select id="d-cat" name="category">{% for c in categories %}<option{{ ' selected' if t.category == c }}>{{ c }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="d-desc">Description</label><textarea id="d-desc" name="description" rows="3" maxlength="1000">{{ t.description or '' }}</textarea></div>
+      <div class="form-grid">
+        <div class="field"><label for="d-seg">Target segment</label><select id="d-seg" name="segment_field"><option value="">All accounts</option>{% for k, label in segment_fields.items() %}<option value="{{ k }}"{{ ' selected' if (t.target_segment or {}).field == k }}>{{ label }}</option>{% endfor %}</select></div>
+        <div class="field"><label for="d-segv">Values (comma separated)</label><input id="d-segv" name="segment_values" value="{{ ((t.target_segment or {}).get('values') or []) | join(', ') }}" maxlength="400"></div>
+      </div>
+      <p class="small muted">Automatic launches only happen on accounts in the target segment. A person can still launch it elsewhere; the execution notes that.</p>
+      <button class="btn secondary" type="submit">Save details</button>
+    </form>
+  </div>
+  {% endif %}
+
+  <div class="card">
+    <h2>Published versions</h2>
+    {% if versions %}<ul class="plain">{% for v in versions %}<li><a href="/playbooks/templates/{{ t._id }}/versions/{{ v.version }}">Version {{ v.version }}</a> <span class="small muted">· {{ fdt(v.published_at) }} by {{ names.get(v.published_by, 'the system') }}</span></li>{% endfor %}</ul>
+    {% else %}<p class="empty">Not published yet.</p>{% endif %}
+    <p class="source">Published versions never change. Editing works on the draft; publishing makes the next version.</p>
+  </div>
+  </div>
+</div>
+{% endblock %}

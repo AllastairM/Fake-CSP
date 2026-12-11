@@ -286,4 +286,5 @@ class HttpCrmClient:
 RECORD_SCHEMAS = {"account": "Account", "hierarchy_edge": "HierarchyEdge", "contact": "Contact", "product": "Product",
                   "contract": "Contract", "subscription": "Subscription", "renewal": "Renewal",
                   "arr_movement": "ArrMovement", "opportunity": "Opportunity", "usage_summary": "UsageSummary",
-                  "support_summary": "SupportSummary", "onboarding_project": "OnboardingProject", "user": "User"}
+                  "support_summary": "SupportSummary", "onboarding_project": "OnboardingProject", "user": "User",
+                  "success_plan": "MigrationSuccessPlan", "risk_play": "MigrationRiskPlay"}

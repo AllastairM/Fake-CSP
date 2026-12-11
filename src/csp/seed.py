@@ -67,6 +67,9 @@ def run(db: Database, force: bool = False) -> bool:
     from .services import health_alerts, health_models
     health_models.ensure_default(db)
     health_alerts.ensure_defaults(db)
+    # guide Phase 8: the starter playbook library (PRD 10.1), published as version 1
+    from .services import playbook_library
+    playbook_library.ensure(db)
     db.meta.update_one({"_id": "seed"}, {"$set": {"version": SEED_VERSION, "seeded_at": now, "synthetic": True}},
                        upsert=True)
     return True

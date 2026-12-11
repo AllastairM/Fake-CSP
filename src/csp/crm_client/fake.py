@@ -23,7 +23,7 @@ from pathlib import Path
 from . import INTEGRATION_USER_ID, Acting, CrmConflict, CrmForbidden, CrmNotFound, CrmNotLinked, CrmRejected, scrub
 
 FIXTURE = Path(__file__).parent / "fixtures" / "crm_fixture.json"
-CONTRACT_VERSION = "1.2.0"
+CONTRACT_VERSION = "1.3.0"
 
 ALL, ASSIGNED = "all", "assigned"
 
@@ -294,6 +294,11 @@ class FakeCrmClient:
                                 "score": a["health"].get("score"), "status": a["health"].get("crm_status")}}
                     for a in self._accounts.values() if (a.get("health") or {}).get("source", "crm") == "crm"
                     and (a.get("health") or {}).get("score") is not None]
+        if obj in ("success_plan", "risk_play"):  # migration-only (contract 1.3.0 shapes)
+            acc = self._accounts
+            return [{"id": r["id"], "version": r.get("version", 1), "updated_at": r.get("updated_at"),
+                     "record": {k: v for k, v in r.items() if k not in ("version", "updated_at", "synthetic")}}
+                    for r in self._data.get(obj + "s", []) if r["account_id"] in acc]
         if obj == "product":
             rows = self._products()
         elif obj == "hierarchy_edge":

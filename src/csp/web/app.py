@@ -33,7 +33,7 @@ class BadRequest(Exception):
 def create_app(settings: Settings | None = None, crm: CrmClient | None = None) -> FastAPI:
     settings = settings or load_settings()
     log.configure(settings.log_level)
-    app = FastAPI(title="Fake-CSP", version="0.7.0", docs_url="/api/docs", redoc_url=None,
+    app = FastAPI(title="Fake-CSP", version="0.8.0", docs_url="/api/docs", redoc_url=None,
                   openapi_url="/api/openapi.json")
     app.state.settings = settings
     app.state.crm = crm or make_client(settings)
@@ -233,11 +233,23 @@ def create_app(settings: Settings | None = None, crm: CrmClient | None = None) -
                 "crm": {"ok": crm.get("ok", False), "mode": crm.get("mode")}}
         return JSONResponse(body, status_code=200 if db_ok else 503)
 
-    from . import api, customer_routes, health_routes, integration_routes, intelligence_routes, revenue_routes, routes
+    from . import (
+        api,
+        automation_routes,
+        customer_routes,
+        health_routes,
+        integration_routes,
+        intelligence_routes,
+        playbook_routes,
+        revenue_routes,
+        routes,
+    )
     app.include_router(customer_routes.router)
     app.include_router(health_routes.router)
     app.include_router(intelligence_routes.router)
     app.include_router(revenue_routes.router)
+    app.include_router(playbook_routes.router)
+    app.include_router(automation_routes.router)
     app.include_router(routes.router)
     app.include_router(api.router)
     app.include_router(integration_routes.router)

@@ -114,6 +114,12 @@ Contract 1.2.0 (added at the Phase 7 review) gives each ARR movement its product
 
 A period is complete only when the `arr_movement` sync watermark is past its end; the revenue page shows that watermark.
 
+## Playbooks, success plans and automation (guide Phase 8)
+
+Contract 1.3.0 documents the migration-only sync objects `success_plan` and `risk_play` (`MigrationSuccessPlan`, `MigrationRiskPlay`) and adds each objective's `evidence` and each risk play's `updates`. The HTTP client checks both against the contract. They are read once, by CS Ops, from Automation → Migration, and are not cached. Fake-CRM 0.2.5 serves them and, once an administrator hands `success_plans` or `risk_plays` to the CSP, refuses its own changes, keeps its records read-only and shows the open count and a link (`CSP_APP_URL` in the CRM). The CSP reads the flags from `GET /meta` (cached 60 seconds; the `automation` job refreshes them). Steps: [phase-8/PLAYBOOK_RULES.md](phase-8/PLAYBOOK_RULES.md) section 7.
+
+Nothing in Phase 8 writes to the CRM: playbooks, tasks, success plans and automation actions change CSP records only (CSP-D-089). Workflow triggers come from CRM cache changes after the first completed sync of each object (CSP-D-082).
+
 ## Write-backs (CSP to CRM)
 
 `integration/outbox.py`. A CSP action never calls the CRM inline. It records the intended write in `crm_outbox` with an audit entry (`*_writeback_queued`), and the worker delivers it:

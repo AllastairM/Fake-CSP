@@ -1,0 +1,44 @@
+{% from "_macros.html" import csrf_input with context %}
+{% import "_playbooks.html" as pb with context %}
+<div class="card">
+  <h2>Playbooks on this account</h2>
+  {% if pb_rows %}
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Playbook</th><th scope="col">Status</th><th scope="col">Current step</th><th scope="col">Owner</th><th scope="col">Started</th></tr></thead>
+    <tbody>{% for e in pb_rows %}<tr>
+      <td><a href="/playbooks/executions/{{ e._id }}">{{ e.template_name }}</a> <span class="small muted">v{{ e.version }}{% if e.source == 'migration' %} · imported from the CRM{% endif %}</span></td>
+      <td>{{ pb.status(e.status) }}{% if e.escalated %} <span class="badge bad"><span aria-hidden="true">!</span> Escalated</span>{% endif %}</td>
+      <td class="small">{{ e.current_label }}</td><td class="small">{{ names.get(e.owner_id, '—') }}</td>
+      <td class="small nowrap">{{ fdt(e.started_at) }} · {{ (e.trigger or {}).summary }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% else %}<p class="empty">No playbooks have run on this account.</p>{% endif %}
+  {% if can_launch %}
+  <form method="post" action="/accounts/{{ account.id }}/playbooks" class="inline">{{ csrf_input() }}
+    <div class="field"><label for="l-tpl">Launch a playbook</label><select id="l-tpl" name="template_id" required><option value="">Choose…</option>{% for t in pb_launchable %}<option value="{{ t._id }}">{{ t.name }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="l-owner">Owner</label><select id="l-owner" name="owner_id"><option value="">Primary CSM</option>{% for p in pb_people %}<option value="{{ p._id }}">{{ p.name }}</option>{% endfor %}</select></div>
+    <button class="btn" type="submit">Launch</button>
+  </form>
+  {% endif %}
+</div>
+<div class="card" id="tasks">
+  <h2>Open tasks</h2>
+  {% if pb_tasks %}<div class="table-wrap"><table>
+    <thead><tr><th scope="col">Task</th><th scope="col">Owner</th><th scope="col">Due</th><th scope="col">Priority</th><th scope="col">Action</th></tr></thead>
+    <tbody>{% for t in pb_tasks %}{{ pb.task_row(t, names, None, '/accounts/' ~ account.id ~ '?tab=playbooks', pb_people if t.may_change else None) }}{% endfor %}</tbody>
+  </table></div>{% else %}<p class="empty">No open tasks.</p>{% endif %}
+  {% if can_task %}
+  <details><summary>Add a task</summary>
+  <form method="post" action="/accounts/{{ account.id }}/tasks">{{ csrf_input() }}
+    <div class="field"><label for="t-title">Task</label><input id="t-title" name="title" maxlength="120" required></div>
+    <div class="field"><label for="t-desc">Description</label><textarea id="t-desc" name="description" rows="2" maxlength="1000"></textarea></div>
+    <div class="form-grid">
+      <div class="field"><label for="t-owner">Owner</label><select id="t-owner" name="owner_id">{% for p in pb_people %}<option value="{{ p._id }}"{{ ' selected' if p._id == user.id }}>{{ p.name }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="t-due">Due</label><input id="t-due" name="due_date" type="date"></div>
+      <div class="field"><label for="t-pri">Priority</label><select id="t-pri" name="priority">{% for p in pb_priorities %}<option{{ ' selected' if p == 'normal' }}>{{ p }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="t-dep">Depends on</label><select id="t-dep" name="depends_on" multiple size="3">{% for t in pb_tasks %}<option value="{{ t._id }}">{{ t.title }}</option>{% endfor %}</select></div>
+    </div>
+    <button class="btn secondary" type="submit">Add task</button>
+  </form></details>
+  {% endif %}
+  {% if pb_done %}<details><summary>Recently done ({{ pb_done | length }})</summary><ul class="plain small">{% for t in pb_done %}<li>{{ t.title }} · {{ names.get(t.completed_by, '—') }} · {{ fdt(t.completed_at) }}</li>{% endfor %}</ul></details>{% endif %}
+</div>

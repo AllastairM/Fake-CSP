@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf_input with context %}
+{% import "_playbooks.html" as pb with context %}
+{% block title %}Automation{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Automation</h1>
+    <p class="muted">Rules that react to events: when something happens to an account and the conditions hold, the actions run in the background. Every step is a durable work item that survives restarts, retries safely and never runs twice.</p></div>
+  {% if view == 'rules' and can_edit %}<a class="btn" href="/automation/new">New automation</a>{% endif %}
+</div>
+<nav class="tabs" aria-label="Automation views">
+  {% for k, label in [('rules', 'Automations'), ('runs', 'Runs'), ('queue', 'Work queue'), ('events', 'Events'), ('settings', 'Settings'), ('migration', 'CRM migration')] %}
+  <a href="/automation?view={{ k }}" class="{{ 'active' if view == k }}"{% if view == k %} aria-current="page"{% endif %}>{{ label }}{% if k == 'queue' and summary.dead %} <span class="badge bad">{{ summary.dead }}</span>{% endif %}</a>
+  {% endfor %}
+</nav>
+
+{% if view == 'rules' %}
+<div class="card"><h2>Automations</h2>
+  {% if rules %}<div class="table-wrap"><table>
+    <thead><tr><th scope="col">Automation</th><th scope="col">When</th><th scope="col">Status</th><th scope="col">Version</th><th scope="col">Runs as</th><th scope="col">Last run</th><th scope="col" class="num">Failed runs</th></tr></thead>
+    <tbody>{% for a in rules %}<tr>
+      <td><a href="/automation/{{ a._id }}">{{ a.name }}</a>{% if a.description %}<div class="small muted">{{ a.description | truncate(100) }}</div>{% endif %}</td>
+      <td class="small">{{ triggers.get(a.trigger.type, [a.trigger.type])[0] }}</td>
+      <td>{{ pb.status(a.status) }}</td><td class="small">v{{ a.version }}</td>
+      <td class="small">{{ names.get(a.run_as, '—') if a.run_as else '—' }}</td>
+      <td class="small nowrap">{{ fdt(a.last_run_at) if a.last_run_at else '—' }}</td>
+      <td class="num">{% if a.failed %}<a class="bad-text" href="/automation?view=runs&automation={{ a._id }}&status=failed">{{ a.failed }}</a>{% else %}0{% endif %}</td></tr>{% endfor %}</tbody>
+  </table></div>{% else %}<p class="empty">No automations yet.{% if can_edit %} Create one to react to events such as a health drop or a renewal approaching.{% endif %}</p>{% endif %}
+</div>
+
+{% elif view == 'runs' %}
+<form class="filters" method="get" action="/automation" aria-label="Filter runs"><input type="hidden" name="view" value="runs">
+  <div class="field"><label for="f-a">Automation</label><select id="f-a" name="automation"><option value="">Any</option>{% for a in rules %}<option value="{{ a._id }}"{{ ' selected' if automation == a._id }}>{{ a.name }}</option>{% endfor %}</select></div>
+  <div class="field"><label for="f-s">Status</label><select id="f-s" name="status"><option value="">Any</option>{% for s in statuses %}<option value="{{ s }}"{{ ' selected' if status == s }}>{{ s | capitalize }}</option>{% endfor %}</select></div>
+  <button class="btn secondary" type="submit">Apply</button></form>
+<div class="card"><h2>Runs</h2>
+  {% if runs %}<div class="table-wrap"><table>
+    <thead><tr><th scope="col">Run</th><th scope="col">Automation</th><th scope="col">Event</th><th scope="col">Status</th><th scope="col">Actions</th><th scope="col">Error</th></tr></thead>
+    <tbody>{% for r in runs %}<tr>
+      <td class="small nowrap"><a href="/automation/runs/{{ r._id }}">{{ fdt(r.created_at) }}</a></td>
+      <td class="small">{{ r.automation_name }} v{{ r.version }}</td>
+      <td class="small">{{ r.event_type }}{% if r.account_id %} · <a href="/accounts/{{ r.account_id }}">{{ r.account_id }}</a>{% endif %}</td>
+      <td>{{ pb.status(r.status) }}</td>
+      <td class="small">{{ r.actions | selectattr('status', 'equalto', 'done') | list | length }}/{{ r.actions | length }} done</td>
+      <td class="small bad-text">{{ (r.error or '') | truncate(100) }}</td></tr>{% endfor %}</tbody>
+  </table></div>{% else %}<p class="empty">No runs match.</p>{% endif %}
+</div>
+
+{% elif view == 'queue' %}
+<div class="grid g4 status-tiles">
+  {% for s in ['queued', 'running', 'dead', 'succeeded'] %}<a class="stat" href="/automation?view=queue&status={{ s }}"><div class="label">{{ s | capitalize }}</div><div class="value">{{ summary.get(s, 0) }}</div><div class="sub">{% if s == 'queued' %}{{ summary.overdue }} waiting over 5 minutes{% elif s == 'dead' %}gave up after retries{% elif s == 'running' %}{{ summary.stuck }} with an expired lease{% else %}all time{% endif %}</div></a>{% endfor %}
+</div>
+<form class="filters" method="get" action="/automation" aria-label="Filter work"><input type="hidden" name="view" value="queue">
+  <div class="field"><label for="q-s">Status</label><select id="q-s" name="status"><option value="">Any</option>{% for s in statuses %}<option value="{{ s }}"{{ ' selected' if status == s }}>{{ s | capitalize }}</option>{% endfor %}</select></div>
+  <div class="field"><label for="q-k">Kind</label><select id="q-k" name="kind"><option value="">Any</option>{% for k, label in kinds.items() %}<option value="{{ k }}"{{ ' selected' if kind == k }}>{{ label }}</option>{% endfor %}</select></div>
+  <button class="btn secondary" type="submit">Apply</button></form>
+<div class="card"><h2>Work queue</h2>
+  {% if items %}<div class="table-wrap"><table>
+    <thead><tr><th scope="col">Work</th><th scope="col">Status</th><th scope="col">Due</th><th scope="col">Attempts</th><th scope="col">Last error</th><th scope="col">Action</th></tr></thead>
+    <tbody>{% for i in items %}<tr>
+      <td class="small">{{ kinds.get(i.kind, i.kind) }}{% if i.ref.execution_id %} · <a href="/playbooks/executions/{{ i.ref.execution_id }}">playbook</a>{% elif i.ref.automation_run_id %} · <a href="/automation/runs/{{ i.ref.automation_run_id }}">run</a>{% endif %}{% if i.account_id %} · {{ i.account_id }}{% endif %}{% if i.recovered %} · <span class="warn-text">recovered after a restart</span>{% endif %}</td>
+      <td>{{ pb.status(i.status) }}</td>
+      <td class="small nowrap">{{ fdt(i.run_after) }}</td>
+      <td class="small">{{ i.attempts }}/{{ i.max_attempts }}</td>
+      <td class="small bad-text">{{ (i.last_error or '') | truncate(120) }}</td>
+      <td class="nowrap">{% if can_edit %}{% if i.status == 'queued' %}<form method="post" action="/automation/queue/{{ i._id }}/cancel">{{ csrf_input() }}<button class="btn small danger" type="submit">Cancel</button></form>{% elif i.status == 'dead' %}<form method="post" action="/automation/queue/{{ i._id }}/retry">{{ csrf_input() }}<button class="btn small" type="submit">Retry</button></form>{% endif %}{% endif %}</td></tr>{% endfor %}</tbody>
+  </table></div>{% else %}<p class="empty">No work matches.</p>{% endif %}
+  <p class="source">Work is claimed with a five-minute lease. If the process stops mid-step, the lease runs out and the next worker picks the item up again; each step records what it did, so nothing happens twice. Failures retry with growing waits (30 seconds, doubling, at most an hour) and stop after five attempts.</p>
+</div>
+
+{% elif view == 'events' %}
+<div class="card"><h2>Recent workflow events</h2>
+  {% if events %}<div class="table-wrap"><table>
+    <thead><tr><th scope="col">When</th><th scope="col">Event</th><th scope="col">Account</th><th scope="col">Detail</th><th scope="col">Processed</th></tr></thead>
+    <tbody>{% for e in events %}<tr><td class="small nowrap">{{ fdt(e.at) }}</td><td class="small">{{ triggers.get(e.type, [e.type])[0] }}</td><td class="small">{% if e.account_id %}<a href="/accounts/{{ e.account_id }}">{{ e.account_id }}</a>{% endif %}</td>
+      <td class="small">{% for k in ['status', 'previous_status', 'kind', 'score', 'days'] if e[k] is defined and e[k] is not none %}{{ k | replace('_', ' ') }} {{ e[k] }}{{ ' · ' if not loop.last }}{% endfor %}</td>
+      <td class="small">{% if e.processed_at %}{{ fdt(e.processed_at) }}{% if e.result %} · {{ e.result.automation_runs or 0 }} automation run(s), {{ e.result.playbooks_launched or 0 }} playbook(s){% endif %}{% else %}<span class="muted">waiting</span>{% endif %}</td></tr>{% endfor %}</tbody>
+  </table></div>{% else %}<p class="empty">No events yet. Events start after each CRM object's first full sync.</p>{% endif %}
+  <p class="source">Survey events arrive with guide Phase 9. Events are kept for 90 days.</p>
+</div>
+
+{% elif view == 'settings' %}
+<div class="card"><h2>Settings</h2>
+  <form method="post" action="/automation/settings">{{ csrf_input() }}
+    <div class="field"><label for="s-thr">“Renewal approaching” fires this many days before a renewal</label><input id="s-thr" name="renewal_thresholds" value="{{ settings.renewal_thresholds | join(', ') }}" maxlength="40"{{ ' disabled' if not can_edit }}></div>
+    <div class="field"><label for="s-esc">Escalate overdue playbook tasks after (days)</label><input id="s-esc" name="overdue_escalation_days" type="number" min="1" max="60" value="{{ settings.overdue_escalation_days }}"{{ ' disabled' if not can_edit }}></div>
+    {% if can_edit %}<button class="btn" type="submit">Save settings</button>{% endif %}
+  </form>
+  <p class="source">A task step can set its own escalation days. Escalations go to the account's CS team manager, or CS leaders when there is none.</p>
+</div>
+
+{% else %}
+<div class="grid g2">
+<div class="card"><h2>Success plans</h2>
+  <p>CRM owner flag: <strong>{{ sp_flag | upper }}</strong>. {{ sp_count }} plan(s) imported.</p>
+  {% if sp_import %}<p class="small muted">Last import {{ fdt(sp_import.at) }} by {{ names.get(sp_import.by, 'the system') }}: {{ sp_import.imported }} imported, {{ sp_import.updated }} refreshed, {{ sp_import.kept }} kept.</p>{% endif %}
+  {% if can_edit %}<form method="post" action="/automation/migration/success-plans">{{ csrf_input() }}<button class="btn secondary" type="submit">Import success plans from the CRM</button></form>{% endif %}
+  <p class="source">Copies the CRM's plans and objectives (one plan per account). Safe to repeat: a plan changed in the CSP since its import is never overwritten. Before the cutover, imported plans are read-only here.</p>
+</div>
+<div class="card"><h2>Risk plays</h2>
+  <p>CRM owner flag: <strong>{{ rp_flag | upper }}</strong>. {{ rp_count }} play(s) imported, {{ rp_open }} still open.</p>
+  {% if rp_import %}<p class="small muted">Last import {{ fdt(rp_import.at) }} by {{ names.get(rp_import.by, 'the system') }}: {{ rp_import.imported }} imported, {{ rp_import.already }} already here.</p>{% endif %}
+  {% if can_edit %}<form method="post" action="/automation/migration/risk-plays">{{ csrf_input() }}<button class="btn secondary" type="submit">Import risk plays from the CRM</button></form>{% endif %}
+  <p class="source">Each play becomes an execution of “At-Risk Customer (imported)”. Open plays stay open with a task due on the next review date; escalations keep who they went to. Imported once per play.</p>
+</div>
+</div>
+<p class="source">Cutover order (OWNERSHIP_AND_MIGRATION_PLAN 4.1): import and compare (shadow), freeze CRM edits, flip the CRM owner flag to CSP, import again, verify. To roll back, flip the flag back: the CRM's records were never changed.</p>
+{% endif %}
+{% endblock %}

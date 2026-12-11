@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf_input with context %}
+{% block title %}New playbook template{% endblock %}
+{% block content %}
+<p class="small"><a href="/playbooks?view=library">← Template library</a></p>
+<div class="page-head"><div><h1>New playbook template</h1>
+  <p class="muted">Start with the details. The template begins as a draft with a start and a completion step; add steps in the builder, then publish. To start from a library playbook, open it and choose Duplicate.</p></div></div>
+<div class="card">
+  <form method="post" action="/playbooks/templates">
+    {{ csrf_input() }}
+    <div class="field"><label for="d-name">Name</label><input id="d-name" name="name" maxlength="120" required></div>
+    <div class="field"><label for="d-cat">Category</label><select id="d-cat" name="category">{% for c in categories %}<option>{{ c }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="d-desc">Description</label><textarea id="d-desc" name="description" rows="3" maxlength="1000"></textarea></div>
+    <div class="form-grid">
+      <div class="field"><label for="d-seg">Target segment</label><select id="d-seg" name="segment_field"><option value="">All accounts</option>{% for k, label in segment_fields.items() %}<option value="{{ k }}">{{ label }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="d-segv">Values (comma separated)</label><input id="d-segv" name="segment_values" maxlength="400"></div>
+    </div>
+    <button class="btn" type="submit">Create draft</button>
+  </form>
+</div>
+{% endblock %}

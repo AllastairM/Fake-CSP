@@ -141,7 +141,7 @@ def _customer_of(live, csm: str) -> dict:
 
 def test_every_read_matches_the_contract(live):
     meta = live.crm.get_meta()
-    assert meta["contract_version"] == "1.2.0"
+    assert meta["contract_version"] == "1.3.0"
     csm = live.as_user("usr_csm1")
     access = live.crm.get_access(csm)
     page = live.crm.list_accounts(csm, limit=50)
@@ -637,3 +637,69 @@ def test_revenue_from_the_real_crm_ledger_matches_its_report_and_writes_nothing(
         assert sum(r[k] for r in rows) == pytest.approx(snap[k], abs=0.05), k
     names = {d["_id"]: d["name"] for d in live.store.products.find()}
     assert all(r["scope_name"] == names[r["scope_id"]] for r in rows)
+
+
+def test_success_plans_and_risk_plays_move_from_the_real_crm(live, user):
+    """Guide Phase 8 against the real Fake-CRM (contract 1.3.0): import its success plans and risk plays
+    through the migration sync, keep evidence and updates, keep open plays open, then cut over and check
+    the CRM refuses changes and shows the open count read-only."""
+    import re
+
+    from crm.services import ValidationError as CrmValidationError
+    from crm.services import health as crm_health
+
+    from csp import access
+    from csp.services import Invalid, executions, risk_plays, success_plans, tasks
+    from csp.services.assignments import ownership
+    _fresh_cache(live)
+    db = live.csp_db
+    play = live.store.risk_plays.find_one({"status": "Open", "owner_id": "usr_csm1"}) or \
+        live.store.risk_plays.find_one({"status": "Open"})
+    live.store.risk_plays.update_one({"_id": play["_id"]}, {"$push": {"updates": {
+        "at": utcnow(), "by": "usr_csm1", "note": "Sponsor agreed a recovery plan", "status": "Open"}}})
+    plan = live.store.success_plans.find_one({})
+    objectives = plan["objectives"]
+    objectives[0]["evidence"] = "QBR deck, slide 4"
+    live.store.success_plans.update_one({"_id": plan["_id"]}, {"$set": {"objectives": objectives}})
+    # import (every record checked against contract 1.3.0 by the HTTP client)
+    ops = user("csu_ops1")
+    out = success_plans.import_from_crm(db, live.crm, ops)
+    assert out["imported"] == live.store.success_plans.count_documents({})
+    copied = success_plans.get(db, plan["account_id"])
+    assert copied["crm_id"] == plan["_id"] and copied["objectives"][0]["evidence"] == "QBR deck, slide 4"
+    out = risk_plays.import_from_crm(db, live.crm, ops)
+    assert out["imported"] == live.store.risk_plays.count_documents({})
+    assert out["open"] == live.store.risk_plays.count_documents({"status": "Open"})
+    ex = db.playbook_executions.find_one({"crm_risk_play_id": play["_id"]})
+    assert ex["status"] == "running" and ex["waiting"]["kind"] == "task"
+    assert any(e.get("detail") == "Sponsor agreed a recovery plan" for e in ex["step_log"])
+    escalated = live.store.risk_plays.find_one({"escalated": True})
+    if escalated:
+        assert db.playbook_executions.find_one({"crm_risk_play_id": escalated["_id"]})["escalated_to"]
+    assert risk_plays.import_from_crm(db, live.crm, ops)["already"] == out["imported"]
+    # before the cutover the CSP copies are read-only
+    sam = user("csu_csm1")
+    grant = access.grant_for(db, live.crm, sam)
+    if play["owner_id"] == "usr_csm1":
+        with pytest.raises(Invalid, match="CRM still owns risk plays"):
+            tasks.complete(db, sam, grant, ex["waiting"]["task_id"])
+    # cutover: the CRM hands both to the CSP and refuses its own changes from then on
+    live.give_csp("success_plans", "risk_plays")
+    db.meta.delete_one({"_id": "crm_ownership"})
+    assert ownership(db, live.crm, capability="risk_plays") == "csp"
+    vp = live.store.users.find_one({"_id": "usr_vpcx"})
+    crm_vp = CrmUser(id=vp["_id"], email=vp["email"], name=vp["name"], role=vp["role"])
+    with pytest.raises(CrmValidationError, match="managed in the CSP"):
+        crm_health.update_risk_play(live.store, crm_vp, play["_id"], "x", "Resolved", None)
+    with pytest.raises(CrmValidationError, match="managed in the CSP"):
+        crm_health.save_success_plan(live.store, crm_vp, plan["account_id"], {"objective": "New"})
+    if play["owner_id"] == "usr_csm1":
+        tasks.complete(db, sam, grant, ex["waiting"]["task_id"])
+        assert executions.get(db, ex["_id"])["status"] == "completed"
+    # the CRM page shows its history read-only with the open count
+    crm_ui = TestClient(live.crm._http.app)
+    tok = re.search(r'name="csrf_token" value="([^"]+)"', crm_ui.get("/login").text).group(1)
+    crm_ui.post("/auth/dev", data={"csrf_token": tok, "user_id": "usr_vpcx"}, follow_redirects=False)
+    page = crm_ui.get(f"/accounts/{play['account_id']}?tab=success").text
+    assert "open playbook" in page and "moved to the CSP" in page
+    assert "Open at-risk playbook" not in page and 'value="risk_update"' not in page
