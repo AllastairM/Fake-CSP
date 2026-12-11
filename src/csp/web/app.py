@@ -20,7 +20,8 @@ from ..services import Invalid
 from .deps import CSRFError, LoginRequired, csrf_token, flash, form_data, maybe_user, render, safe_back, safe_next
 
 NO_STORE_PREFIXES = ("/accounts", "/assignments", "/products", "/health", "/intelligence", "/revenue", "/playbooks", "/automation",
-                     "/surveys", "/reports", "/admin", "/audit", "/api", "/integration")
+                     "/surveys", "/reports", "/admin", "/audit", "/api", "/integration", "/s/", "/demo")
+TOKEN_PATHS = ("/s/",)  # survey links: the token in the path is a secret and never logged
 logger = log.get_logger("web")
 
 
@@ -33,12 +34,14 @@ class BadRequest(Exception):
 def create_app(settings: Settings | None = None, crm: CrmClient | None = None) -> FastAPI:
     settings = settings or load_settings()
     log.configure(settings.log_level)
-    app = FastAPI(title="Fake-CSP", version="0.8.0", docs_url="/api/docs", redoc_url=None,
+    app = FastAPI(title="Fake-CSP", version="0.9.0", docs_url="/api/docs", redoc_url=None,
                   openapi_url="/api/openapi.json")
     app.state.settings = settings
     app.state.crm = crm or make_client(settings)
     from ..services import intelligence
     intelligence.configure(settings.ai_provider)
+    from ..services import survey_mail
+    survey_mail.configure(settings)
     app.add_middleware(SessionMiddleware, secret_key=settings.secret_key, session_cookie="csp_session",
                        max_age=12 * 3600, same_site="lax", https_only=settings.is_production)
     app.mount("/static", StaticFiles(directory=str(Path(__file__).parent / "static")), name="static")
@@ -51,6 +54,9 @@ def create_app(settings: Settings | None = None, crm: CrmClient | None = None) -
             app.state.crm.ownership[capability] = "csp"
         if settings.seed_on_start:
             bootstrap_fake_cache(db, app.state.crm, demo_activities=settings.demo_activities)
+        if not settings.is_production:  # guide Phase 9: the sample customer app that proves in-app surveys
+            from ..services import survey_inapp
+            survey_inapp.ensure_demo_app(db, survey_mail.base_url())
     app.state.worker_stop = None
     if settings.worker_enabled:  # guide Phase 3: sync, events and write-backs in this process
         from ..integration import worker
@@ -61,10 +67,14 @@ def create_app(settings: Settings | None = None, crm: CrmClient | None = None) -
         response = await call_next(request)
         response.headers["X-Request-Id"] = log.REQUEST_ID.get() or ""
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
-        response.headers.setdefault("X-Frame-Options", "DENY")
-        response.headers.setdefault("Referrer-Policy", "same-origin")
+        # An in-app survey sets its own frame-ancestors (only the approved app's origin); everything else is unframeable.
+        if "frame-ancestors" not in response.headers.get("Content-Security-Policy", ""):
+            response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "no-referrer" if request.url.path.startswith(TOKEN_PATHS)
+                                    else "same-origin")
         response.headers.setdefault("Content-Security-Policy",
-                                    "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:")
+                                    "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; "
+                                    "frame-ancestors 'none'")
         if settings.is_production:
             response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
         else:
@@ -85,7 +95,10 @@ def create_app(settings: Settings | None = None, crm: CrmClient | None = None) -
             return response
         finally:
             if not request.url.path.startswith("/static"):
-                logger.info("request", extra={"method": request.method, "path": request.url.path[:200],
+                path = request.url.path
+                if path.startswith(TOKEN_PATHS):
+                    path = "/s/[token]" + ("/dismiss" if path.endswith("/dismiss") else "")
+                logger.info("request", extra={"method": request.method, "path": path[:200],
                                               "status": status,
                                               "duration_ms": round((time.perf_counter() - started) * 1000, 1),
                                               "user_id": request.session.get("uid") if "session" in request.scope
@@ -243,6 +256,8 @@ def create_app(settings: Settings | None = None, crm: CrmClient | None = None) -
         playbook_routes,
         revenue_routes,
         routes,
+        survey_public,
+        survey_routes,
     )
     app.include_router(customer_routes.router)
     app.include_router(health_routes.router)
@@ -250,6 +265,8 @@ def create_app(settings: Settings | None = None, crm: CrmClient | None = None) -
     app.include_router(revenue_routes.router)
     app.include_router(playbook_routes.router)
     app.include_router(automation_routes.router)
+    app.include_router(survey_routes.router)
+    app.include_router(survey_public.router)
     app.include_router(routes.router)
     app.include_router(api.router)
     app.include_router(integration_routes.router)

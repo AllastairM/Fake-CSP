@@ -27,6 +27,7 @@
     <p class="small muted">An account is processed only in its own data region. Leave a region unticked to stop processing for its accounts.</p></fieldset>
   <fieldset><legend>Sources</legend>
     <label><input type="checkbox" name="source_activities" value="1" {{ 'checked' if settings.sources.activities }}> CS activities and notes (CS internal)</label>
+    <label><input type="checkbox" name="source_surveys" value="1" {{ 'checked' if settings.sources.surveys }}> Survey comments (customer-submitted; sent without who wrote them)</label>
     <label><input type="checkbox" name="send_cs_internal" value="1" {{ 'checked' if settings.send_cs_internal }}> CS internal data</label>
     <label><input type="checkbox" name="send_commercial_banded" value="1" {{ 'checked' if settings.send_commercial_banded }}> Commercial data as bands only (for example "100k to 250k", never amounts)</label></fieldset>
   <p><label>Period in days (7 to 365) <input type="number" name="period_days" min="7" max="365" value="{{ settings.period_days }}"></label></p>

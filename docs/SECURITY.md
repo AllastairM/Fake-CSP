@@ -75,9 +75,19 @@ Navigation shows a module only when the role may read its object, and the module
 - **Audit:** `renewal_assessed` (changes, without strategy and notes text), `csql_created`, `csql_submitted`, `csql_resent`, `csql_withdrawn`, `csql_opportunity_created`, `csql_returned_to_draft`, `csql_delivery_failed`, `csql_won`, `csql_lost`, `csql_stage_changed`, `expansion_signal_dismissed`, `revenue_settings_changed`, `revenue_period_closed`, `revenue_adjustment_detected`.
 - **The CRM stays the owner** of contracts, renewals, ARR movements and opportunities. The CSP writes only the CSQL expansion opportunity, once, through the outbox.
 
+## Surveys (guide Phase 9)
+
+- **Response links** are bearer tokens: 256 random bits, only the SHA-256 is stored, shown once, never written to the request log (`/s/[token]`), sent with no referrer. The public page never reads or writes the session (no cookie) and has no session CSRF token: the token is the secret (CSP-D-095).
+- **Attribution:** named, person hidden (account kept, day only) or fully anonymous (nothing kept that identifies the respondent; never in health or events) (CSP-D-093). The person who answered is shown only to SURVEY_IDENTITY roles whose CRM grant shows contacts.
+- **Free text** is screened; text that looks like it holds health, government-id, contact or payment details is refused and never stored. Survey comments are a new class, `CUSTOMER_SUBMITTED`, sent to the AI service only when CS Ops enable that source, never with identity.
+- **In-app:** Ed25519-signed requests from registered apps (5-minute window, replay-proof, 4 KB limit); unknown contacts get "no survey", never an error; the embed is framed only by the app's origin (CSP-D-094). Registering apps needs `integration_health` write (CS Ops). The development sample app exists only with the fake CRM outside production.
+- **Email:** nothing leaves the CSP until a provider is approved (CSP-D-092). SMTP uses STARTTLS with certificate verification. `SMTP_PASSWORD` comes from the secret store.
+- **Permissions:** `survey_template` (CS Ops and leaders write), `survey_distribution` (leaders any account, managers their team, CSMs their accounts, CS Ops), `survey_response` (all but sales). Refusals are audited.
+- **Audit:** `survey_created`, `survey_details_updated`, `survey_draft_saved`, `survey_published`, `survey_archived`, `survey_restored`, `survey_sent`, `survey_link_created`, `survey_send_cancelled`, `survey_distribution_cancelled`, `survey_response_received` (no answers), `survey_settings_changed`, `survey_request_sent`, `survey_request_dismissed`, `survey_app_registered`, `survey_app_activated`, `survey_app_deactivated`, `survey_placement_created`, `survey_inapp_offered`.
+
 ## Headers
 
-Every response carries `Content-Security-Policy: default-src 'self'` (no inline script or style), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin` and `X-Request-Id`. Signed-in pages also send `Cache-Control: no-store`. HSTS is added in production, and `X-Robots-Tag: noindex, nofollow` everywhere else.
+Every response carries `Content-Security-Policy: default-src 'self'` (no inline script or style; `frame-ancestors 'none'`, except an in-app survey embed, which names only its app's origin), `X-Frame-Options: DENY` (left out only on that embed), `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin` (`no-referrer` on survey links) and `X-Request-Id`. Signed-in pages also send `Cache-Control: no-store`. HSTS is added in production, and `X-Robots-Tag: noindex, nofollow` everywhere else.
 
 ## Environments
 
@@ -85,4 +95,4 @@ Every response carries `Content-Security-Policy: default-src 'self'` (no inline 
 
 ## Secrets
 
-`SECRET_KEY`, `GOOGLE_CLIENT_SECRET`, `CRM_SERVICE_KEY`, `CRM_ASSERTION_PRIVATE_KEY`, `CRM_EVENT_SECRET` and `CRM_EVENT_SECRET_PREVIOUS` come from the host's secret store. None is committed, logged, rendered or audited.
+`SECRET_KEY`, `GOOGLE_CLIENT_SECRET`, `SMTP_PASSWORD`, `CRM_SERVICE_KEY`, `CRM_ASSERTION_PRIVATE_KEY`, `CRM_EVENT_SECRET` and `CRM_EVENT_SECRET_PREVIOUS` come from the host's secret store. None is committed, logged, rendered or audited.

@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% import "_surveys.html" as sv with context %}
+{% block title %}Send {{ s.name }}{% endblock %}
+{% block content %}
+<p class="small"><a href="/surveys/{{ s._id }}">← {{ s.name }}</a></p>
+<div class="page-head">
+  <div><h1>Send “{{ s.name }}”</h1>
+    <p class="muted">Version {{ v.version }} · {{ sv.anon(v.anonymity) }} · invitations expire after {{ v.expires_after_days }} days{% if v.reminder_days %}, reminders after {{ v.reminder_days | join(', ') }} days{% endif %}.</p></div>
+</div>
+<div class="grid g2">
+<div class="card">
+  <h2>Email invitations</h2>
+  {% if not sender.external %}<p class="small muted">No email provider is approved: invitations go to the CSP's email outbox and nothing leaves the CSP.</p>{% endif %}
+  {% if accounts %}
+  <form method="post" action="/surveys/{{ s._id }}/send/email" class="stack">{{ csrf_input() }}
+    <div class="field"><label for="se-acc">Accounts (hold Ctrl or ⌘ to choose several; up to 200)</label>
+      <select id="se-acc" name="account_ids" multiple size="10" required>{% for a in accounts %}<option value="{{ a.id }}"{{ ' selected' if a.id == account }}>{{ a.name }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="se-aud">Send to</label><select id="se-aud" name="audience">{% for k, l in audiences %}<option value="{{ k }}">{{ l }}</option>{% endfor %}</select></div>
+    <p class="small muted">Skipped automatically: contacts with no email address, contacts who already have an open invitation to this survey, and anyone invited to a survey in the last {{ survey_settings.quiet_days }} days.</p>
+    <button class="btn" type="submit">Queue invitations</button>
+  </form>
+  {% else %}<p class="empty">There are no customer accounts you can survey.</p>{% endif %}
+</div>
+<div class="card">
+  <h2>A shareable link</h2>
+  <p class="small muted">A secure link to paste into your own email, a meeting chat or a document. It is shown once; the CSP keeps only a fingerprint of it.</p>
+  <form method="get" action="/surveys/{{ s._id }}/send" class="inline">
+    <div class="field"><label for="sl-pick">Account for the link</label><select id="sl-pick" name="account"><option value="">Choose…</option>{% for a in accounts %}<option value="{{ a.id }}"{{ ' selected' if a.id == account }}>{{ a.name }}</option>{% endfor %}</select></div>
+    <button class="btn small secondary" type="submit">Choose</button>
+  </form>
+  <form method="post" action="/surveys/{{ s._id }}/send/link" class="stack">{{ csrf_input() }}
+    <input type="hidden" name="account_id" value="{{ account }}">
+    <fieldset><legend>Who the link is for</legend>
+      <div class="field check"><input id="la-contact" type="radio" name="audience" value="contact"{{ ' disabled' if not contacts }}><label for="la-contact">One contact (one response; attributed to them{{ ' unless the survey hides the person' }})</label></div>
+      {% if contacts %}<div class="field"><label for="la-c">Contact</label><select id="la-c" name="contact_id">{% for c in contacts %}<option value="{{ c.id }}">{{ c.first_name }} {{ c.last_name }}{% if c.role %} · {{ c.role }}{% endif %}</option>{% endfor %}</select></div>{% endif %}
+      <div class="field check"><input id="la-account" type="radio" name="audience" value="account"{{ ' checked' if account }}{{ ' disabled' if not account }}><label for="la-account">Anyone at the account (several responses, attributed to the account only)</label></div>
+      {% if can_open %}<div class="field check"><input id="la-open" type="radio" name="audience" value="open"{{ ' checked' if not account }}><label for="la-open">Anyone (fully anonymous; counts only in survey-wide results)</label></div>{% endif %}
+    </fieldset>
+    <div class="form-grid">
+      <div class="field"><label for="la-exp">Expires in (days, 1 to 90)</label><input id="la-exp" name="expires_in_days" type="number" min="1" max="90" value="{{ v.expires_after_days }}"></div>
+      <div class="field"><label for="la-max">Response limit (account and open links)</label><input id="la-max" name="max_responses" type="number" min="1" max="5000" placeholder="{{ survey_settings.max_account_link_responses }}"></div>
+    </div>
+    <button class="btn secondary" type="submit"{{ ' disabled' if not account and not can_open }}>Create link</button>
+    {% if not account and not can_open %}<p class="small muted">Choose an account first.</p>{% endif %}
+  </form>
+</div>
+</div>
+{% endblock %}

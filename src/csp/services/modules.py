@@ -41,7 +41,7 @@ MODULES: tuple[Module, ...] = (
     Module("automation", "Automation", "/automation", "automation", 8,
            "Rules, schedules and the durable job queue.", empty=False),
     Module("surveys", "Surveys", "/surveys", "survey_response", 9,
-           "NPS and CSAT surveys, distribution and responses."),
+           "NPS, CSAT and CES surveys, distribution and responses.", empty=False),
     Module("reports", "Reports", "/reports", "revenue", 10,
            "Saved reports and exports across the portfolio."),
 )

@@ -228,6 +228,13 @@ async def account_detail(request: Request, account_id: str, tab: str = "overview
         ctx["pb_denied"] = not can(user, "playbook_execution")
         if not ctx["pb_denied"]:
             ctx.update(playbook_routes.playbooks_tab(db, user, grant, account))
+    elif tab == "surveys":  # guide Phase 9
+        from . import survey_routes
+        ctx["sv_denied"] = not can(user, "survey_response")
+        if ctx["sv_denied"]:
+            audit(db, user, "permission_denied", "survey_response", account_id, detail={"action": "read"})
+        else:
+            ctx.update(survey_routes.surveys_tab(db, user, grant, account))
     elif tab == "success-plans":
         from . import playbook_routes
         ctx["plan_denied"] = not can(user, "success_plan")

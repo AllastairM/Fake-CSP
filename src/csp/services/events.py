@@ -31,8 +31,8 @@ TRIGGERS: dict[str, tuple[str, str, bool]] = {
     "playbook.completed": ("Playbook completed", "CSP playbooks", True),
     "csql.created": ("CSQL created", "CSP expansion", True),
     "csql.updated": ("CSQL updated", "CSP expansion", True),
-    "survey.completed": ("Survey completed", "CSP surveys (guide Phase 9)", False),
-    "survey.negative": ("Negative survey response", "CSP surveys (guide Phase 9)", False),
+    "survey.completed": ("Survey completed", "CSP surveys (attributed responses)", True),
+    "survey.negative": ("Negative survey response", "CSP surveys (attributed responses)", True),
 }
 USAGE_DECLINE_PCT = -10  # usage trend at or below this is a decline
 LEASE = timedelta(minutes=5)

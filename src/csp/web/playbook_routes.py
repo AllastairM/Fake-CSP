@@ -31,9 +31,11 @@ def _people(db) -> list[dict]:
 
 
 def _selectors(db) -> dict:
+    from ..services import survey_sends, surveys
     return {"owner": [(k, workflow.SELECTORS[k]) for k in workflow.OWNER_SELECTORS],
             "recipients": list(workflow.SELECTORS.items()),
-            "people": [(f"user:{p['_id']}", p["name"]) for p in _people(db)]}
+            "people": [(f"user:{p['_id']}", p["name"]) for p in _people(db)],
+            "surveys": surveys.sendable(db), "audiences": survey_sends.audience_options(db)}
 
 
 # ---- the Playbooks module ---------------------------------------------------------------------------

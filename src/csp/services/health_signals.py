@@ -6,8 +6,9 @@ this list in the model editor. Values come from the CSP's synced copy of CRM dat
 integration user, never shown raw) and from CSP-owned records. Each input carries `as_of`, so
 the engine can treat old data as stale, and its source record, so a score can be traced.
 
-Inputs with no source yet (NPS, CSAT and CES surveys arrive in guide Phase 9, AI sentiment in
-Phase 6) are not offered; models gain them when those phases add them.
+Survey inputs (guide Phase 9) read the last 180 days of responses attributed to the account: fully anonymous
+responses have no account and never count. They are offered in the model editor; the starter model does not use
+them, so adding them is a new model version that CS Ops publish.
 """
 from __future__ import annotations
 
@@ -42,6 +43,14 @@ SIGNALS: dict[str, Signal] = {s.key: s for s in [
                 "No data until a relationship role is recorded."),
     # Customer sentiment
     Signal("support_csat_90d", "Support CSAT (90 days)", "sentiment", "number", "of 5", object="support_summary"),
+    Signal("survey_nps_180d", "Survey NPS (180 days)", "sentiment", "number", "",
+           help="NPS from this account's survey responses in the last 180 days, -100 to 100. No data without responses."),
+    Signal("survey_csat_180d", "Survey CSAT, % satisfied (180 days)", "sentiment", "number", "%",
+           help="Share of CSAT responses scoring 4 or 5 in the last 180 days."),
+    Signal("survey_ces_180d", "Survey CES (180 days)", "sentiment", "number", "of 7",
+           help="Average customer effort rating in the last 180 days; higher is easier."),
+    Signal("survey_detractors_90d", "NPS detractors (90 days)", "sentiment", "number", "responses",
+           help="NPS responses scoring 0 to 6 in the last 90 days."),
     Signal("weak_relationships", "Key contacts with a weak relationship", "sentiment", "number", "contacts",
            help="Contacts with a CSP relationship role whose relationship is marked weak. "
                 "No data until a relationship role is recorded."),
@@ -118,6 +127,14 @@ def collect(db: Database, account_doc: dict, now: datetime) -> dict[str, Input]:
                                         if rels else None, now, "csp:contact_relationships")
     out["weak_relationships"] = Input(sum(1 for r in rels if r.get("relationship_status") == "weak")
                                       if rels else None, now, "csp:contact_relationships")
+
+    from .survey_analytics import account_scores
+    sc = account_scores(db, aid, now)
+    s_as_of = sc["as_of"] or now
+    out["survey_nps_180d"] = Input(sc["nps"], s_as_of, "csp:survey_responses")
+    out["survey_csat_180d"] = Input(sc["csat"], s_as_of, "csp:survey_responses")
+    out["survey_ces_180d"] = Input(sc["ces"], s_as_of, "csp:survey_responses")
+    out["survey_detractors_90d"] = Input(sc["detractors_90d"], s_as_of, "csp:survey_responses")
 
     support = _one(db, "support_summary", aid)
     if support:

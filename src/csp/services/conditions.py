@@ -63,12 +63,19 @@ _FIELDS = (
     Field("usage.feature_adoption_pct", "Usage: feature adoption (%)", "number",
           lambda c: _rec(c, "usage", "feature_adoption_pct")),
     Field("plan.status", "Success plan: status", "text", lambda c: _rec(c, "plan", "status")),
+    Field("survey.responded", "Survey: responded", "choice", lambda c: _rec(c, "survey", "responded"), ("Yes", "No")),
+    Field("survey.score", "Survey: score (NPS 0-10, CSAT 1-5, CES 1-7)", "number", lambda c: _rec(c, "survey", "score")),
+    Field("survey.category", "Survey: response category", "choice", lambda c: _rec(c, "survey", "category"),
+          ("Promoter", "Passive", "Detractor", "Satisfied", "Neutral", "Dissatisfied", "Easy", "Difficult")),
+    Field("survey.negative", "Survey: negative response", "choice", lambda c: _rec(c, "survey", "negative"),
+          ("Yes", "No")),
     Field("event.type", "Event: type", "text", lambda c: _rec(c, "event", "type")),
     Field("event.status", "Event: new status", "text", lambda c: _rec(c, "event", "status")),
     Field("event.previous_status", "Event: previous status", "text", lambda c: _rec(c, "event", "previous_status")),
     Field("event.score", "Event: score", "number", lambda c: _rec(c, "event", "score")),
     Field("event.kind", "Event: kind", "text", lambda c: _rec(c, "event", "kind")),
     Field("event.template_id", "Event: playbook template", "text", lambda c: _rec(c, "event", "template_id")),
+    Field("event.survey", "Event: survey name", "text", lambda c: _rec(c, "event", "survey")),
 )
 FIELDS: dict[str, Field] = {f.key: f for f in _FIELDS}
 
@@ -236,8 +243,11 @@ def from_form(form: dict, prefix: str = "c") -> dict:
 
 # ---- context ------------------------------------------------------------------------------------
 
-def context(db: Database, account_id: str | None, event: dict | None = None, today: date | None = None) -> dict:
-    """What conditions can read about one account, from the CSP's own cache and records."""
+def context(db: Database, account_id: str | None, event: dict | None = None, today: date | None = None,
+            execution_id: str | None = None) -> dict:
+    """What conditions can read about one account, from the CSP's own cache and records. ``survey`` is the latest
+    response to a survey this playbook run sent (``execution_id``), else the account's latest attributed response
+    in the last 90 days."""
     today = today or date.today()
     ctx: dict = {"event": {k: v for k, v in (event or {}).items() if not k.startswith("_")}}
     if not account_id:
@@ -264,7 +274,28 @@ def context(db: Database, account_id: str | None, event: dict | None = None, tod
     ctx["usage"] = usage.get("record") or {}
     plan = db.success_plans.find_one({"account_id": account_id}) or {}
     ctx["plan"] = {"status": plan.get("status")}
+    ctx["survey"] = _survey(db, account_id, execution_id)
     return ctx
+
+
+def _survey(db: Database, account_id: str, execution_id: str | None) -> dict:
+    from datetime import timedelta
+
+    from ..db import utcnow
+    if execution_id and db.survey_distributions.find_one({"source.execution_id": execution_id}, {"_id": 1}):
+        r = db.survey_responses.find_one({"execution_id": execution_id}, sort=[("submitted_at", -1)])
+        # a fully anonymous response is not linked to the run; its invitation still says it was answered
+        answered = r is not None or db.survey_distributions.find_one(
+            {"source.execution_id": execution_id, "responded": True}, {"_id": 1}) is not None
+        return _survey_fields(r, answered)
+    r = db.survey_responses.find_one({"account_id": account_id, "submitted_at": {"$gte": utcnow() - timedelta(days=90)}},
+                                     sort=[("submitted_at", -1)])
+    return _survey_fields(r, responded=r is not None)
+
+
+def _survey_fields(r: dict | None, responded: bool) -> dict:
+    return {"responded": "Yes" if responded else "No", "score": (r or {}).get("score"),
+            "category": (r or {}).get("category"), "negative": None if r is None else ("Yes" if r.get("negative") else "No")}
 
 
 def as_text(value) -> str:

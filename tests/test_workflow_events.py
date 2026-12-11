@@ -76,7 +76,8 @@ def test_context_reads_the_csp_cache(app_factory, db):
     app_factory()
     ctx = conditions.context(db, ACC, {"type": "x"}, date(2026, 12, 11))
     assert ctx["account"]["display_name"] and ctx["event"]["type"] == "x"
-    assert set(ctx) == {"event", "account", "health", "renewal", "usage", "plan"}
+    assert set(ctx) == {"event", "account", "health", "renewal", "usage", "plan", "survey"}
+    assert ctx["survey"]["responded"] == "No"  # no survey responses in the seed (Phase 9)
 
 
 # ---- producers --------------------------------------------------------------------------------

@@ -1,0 +1,46 @@
+{# Guide Phase 9: survey page pieces. No inline styles. #}
+{% macro tabs(view, can_edit, pending=0) -%}
+<nav class="tabs" aria-label="Survey sections">
+  {% for key, label in [('surveys', 'Surveys'), ('results', 'Results'), ('sends', 'Sends'), ('inapp', 'In-app'), ('outbox', 'Email outbox'), ('requests', 'Earlier requests'), ('settings', 'Settings')] %}
+  {% if key == 'results' or (key in ('surveys', 'sends', 'inapp') and can('survey_template')) or can_edit %}
+  {% set href = '/surveys/results' if key == 'results' else '/surveys?view=' ~ key %}
+  <a href="{{ href }}" class="{{ 'active' if view == key }}"{% if view == key %} aria-current="page"{% endif %}>{{ label }}{% if key == 'requests' and pending %} <span class="badge warn">{{ pending }}</span>{% endif %}</a>
+  {% endif %}
+  {% endfor %}
+</nav>
+{%- endmacro %}
+
+{% macro status(s) -%}
+{%- set kind = {'published': 'good', 'draft': 'warn', 'archived': '', 'pending': 'info', 'sent': 'info', 'delivered': 'info',
+                'opened': 'info', 'responded': 'good', 'expired': '', 'cancelled': '', 'failed': 'bad', 'bounced': 'bad',
+                'dismissed': '', 'queued': 'info', 'skipped': ''}.get(s, '') -%}
+{%- set icon = {'good': '✓', 'warn': '!', 'bad': '✕', 'info': '•'}.get(kind, '·') -%}
+<span class="badge {{ kind }}"><span aria-hidden="true">{{ icon }}</span> {{ (s or '—') | replace('_', ' ') | capitalize }}</span>
+{%- endmacro %}
+
+{% macro category(c, negative=False) -%}
+{%- if c -%}
+{%- set kind = 'good' if c in ('Promoter', 'Satisfied', 'Easy') else ('bad' if c in ('Detractor', 'Dissatisfied', 'Difficult') else '') -%}
+<span class="badge {{ kind }}"><span aria-hidden="true">{{ {'good': '▲', 'bad': '▼'}.get(kind, '■') }}</span> {{ c }}</span>
+{%- elif negative -%}<span class="badge bad"><span aria-hidden="true">▼</span> Negative comment</span>
+{%- else -%}<span class="muted">—</span>{%- endif -%}
+{%- endmacro %}
+
+{% macro anon(level) -%}
+{%- if level == 'anonymous' -%}<span class="badge dark">Fully anonymous</span>
+{%- elif level == 'hide_person' -%}<span class="badge info">Person hidden</span>
+{%- else -%}<span class="badge">Named</span>{%- endif -%}
+{%- endmacro %}
+
+{# Horizontal bars for answer counts: widths are SVG attributes, never style. #}
+{% macro bars(counts, label) -%}
+{% set total = counts | map(attribute=1) | sum %}
+<table class="rules-table">
+  <caption class="sr-only">{{ label }}</caption>
+  <thead><tr><th scope="col">Answer</th><th scope="col" class="num">Responses</th><th scope="col">Share</th></tr></thead>
+  <tbody>{% for name, n in counts %}{% set pct = (100 * n / total) | round(0) | int if total else 0 %}
+  <tr><th scope="row">{{ name }}</th><td class="num">{{ n }}</td>
+    <td><span class="hbar"><svg class="track" viewBox="0 0 100 10" width="160" height="10" aria-hidden="true" focusable="false"><rect x="0" y="0" width="100" height="10" rx="3" class="track"/><rect x="0" y="0" width="{{ pct }}" height="10" rx="3" class="fill"/></svg> <span class="small">{{ pct }}%</span></span></td></tr>
+  {% endfor %}</tbody>
+</table>
+{%- endmacro %}

@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+{% import "_surveys.html" as sv with context %}
+{% block title %}Survey results{% endblock %}
+{% macro metric_cells(metrics) -%}
+{% for k in ['nps', 'csat', 'ces'] %}<td class="num">{% if metrics.get(k) %}{{ metrics[k].display }} <span class="small muted">({{ metrics[k].n }})</span>{% else %}<span class="muted">—</span>{% endif %}</td>{% endfor %}
+{%- endmacro %}
+{% macro group_table(rows, label, link=None) -%}
+{% if rows %}
+<div class="table-wrap"><table>
+  <thead><tr><th scope="col">{{ label }}</th><th scope="col" class="num">Responses</th><th scope="col" class="num">NPS</th><th scope="col" class="num">CSAT</th><th scope="col" class="num">CES</th><th scope="col" class="num">Negative</th><th scope="col">Latest</th></tr></thead>
+  <tbody>{% for g in rows[:30] %}<tr>
+    <th scope="row">{% if link %}<a href="{{ link }}{{ g.key }}?tab=surveys">{{ g.label }}</a>{% else %}{{ g.label }}{% endif %}</th>
+    <td class="num">{{ g.n }}</td>{{ metric_cells(g.metrics) }}<td class="num">{{ g.negative }}</td><td class="small nowrap">{{ fdate(g.last) }}</td></tr>{% endfor %}</tbody>
+</table></div>
+{% if rows | length > 30 %}<p class="small muted">Showing the 30 with the most responses of {{ rows | length }}.</p>{% endif %}
+{% else %}<p class="empty">No responses attributed to an account.</p>{% endif %}
+{%- endmacro %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Survey results{% if survey %}: {{ survey.name }}{% endif %}</h1>
+    <p class="muted">Responses you can see: account-attributed responses follow your account access; fully anonymous responses are counted survey-wide only.</p></div>
+</div>
+{{ sv.tabs('results', can('survey_template', 'write')) }}
+<form class="filters" method="get" action="/surveys/results" aria-label="Filter results">
+  <div class="field"><label for="f-s">Survey</label><select id="f-s" name="survey"><option value="">All surveys</option>{% for x in all_surveys %}<option value="{{ x._id }}"{{ ' selected' if survey and survey._id == x._id }}>{{ x.name }}</option>{% endfor %}</select></div>
+  <div class="field"><label for="f-start">From</label><input id="f-start" type="date" name="start" value="{{ start }}"></div>
+  <div class="field"><label for="f-end">To</label><input id="f-end" type="date" name="end" value="{{ end }}"></div>
+  <div class="field"><label for="f-seg">Segment by</label><select id="f-seg" name="segment">{% for k, l in segment_fields.items() %}<option value="{{ k }}"{{ ' selected' if segment == k }}>{{ l }}</option>{% endfor %}</select></div>
+  <button class="btn secondary" type="submit">Apply</button>
+</form>
+
+<div class="grid g4 score-tiles">
+  {% for h in ov.headline %}
+  <div class="stat"><div class="label">{{ h.label }}</div><div class="value">{{ h.display }}</div>
+    <div class="sub">{{ h.n }} response{{ 's' if h.n != 1 }}{% if h.counts %} · {% for k, c in h.counts.items() %}{{ c }} {{ k | lower }}{{ ', ' if not loop.last }}{% endfor %}{% endif %}</div></div>
+  {% endfor %}
+  <div class="stat"><div class="label">Response rate</div><div class="value">{{ ov.rate.rate | pct if ov.rate.rate is not none else '—' }}</div>
+    <div class="sub">{{ ov.rate.responded }} of {{ ov.rate.invited }} personal invitations</div></div>
+  <div class="stat"><div class="label">Responses</div><div class="value">{{ ov.n }}</div>
+    <div class="sub">{{ ov.negative }} negative · {{ ov.anonymous }} fully anonymous · {{ ov.link_responses }} by shared link</div></div>
+</div>
+{% if not ov.headline %}<p class="empty">No scored responses in this period.</p>{% endif %}
+
+<div class="card">
+  <h2>Trend by month</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Month</th><th scope="col" class="num">Responses</th><th scope="col" class="num">NPS</th><th scope="col" class="num">CSAT</th><th scope="col" class="num">CES</th></tr></thead>
+    <tbody>{% for t in ov.trend %}<tr><th scope="row">{{ t.month }}</th><td class="num">{{ t.n }}</td>{{ metric_cells(t.metrics) }}</tr>{% endfor %}</tbody>
+  </table></div>
+  <p class="source">Last 12 months, by the month a response was received. Figures with few responses move a lot; the count is shown beside each.</p>
+</div>
+
+<div class="card">
+  <h2>Negative feedback themes</h2>
+  {% if ov.themes.off %}<p class="empty">{{ ov.themes.off }}</p>
+  {% else %}
+  <p class="small muted">{{ ov.themes.negative }} negative response{{ 's' if ov.themes.negative != 1 }}, {{ ov.themes.with_text }} with comments. Topics come from the customer intelligence topic keywords; the analysis runs inside the CSP and never uses who answered.</p>
+  {% if ov.themes.topics %}
+  <ul class="plain">{% for t in ov.themes.topics %}<li><strong>{{ t.label }}</strong> · {{ t.n }}
+    <ul>{% for e in t.examples %}<li class="small">“{{ e.text }}” <a href="/surveys/responses/{{ e.id }}">Response</a></li>{% endfor %}</ul></li>{% endfor %}</ul>
+  {% if ov.themes.other %}<p class="small muted">{{ ov.themes.other }} comment{{ 's' if ov.themes.other != 1 }} matched no topic.</p>{% endif %}
+  {% else %}<p class="empty">No negative comments to analyse.</p>{% endif %}
+  {% endif %}
+</div>
+
+{% if question_rows %}
+<div class="card">
+  <h2>Answers by question</h2>
+  {% for q in question_rows %}
+  <h3>{{ q.text }} <span class="small muted">{{ q.n }} answer{{ 's' if q.n != 1 }}{% if q.average is defined and q.average is not none %} · average {{ q.average }}{% endif %}</span></h3>
+  {% if q.counts %}{{ sv.bars(q.counts, q.text) }}{% elif q.kind == 'text' %}<p class="small muted">Free text: read the comments in each response.</p>{% endif %}
+  {% endfor %}
+</div>
+{% endif %}
+
+<div class="card"><h2>By account</h2>{{ group_table(ov.accounts, 'Account', '/accounts/') }}</div>
+<div class="grid g2">
+  <div class="card"><h2>By segment: {{ segment_fields[segment] }}</h2>{{ group_table(ov.segments, segment_fields[segment]) }}</div>
+  <div class="card"><h2>By product</h2>{{ group_table(ov.products, 'Product') }}
+    <p class="source">A response counts under every product its account had an active subscription to.</p></div>
+</div>
+
+<div class="card">
+  <h2>Recent responses</h2>
+  {% if recent %}
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Received</th><th scope="col">Survey</th><th scope="col">Account</th><th scope="col" class="num">Score</th><th scope="col">Category</th><th scope="col">Attribution</th></tr></thead>
+    <tbody>{% for r in recent %}<tr>
+      <td class="nowrap"><a href="/surveys/responses/{{ r._id }}">{{ fdt(r.submitted_at) if r.anonymity == 'none' else fdate(r.submitted_at) }}</a></td>
+      <td>{{ r.survey_name }}</td>
+      <td>{% if r.account_id %}<a href="/accounts/{{ r.account_id }}?tab=surveys">{{ accounts.get(r.account_id, r.account_id) }}</a>{% else %}<span class="muted">Not recorded</span>{% endif %}</td>
+      <td class="num">{{ r.score if r.score is not none else '—' }}</td><td>{{ sv.category(r.category, r.negative) }}</td><td>{{ sv.anon(r.anonymity) }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% else %}<p class="empty">No responses.</p>{% endif %}
+</div>
+<p class="source">How the figures are worked out: NPS is the percentage of promoters (9 or 10) minus the percentage of detractors (0 to 6), from −100 to +100. CSAT is the percentage of ratings of 4 or 5 out of 5. CES is the average rating from 1 (very difficult) to 7 (very easy). Response rate counts personal invitations (email, in-app and one-contact links) that were delivered, and the share answered.</p>
+{% endblock %}

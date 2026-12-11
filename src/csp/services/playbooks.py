@@ -47,7 +47,7 @@ NODE_TYPES: dict[str, tuple[str, str]] = {
     "notification": ("Notification", "Send an in-app notification."),
     "email": ("Email", "Email CSP users (internal only in this release)."),
     "assignment": ("Assignment", "Change who owns the playbook and, optionally, its open tasks."),
-    "survey": ("Survey", "Ask for a customer survey. Surveys are sent from guide Phase 9."),
+    "survey": ("Survey", "Email a published survey to the account's contacts; optionally wait for a response."),
     "milestone": ("Success plan milestone", "Add a milestone to the account's success plan."),
     "escalation": ("Escalation", "Escalate the account to the CS team manager or CS leaders."),
     "completion": ("Completion", "End the playbook with an outcome."),
@@ -293,7 +293,7 @@ def default_config(kind: str) -> dict:
         "notification": {"recipients": ["execution_owner"], "message": "Playbook update"},
         "email": {"recipients": ["execution_owner"], "subject": "Playbook update", "body": ""},
         "assignment": {"owner": "account_csm", "reassign_open_tasks": True},
-        "survey": {"survey": "Customer feedback", "note": ""},
+        "survey": {"survey_id": None, "audience": "primary", "wait_days": 0, "note": ""},
         "milestone": {"title": "New milestone", "due_in_days": 30},
         "escalation": {"to": ["team_manager"], "reason": "Needs management attention"},
         "completion": {"outcome": "Completed"},
@@ -366,7 +366,12 @@ def config_from_form(db: Database, node: dict, form: dict) -> dict:
         return {"owner": workflow.check_selector(db, form.get("owner"), owner_only=not str(form.get("owner", "")).startswith("user:")),
                 "reassign_open_tasks": form.get("reassign_open_tasks") in ("1", "on", "true", True)}
     if t == "survey":
-        return {"survey": workflow.clean_text(form.get("survey"), "survey name", 80, required=True),
+        from . import survey_sends, surveys
+        s = surveys.current(db, form.get("survey_id") or "")
+        if s is None:
+            raise Invalid("Choose a published survey.")
+        return {"survey_id": s["survey_id"], "survey": s["name"], "audience": survey_sends.check_rule(db, form.get("audience")),
+                "wait_days": num("wait_days", 0, 60, "Wait for a response (days)"),
                 "note": workflow.clean_text(form.get("note"), "note", 300) or ""}
     if t == "milestone":
         return {"title": workflow.clean_text(form.get("title"), "milestone", 120, required=True),
@@ -419,6 +424,8 @@ def problems(graph: dict) -> list[str]:
         cfg = n.get("config") or {}
         if n["type"] == "task" and not cfg.get("title"):
             out.append(f"{name} needs a task title.")
+        if n["type"] == "survey" and not (cfg.get("survey_id") or cfg.get("survey")):
+            out.append(f"{name} needs a survey.")
         if n["type"] == "wait" and not (cfg.get("days") or cfg.get("hours")):
             out.append(f"{name} needs a duration.")
         if n["type"] in ("notification", "email", "escalation") and not (cfg.get("recipients") or cfg.get("to")):
@@ -635,7 +642,9 @@ def describe(db: Database, node: dict) -> str:
     if t == "assignment":
         return f"Owner becomes {workflow.selector_label(db, c.get('owner'))}"
     if t == "survey":
-        return f"Request “{c.get('survey')}” (sent from guide Phase 9)"
+        from .survey_sends import rule_label
+        wait = f", wait up to {c['wait_days']} days for a response" if c.get("wait_days") else ""
+        return f"Email “{c.get('survey') or 'no survey chosen'}” to {rule_label(c.get('audience') or 'primary').lower()}{wait}"
     if t == "milestone":
         return f"{c.get('title')}, due in {c.get('due_in_days')} days"
     if t == "escalation":

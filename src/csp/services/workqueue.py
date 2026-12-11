@@ -107,7 +107,7 @@ def _finish(db: Database, item: dict, worker: str, update: dict) -> bool:
 def load_handlers() -> None:
     """Import every module that registers a handler, so a fresh process (say, after a restart) can run any
     work it finds queued."""
-    from . import automations, executions, workflow  # noqa: F401
+    from . import automations, executions, survey_sends, workflow  # noqa: F401
 
 
 def run_one(db: Database, item: dict, worker: str, now_fn=utcnow) -> str:

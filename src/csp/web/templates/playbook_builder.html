@@ -81,9 +81,12 @@
         <div class="field"><label for="owner">New playbook owner</label>{{ pb.selector('owner', c.owner, sel) }}</div>
         <div class="field check"><input id="n-rot" type="checkbox" name="reassign_open_tasks" value="1"{{ ' checked' if c.reassign_open_tasks }}><label for="n-rot">Also move the playbook's open tasks</label></div>
       {% elif selected.type == 'survey' %}
-        <div class="field"><label for="n-survey">Survey</label><input id="n-survey" name="survey" value="{{ c.survey }}" maxlength="80" required></div>
+        {% set cur = c.survey_id or ((sel.surveys | selectattr('name', 'equalto', c.survey) | map(attribute='_id') | first) if c.survey else '') %}
+        <div class="field"><label for="n-survey">Survey</label><select id="n-survey" name="survey_id" required><option value="">Choose a published survey</option>{% for s in sel.surveys %}<option value="{{ s._id }}"{{ ' selected' if s._id == cur }}>{{ s.name }}</option>{% endfor %}</select></div>
+        <div class="form-grid"><div class="field"><label for="n-aud">Send to</label><select id="n-aud" name="audience">{% for k, l in sel.audiences %}<option value="{{ k }}"{{ ' selected' if (c.audience or 'primary') == k }}>{{ l }}</option>{% endfor %}</select></div>
+        <div class="field"><label for="n-wait">Wait for a response (days, 0 = don't wait)</label><input id="n-wait" name="wait_days" type="number" min="0" max="60" value="{{ c.wait_days or 0 }}"></div></div>
         <div class="field"><label for="n-note">Note</label><input id="n-note" name="note" value="{{ c.note }}" maxlength="300"></div>
-        <p class="small muted">Records a survey request. Surveys are sent from guide Phase 9.</p>
+        <p class="small muted">Emails the survey once per run. A following condition can check <em>Survey: responded</em>, <em>score</em> or <em>category</em>. Contacts invited in the quiet period are skipped.</p>
       {% elif selected.type == 'milestone' %}
         <div class="field"><label for="n-mtitle">Milestone</label><input id="n-mtitle" name="title" value="{{ c.title }}" maxlength="120" required></div>
         <div class="field"><label for="n-mdue">Target in (days)</label><input id="n-mdue" name="due_in_days" type="number" min="0" max="730" value="{{ c.due_in_days }}" required></div>
