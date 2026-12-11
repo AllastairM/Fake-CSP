@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% from "_macros.html" import health, restricted, placeholder, freshness, not_allowed, person, csrf_input with context %}
 {% import "_intel.html" as ix %}
+{% import "_revenue.html" as rv with context %}
 {% block title %}{{ account.display_name }}{% endblock %}
 {% block content %}
 {% set tree = tree %}
@@ -264,7 +265,88 @@
   </table></div>
   {% else %}<p class="empty">No ARR movements synced for this account.</p>{% endif %}
 </div>
-{{ placeholder('Renewal risk and expansion', 7, 'Renewal risk assessments, expansion opportunities and CSQLs, owned by the CSP.') }}
+{# guide Phase 7: revenue figures, renewal assessments, expansion signals and CSQLs #}
+{% if rev_figures %}
+<div class="card">
+  <h2>ARR and retention</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Period</th><th scope="col">State</th><th scope="col" class="num">Starting</th><th scope="col" class="num">New</th><th scope="col" class="num">Expansion</th><th scope="col" class="num">Contraction</th><th scope="col" class="num">Churn</th><th scope="col" class="num">Ending</th></tr></thead>
+    <tbody>{% for kind in ('quarter', 'year') %}{% set s = rev_figures[kind] %}{% if s %}<tr>
+      <td>{{ s.label }}{% if s.in_progress %} <span class="small muted">to date</span>{% endif %}</td><td>{{ rv.period_state(s) }}</td>
+      <td class="num">{{ s.starting_arr | money }}</td><td class="num">{{ s.new_arr | money }}</td><td class="num">{{ s.expansion_arr | money }}</td>
+      <td class="num">{{ (-s.contraction_arr) | money }}</td><td class="num">{{ (-s.churn_arr) | money }}</td><td class="num">{{ s.ending_arr | money }}</td></tr>{% endif %}{% endfor %}</tbody>
+  </table></div>
+  {% if rev_figures.adjustments %}<p class="source stale"><span aria-hidden="true">!</span> Late CRM corrections to closed periods: {% for a in rev_figures.adjustments %}{{ a.original_period }} {{ a.type }} {{ rv.signed(a.arr_usd) }} (carried into {{ a.applied_period }}){{ ', ' if not loop.last }}{% endfor %}.</p>{% endif %}
+  <p class="source">From the CRM's ARR movements. <a href="/revenue">Revenue reporting</a> explains the rules.</p>
+</div>
+{% endif %}
+
+<div class="card" id="assessments">
+  <h2>Renewal assessments</h2>
+  {% if assessments is none %}<p class="empty">Renewal assessments are not available to your role, or the CRM does not let you see this account's renewals.</p>
+  {% elif not assessments %}<p class="empty">No CRM renewals on this account.</p>
+  {% else %}
+  {% for r in assessments %}{% set a = r.assessment %}
+  <section class="renewal-card" id="ren-{{ r.id }}">
+    <h3>Renewal {{ fdate(r.renewal.renewal_date) }} {{ rv.risk((a or {}).get('risk')) }}</h3>
+    <p class="small">{{ ix.fact_label() }} CRM: {{ r.renewal.outcome }}{% if r.renewal.forecast_confidence %} · forecast confidence {{ r.renewal.forecast_confidence }}{% endif %} · current ARR {% call restricted(r.renewal, 'current_arr_usd') %}{{ r.renewal.current_arr_usd | money }}{% endcall %} · expected {% call restricted(r.renewal, 'expected_arr_usd') %}{{ r.renewal.expected_arr_usd | money }}{% endcall %}{% if r.open %} · {{ r.window }}{% if r.days is not none and r.days >= 0 %} ({{ r.days }} days){% endif %}{% endif %}</p>
+    {% if a %}
+    <dl class="kv">
+      <dt>Risk</dt><dd>{{ rv.risk(a.risk) }} · {{ a.confidence }}% confident · sentiment {{ a.sentiment }}</dd>
+      <dt>Strategy</dt><dd>{{ a.strategy or '—' }}</dd>
+      <dt>Next action</dt><dd>{{ a.next_action }}</dd>
+      <dt>Owner</dt><dd>{{ r.owner_name or a.owner_id }} · review {{ fdate(a.review_date) }}{% if r.review_overdue %} <span class="bad-text">(overdue)</span>{% endif %}</dd>
+      {% if a.notes %}<dt>Notes</dt><dd>{{ a.notes }}</dd>{% endif %}
+      <dt>Version</dt><dd class="small">{{ a.version }} · {{ fdt(a.updated_at) }} by {{ person(names, a.updated_by) }}</dd>
+    </dl>
+    {% endif %}
+    {% if r.suggestion %}<p class="small"><strong>Suggested risk: {{ r.suggestion.risk }}</strong> (rules; a suggestion only){% for why in r.suggestion.reasons %} · {% if why.label == 'ai_interpretation' %}{{ ix.ai_label() }} {% endif %}{{ why.text }} <span class="muted">({{ why.source }})</span>{% else %} · no risk factors found{% endfor %}</p>{% endif %}
+    {% if not r.open %}<p class="small muted">The CRM has closed this renewal ({{ r.renewal.outcome }}), so the assessment is read-only.</p>
+    {% elif can_assess %}
+    <details class="fb"{% if not a and r.days is not none and r.days <= 90 %} open{% endif %}><summary>{{ 'Update the assessment' if a else 'Assess this renewal' }}</summary>
+      <form method="post" action="/accounts/{{ account.id }}/renewals/{{ r.id }}/assessment" class="stack wide">{{ csrf_input() }}
+        <input type="hidden" name="version" value="{{ (a or {}).get('version', 0) }}">
+        <div class="grid g3">
+          <label>Risk<select name="risk" required>{% for k in risks %}<option value="{{ k }}"{% if (a or {}).get('risk', r.suggestion.risk) == k %} selected{% endif %}>{{ k | capitalize }}</option>{% endfor %}</select></label>
+          <label>Confidence, % (0 to 100)<input type="number" name="confidence" min="0" max="100" required value="{{ (a or {}).get('confidence', 70) }}"></label>
+          <label>Customer sentiment<select name="sentiment" required>{% for k in sentiments %}<option value="{{ k }}"{% if (a or {}).get('sentiment', 'neutral') == k %} selected{% endif %}>{{ k | capitalize }}</option>{% endfor %}</select></label>
+          <label>Owner<select name="owner_id" required>{% for o in assess_owners %}<option value="{{ o._id }}"{% if (a or {}).get('owner_id', (assignment or {}).get('primary_csm_id')) == o._id %} selected{% endif %}>{{ o.name }}</option>{% endfor %}</select></label>
+          <label>Review date<input type="date" name="review_date" required value="{{ (a or {}).get('review_date', '') }}"></label>
+        </div>
+        <label>Strategy<textarea name="strategy" maxlength="2000" rows="2" class="full-width">{{ (a or {}).get('strategy') or '' }}</textarea></label>
+        <label>Next action<input name="next_action" maxlength="500" required class="full-width" value="{{ (a or {}).get('next_action') or '' }}"></label>
+        <label>Notes (no patient or personal details)<textarea name="notes" maxlength="4000" rows="2" class="full-width">{{ (a or {}).get('notes') or '' }}</textarea></label>
+        <button class="btn secondary small" type="submit">Save assessment</button>
+      </form></details>
+    {% endif %}
+  </section>
+  {% endfor %}
+  {% endif %}
+</div>
+
+<div class="card" id="expansion">
+  <h2>Expansion and CSQLs</h2>
+  {% if csqls is none %}<p class="empty">CSQLs are not available to your role.</p>
+  {% else %}
+  {% set fresh = signals | selectattr('state', 'equalto', 'new') | list %}
+  {% if fresh %}
+  <h3>Signals</h3>
+  <ul class="plain">{% for s in fresh %}<li>{% if s.label == 'ai_interpretation' %}{{ ix.ai_label() }}{% else %}{{ ix.fact_label() }}{% endif %} {{ s.text }} <span class="small muted">({{ s.source }})</span>
+    {% if can_csql and eligible_csql %}<a class="btn secondary small" href="/accounts/{{ account.id }}/csqls/new?signal={{ s.key | urlencode }}">Start a CSQL</a>
+    <details class="fb"><summary>Dismiss</summary><form method="post" action="/accounts/{{ account.id }}/signals/dismiss" class="stack">{{ csrf_input() }}<input type="hidden" name="key" value="{{ s.key }}"><label class="small">Why (optional)<input name="reason" maxlength="300"></label><button class="btn secondary small" type="submit">Dismiss signal</button></form></details>{% endif %}</li>{% endfor %}</ul>
+  {% endif %}
+  {% if csqls %}
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">CSQL</th><th scope="col">Type</th><th scope="col" class="num">Estimated ARR</th><th scope="col">Status</th><th scope="col">CRM stage</th></tr></thead>
+    <tbody>{% for q in csqls %}<tr><td><a href="/accounts/{{ account.id }}/csqls/{{ q._id }}">{{ q.name }}</a></td><td>{{ csql_types[q.type] }}</td>
+      <td class="num">{% if q.redacted %}<span class="restricted">Hidden by CRM</span>{% else %}{{ q.estimated_arr_usd | money }}{% endif %}</td>
+      <td>{{ rv.csql_status(q.status) }}</td><td class="small">{{ (q.crm or {}).get('stage') or '—' }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% elif not fresh %}<p class="empty">No expansion signals or CSQLs on this account.</p>{% endif %}
+  {% if can_csql and eligible_csql %}<p><a class="btn secondary" href="/accounts/{{ account.id }}/csqls/new">New CSQL</a></p>
+  {% elif can_csql %}<p class="small muted">CSQLs can be raised on active customer accounts only.</p>{% endif %}
+  {% endif %}
+</div>
 
 {% elif tab == 'timeline' %}
 <div class="card">

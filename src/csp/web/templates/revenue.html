@@ -1,0 +1,129 @@
+{% extends "base.html" %}
+{% import "_revenue.html" as rv with context %}
+{% block title %}Revenue{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Revenue</h1>
+    <p class="muted">ARR, gross and net revenue retention by period, built from the CRM's ARR movements. The CRM owns every commercial figure; this page reports them.</p></div>
+</div>
+{{ rv.tabs(tab, can_settings) }}
+
+{% if denied %}
+<div class="card"><p class="empty">{{ denied }}</p></div>
+{% elif not data.period %}
+<div class="card"><p class="empty">No revenue periods yet. They are built by the revenue job after the first CRM sync.</p></div>
+{% else %}
+{% set t = data.total %}
+<form class="filters" method="get" action="/revenue" aria-label="Choose a period">
+  <div class="field"><label for="r-kind">Period type</label>
+    <select id="r-kind" name="kind">{% for k in kinds %}<option value="{{ k }}"{% if k == data.kind %} selected{% endif %}>{{ k | capitalize }}</option>{% endfor %}</select></div>
+  <div class="field"><label for="r-period">Period</label>
+    <select id="r-period" name="period">{% for p in data.periods %}<option value="{{ p.period }}"{% if p.period == data.period.period %} selected{% endif %}>{{ p.period }}{% if p.status == 'closed' %} (closed){% endif %}</option>{% endfor %}</select></div>
+  <button class="btn secondary" type="submit">Show</button>
+</form>
+
+<div class="card">
+  <h2>{{ data.label }} · {{ t.scope_name if t else 'No figures' }} {% if t %}{{ rv.period_state(t) }}{% endif %}</h2>
+  {% if not t %}
+  <p class="empty">No ARR in this period on the accounts you can see.</p>
+  {% else %}
+  <p class="source">{{ data.period.start }} to {{ data.period.end }} (UTC).
+    {% if t.frozen %}Closed {{ fdt(data.period.closed_at) }}{% if data.period.closed_by %} by {{ names.get(data.period.closed_by, data.period.closed_by) }}{% else %} automatically{% endif %}; these figures never change.
+    {% elif t.in_progress %}Figures up to and including {{ t.as_of_day }}; they change until the period ends and closes.
+    {% else %}Ended; provisional until the period closes.{% endif %}
+    ARR movements synced to {{ data.watermark[:16] | replace('T', ' ') if data.watermark else 'never' }}. Currency USD.</p>
+  <div class="grid g4 status-tiles">
+    <div class="stat"><div class="label">Starting ARR</div><div class="value">{{ t.starting_arr | money }}</div><div class="sub">{{ t.cohort_accounts }} accounts with ARR at the start</div></div>
+    <div class="stat"><div class="label">Ending ARR</div><div class="value">{{ t.ending_arr | money }}</div><div class="sub">{{ t.accounts }} accounts</div></div>
+    <div class="stat"><div class="label">Gross revenue retention</div><div class="value">{{ t.grr | pct }}</div><div class="sub">Kept from starting ARR, before expansion</div></div>
+    <div class="stat"><div class="label">Net revenue retention</div><div class="value">{{ t.nrr | pct }}</div><div class="sub">Including expansion from the same accounts</div></div>
+  </div>
+  <h3>ARR bridge</h3>
+  <div class="table-wrap"><table class="bridge">
+    <thead><tr><th scope="col">Movement</th><th scope="col" class="num">ARR (USD)</th><th scope="col">In GRR and NRR</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Starting ARR</th><td class="num">{{ t.starting_arr | money }}</td><td class="small">The base: {{ t.cohort_starting_arr | money }}</td></tr>
+      <tr><th scope="row">New</th><td class="num">{{ rv.signed(t.new_arr) }}</td><td class="small">No: new customers ({{ t.new_logos }}) are reported apart</td></tr>
+      <tr><th scope="row">Expansion</th><td class="num">{{ rv.signed(t.expansion_arr) }}</td><td class="small">NRR only: {{ t.cohort_expansion_arr | money }}</td></tr>
+      <tr><th scope="row">Contraction</th><td class="num">{{ rv.signed(-t.contraction_arr) }}</td><td class="small">Both: {{ t.cohort_contraction_arr | money }}</td></tr>
+      <tr><th scope="row">Churn</th><td class="num">{{ rv.signed(-t.churn_arr) }}</td><td class="small">Both: {{ t.cohort_churn_arr | money }} ({{ t.churned_logos }} customers lost)</td></tr>
+      {% if t.adjustments_arr %}<tr><th scope="row">Adjustments <span class="badge warn"><span aria-hidden="true">!</span> Late corrections</span></th><td class="num">{{ rv.signed(t.adjustments_arr) }}</td><td class="small">No: they belong to closed periods</td></tr>{% endif %}
+      <tr><th scope="row">Ending ARR</th><td class="num"><strong>{{ t.ending_arr | money }}</strong></td><td></td></tr>
+    </tbody>
+  </table></div>
+  {% if t.unexplained_arr %}
+  <p class="source stale"><span aria-hidden="true">!</span> {{ t.unexplained_arr | money(2) }} of today's subscription ARR is not explained by ARR movements in the CRM ledger{% if t.unexplained_arr | abs < 1 %} (rounding in the CRM){% endif %}. It is shown, not hidden; the CRM ledger is the source to correct.</p>
+  {% endif %}
+  {% if t.adjustments %}
+  <h3>Late corrections carried into this period</h3>
+  <p class="small muted">The CRM changed ARR movements in periods that were already closed. Closed periods stay frozen, so the difference appears here, flagged, and outside the retention ratios.</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Account</th><th scope="col">Original period</th><th scope="col">Movement</th><th scope="col">Change</th><th scope="col" class="num">ARR (USD)</th></tr></thead>
+    <tbody>{% for a in t.adjustments %}<tr><td><a href="/accounts/{{ a.account_id }}?tab=revenue">{{ a.account_id }}</a></td><td>{{ a.original_period }}</td><td>{{ a.type }} <span class="mono small">{{ a.movement_id }}</span></td><td>{{ a.change }}</td><td class="num">{{ rv.signed(a.arr_usd) }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% endif %}
+  {% endif %}
+</div>
+
+{% if data.trend %}
+<div class="card">
+  <h2>By {{ data.kind }}</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Period</th><th scope="col">State</th><th scope="col" class="num">Starting</th><th scope="col" class="num">New</th><th scope="col" class="num">Expansion</th><th scope="col" class="num">Contraction</th><th scope="col" class="num">Churn</th><th scope="col" class="num">Ending</th><th scope="col" class="num">GRR</th><th scope="col" class="num">NRR</th></tr></thead>
+    <tbody>{% for r in data.trend | reverse %}<tr{% if r.period == data.period.period %} class="selected"{% endif %}>
+      <td><a href="/revenue?kind={{ data.kind }}&period={{ r.period }}">{{ r.label }}</a></td>
+      <td>{% if r.status == 'closed' %}<span class="small">Closed</span>{% elif r.in_progress %}<span class="small">In progress</span>{% else %}<span class="small">Provisional</span>{% endif %}</td>
+      <td class="num">{{ r.starting_arr | money }}</td><td class="num">{{ r.new_arr | money }}</td><td class="num">{{ r.expansion_arr | money }}</td>
+      <td class="num">{{ (-r.contraction_arr) | money }}</td><td class="num">{{ (-r.churn_arr) | money }}</td><td class="num">{{ r.ending_arr | money }}</td>
+      <td class="num">{{ r.grr | pct }}</td><td class="num">{{ r.nrr | pct }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+</div>
+{% endif %}
+
+{% if data.everything and (data.segments or data.csms) %}
+<div class="grid g2">
+  {% for title, rows, people in (('By segment', data.segments, False), ('By CSM', data.csms, True)) %}
+  <div class="card">
+    <h2>{{ title }}</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th scope="col">{{ 'CSM' if people else 'Segment' }}</th><th scope="col" class="num">Ending ARR</th><th scope="col" class="num">GRR</th><th scope="col" class="num">NRR</th></tr></thead>
+      <tbody>{% for s in rows %}<tr><td>{{ names.get(s.scope_id, s.scope_name) if people else s.scope_name }}</td><td class="num">{{ s.ending_arr | money }}</td><td class="num">{{ s.grr | pct }}</td><td class="num">{{ s.nrr | pct }}</td></tr>{% endfor %}</tbody>
+    </table></div>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+
+<div class="card">
+  <h2>Accounts with ARR movements in {{ data.label }}</h2>
+  {% set rows = data.moved %}
+  {% if rows %}
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Account</th><th scope="col" class="num">Starting</th><th scope="col" class="num">New</th><th scope="col" class="num">Expansion</th><th scope="col" class="num">Contraction</th><th scope="col" class="num">Churn</th><th scope="col" class="num">Ending</th></tr></thead>
+    <tbody>{% for s in rows %}<tr><td><a href="/accounts/{{ s.scope_id }}?tab=revenue">{{ s.scope_name }}</a>{% if s.adjustments_arr %} <span class="badge warn" title="Late correction to a closed period">adjusted</span>{% endif %}</td>
+      <td class="num">{{ s.starting_arr | money }}</td><td class="num">{{ s.new_arr | money }}</td><td class="num">{{ s.expansion_arr | money }}</td>
+      <td class="num">{{ (-s.contraction_arr) | money }}</td><td class="num">{{ (-s.churn_arr) | money }}</td><td class="num">{{ s.ending_arr | money }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% else %}<p class="empty">No ARR movements in this period on the accounts you can see.</p>{% endif %}
+  <p class="source">{% if data.everything %}Company, segment and CSM figures are stored snapshots.{% else %}You see your own accounts: the figures above combine the snapshots of the accounts the CRM lets you see.{% endif %}
+    Segments use the CRM account's {{ data.segment_label | lower }}; CSM is the primary CSM in the CSP{% if t and t.frozen %} when the period closed{% endif %}.</p>
+</div>
+
+{% if data.issues %}
+<div class="card">
+  <h2>Data to check in the CRM</h2>
+  <ul>{% for i in data.issues %}<li><a href="/accounts/{{ i.account_id }}?tab=revenue">{{ i.account_id }}</a>: {{ i.issue }}{% if i.movement_id %} (<span class="mono">{{ i.movement_id }}</span>){% endif %}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+
+<div class="card">
+  <h2>How these figures are worked out</h2>
+  <ul class="small">
+    <li>ARR at a point in time is today's active subscription ARR in the CRM minus every ARR movement dated on or after it. Each period starts where the one before it ended.</li>
+    <li>GRR = (starting ARR − contraction − churn) ÷ starting ARR, with no account losing more than it started with. NRR adds expansion. Both use only accounts that had ARR at the start; new customers are reported separately. With no such accounts they are "Not applicable", never 0% or 100%.</li>
+    <li>Expansion, contraction and churn come only from the CRM's ARR movements, never from changes in account ARR.</li>
+    <li>A period closes after it ends, once its ARR movements have synced and the grace days have passed. Closed periods never change.</li>
+  </ul>
+</div>
+{% endif %}
+{% endblock %}

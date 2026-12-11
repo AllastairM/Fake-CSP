@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf_input with context %}
+{% import "_revenue.html" as rv with context %}
+{% block title %}Revenue settings{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Revenue</h1>
+    <p class="muted">Reporting and qualification settings, and the reporting periods. Changed by CS Ops; every change is versioned and audited.</p></div>
+</div>
+{{ rv.tabs(tab, can_settings) }}
+
+<form method="post" action="/revenue/settings">{{ csrf_input() }}
+<fieldset class="card" {{ 'disabled' if not can_edit }}>
+  <legend><h2>Reporting</h2></legend>
+  <p><label>Segment revenue by <select name="segment_field">{% for k, v in segment_fields.items() %}<option value="{{ k }}"{% if settings.segment_field == k %} selected{% endif %}>{{ v }}</option>{% endfor %}</select></label></p>
+  <p><label>History kept, in months (3 to 36) <input type="number" name="history_months" min="3" max="36" value="{{ settings.history_months }}"></label></p>
+  <p><label><input type="checkbox" name="auto_close" value="1" {{ 'checked' if settings.auto_close }}> Close periods automatically</label></p>
+  <p><label>Days after a period ends before it closes (0 to 30) <input type="number" name="close_grace_days" min="0" max="30" value="{{ settings.close_grace_days }}"></label></p>
+  <p><label>Renewal dashboard horizon, in days (30 to 730) <input type="number" name="renewal_horizon_days" min="30" max="730" value="{{ settings.renewal_horizon_days }}"></label></p>
+  <p><label>Seat utilisation that counts as an expansion signal, % (50 to 100) <input type="number" name="utilisation_signal_pct" min="50" max="100" value="{{ settings.utilisation_signal_pct }}"></label></p>
+</fieldset>
+<fieldset class="card" {{ 'disabled' if not can_edit }}>
+  <legend><h2>CSQL qualification</h2></legend>
+  <p class="small muted">A CSQL can be submitted to the CRM only when it passes every rule.</p>
+  <p><label>Minimum estimated ARR (USD) <input type="number" name="min_estimated_arr" min="0" value="{{ settings.qualification.min_estimated_arr }}"></label></p>
+  <p><label>Latest expected close, in days from today (30 to 730) <input type="number" name="max_close_days" min="30" max="730" value="{{ settings.qualification.max_close_days }}"></label></p>
+  <p><label>MEDDPIC components that must be identified (of {{ components | length }}) <input type="number" name="min_components" min="0" max="{{ components | length }}" value="{{ settings.qualification.min_components }}"></label></p>
+  <fieldset><legend>Always required</legend>
+    {% for k, v in components.items() %}<label class="inline-check"><input type="checkbox" name="required_components" value="{{ k }}" {{ 'checked' if k in settings.qualification.required_components }}> {{ v }}</label> {% endfor %}</fieldset>
+</fieldset>
+{% if can_edit %}<p><button class="btn" type="submit">Save settings</button> <span class="small muted">Version {{ settings.version }}{% if settings.updated_at %}, changed {{ fdt(settings.updated_at) }}{% endif %}</span></p>{% endif %}
+</form>
+
+<div class="card">
+  <h2>Reporting periods</h2>
+  <p class="small muted">A period closes after it ends, once ARR movements have synced past its end and the grace days have passed, and only after the period before it. Closing freezes its snapshots; a later CRM correction appears as a flagged adjustment in the next open period. CS Ops can close an ended period early.</p>
+  <p class="source">Revenue job last ran {{ fdt(state.last_run_at) if state else 'never' }}{% if state and state.last_result %}: {{ state.last_result.written }} snapshots written, {{ state.last_result.unchanged }} unchanged, {{ state.last_result.closed }} periods closed{% endif %}.</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Period</th><th scope="col">Dates</th><th scope="col">State</th><th scope="col">Why still open</th><th scope="col"></th></tr></thead>
+    <tbody>{% for p in periods %}<tr>
+      <td>{{ p.label }} <span class="small muted">{{ p.kind }}</span></td>
+      <td class="small nowrap">{{ p.start }} to {{ p.end }}</td>
+      <td>{% if p.status == 'closed' %}<span class="badge good"><span aria-hidden="true">✓</span> Closed</span> <span class="small muted">{{ fdt(p.closed_at) }}{{ ' automatically' if not p.closed_by }}</span>{% else %}<span class="badge">{{ p.status | capitalize }}</span>{% endif %}</td>
+      <td class="small">{{ p.why_open or '' }}</td>
+      <td>{% if can_edit and p.manual_ok %}<form method="post" action="/revenue/periods/{{ p.kind }}/{{ p.period }}/close" data-confirm="Close {{ p.label }}? Its figures will be frozen and never change.">{{ csrf_input() }}<button class="btn secondary small" type="submit">Close now</button></form>{% endif %}</td></tr>{% endfor %}</tbody>
+  </table></div>
+</div>
+{% endblock %}

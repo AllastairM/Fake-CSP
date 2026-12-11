@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf_input with context %}
+{% import "_revenue.html" as rv with context %}
+{% import "_intel.html" as ix %}
+{% block title %}Expansion and CSQLs{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Revenue</h1>
+    <p class="muted">Expansion signals on your customers, and the Customer Success Qualified Leads raised from them. A submitted CSQL becomes one standard Expansion opportunity in the CRM, which owns it from then on.</p></div>
+</div>
+{{ rv.tabs(tab, can_settings) }}
+
+<div class="grid g4 status-tiles">
+  <a class="stat" href="/revenue/expansion?status=draft"><div class="label">Drafts</div><div class="value">{{ summary.draft }}</div><div class="sub">being qualified</div></a>
+  <a class="stat" href="/revenue/expansion?status=created"><div class="label">In the CRM pipeline</div><div class="value">{{ summary.created }}</div><div class="sub">{% if commercial %}{{ summary.pipeline_arr | money }}{% else %}amounts hidden by the CRM{% endif %}</div></a>
+  <a class="stat" href="/revenue/expansion?status=won"><div class="label">Won</div><div class="value">{{ summary.won }}</div><div class="sub">{% if commercial %}{{ summary.won_arr | money }}{% endif %}</div></a>
+  <a class="stat" href="/revenue/expansion?status=failed"><div class="label">Need attention</div><div class="value">{{ summary.failed }}</div><div class="sub">delivery to the CRM failed</div></a>
+</div>
+
+<div class="card">
+  <h2>Expansion signals</h2>
+  {% set fresh = signals | selectattr('state', 'equalto', 'new') | list %}
+  {% if fresh %}
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Account</th><th scope="col">Signal</th><th scope="col">Kind</th><th scope="col">Actions</th></tr></thead>
+    <tbody>{% for s in fresh %}<tr>
+      <td><a href="/accounts/{{ s.account_id }}?tab=revenue">{{ s.name }}</a></td>
+      <td class="small">{{ s.text }}<div class="muted">{{ s.source }}</div></td>
+      <td>{% if s.label == 'ai_interpretation' %}{{ ix.ai_label() }}{% else %}{{ ix.fact_label() }}{% endif %}</td>
+      <td class="nowrap"><a class="btn secondary small" href="/accounts/{{ s.account_id }}/csqls/new?signal={{ s.key | urlencode }}">Start a CSQL</a>
+        <details class="fb"><summary>Dismiss</summary>
+          <form method="post" action="/accounts/{{ s.account_id }}/signals/dismiss" class="stack">{{ csrf_input() }}
+            <input type="hidden" name="key" value="{{ s.key }}"><input type="hidden" name="next" value="/revenue/expansion">
+            <label class="small">Why (optional)<input name="reason" maxlength="300"></label>
+            <button class="btn secondary small" type="submit">Dismiss signal</button></form></details></td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% else %}<p class="empty">No new expansion signals on the accounts you can see.</p>{% endif %}
+  {% set handled = signals | rejectattr('state', 'equalto', 'new') | list %}
+  {% if handled %}<p class="source">{{ handled | length }} signal{{ 's' if handled | length != 1 }} already dismissed or turned into a CSQL.</p>{% endif %}
+</div>
+
+<div class="card">
+  <h2>CSQLs</h2>
+  <form class="filters" method="get" action="/revenue/expansion" aria-label="Filter CSQLs">
+    <div class="field"><label for="c-status">Status</label><select id="c-status" name="status">
+      <option value="open"{% if status == 'open' %} selected{% endif %}>Open (draft, sending, in pipeline, failed)</option>
+      <option value=""{% if not status %} selected{% endif %}>All</option>
+      {% for s in statuses %}<option value="{{ s }}"{% if status == s %} selected{% endif %}>{{ s | capitalize }}</option>{% endfor %}</select></div>
+    <button class="btn secondary" type="submit">Show</button>
+  </form>
+  {% if rows %}
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">CSQL</th><th scope="col">Account</th><th scope="col">Type</th><th scope="col" class="num">Estimated ARR</th><th scope="col">Status</th><th scope="col">CRM stage</th><th scope="col">Owner</th><th scope="col">Updated</th></tr></thead>
+    <tbody>{% for r in rows %}<tr>
+      <td><a href="/accounts/{{ r.account_id }}/csqls/{{ r._id }}">{{ r.name }}</a></td>
+      <td><a href="/accounts/{{ r.account_id }}?tab=revenue">{{ names.get(r.account_id, r.account_id) }}</a></td>
+      <td>{{ types[r.type] }}</td>
+      <td class="num">{% if r.redacted %}<span class="restricted">Hidden by CRM</span>{% else %}{{ r.estimated_arr_usd | money }}{% endif %}</td>
+      <td>{{ rv.csql_status(r.status) }}</td>
+      <td class="small">{{ (r.crm or {}).get('stage') or '—' }}</td>
+      <td class="small">{{ people.get(r.owner_id, r.owner_id) }}</td>
+      <td class="small nowrap">{{ fdt(r.updated_at) }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% else %}<p class="empty">No CSQLs match.</p>{% endif %}
+  <p class="source">Raise a CSQL from an account's Revenue tab or from a signal above.</p>
+</div>
+{% endblock %}

@@ -108,15 +108,21 @@ Freshness (`services/customers.freshness`) is the later of the object's last suc
 
 No contract change and no CRM call. Intelligence reads only the cache and CSP records, through the same grant rules as Customer 360, and sends nothing to the CRM. A health score or status change queues the account's intelligence refresh (`intelligence_queue`), as do CSP activities and relationship changes.
 
+## Revenue, renewals and expansion (guide Phase 7)
+
+No contract change. Revenue reads `crm_arr_movements`, `crm_subscriptions` and `crm_accounts` from the cache; a sync or event for any of them sets the `revenue` job to run at its next tick. An `opportunity` event updates the CSQL it belongs to (`revenue.on_crm_change`). The CSQL is the only Phase 7 write: one `POST /expansion-opportunities` through the outbox.
+
+A period is complete only when the `arr_movement` sync watermark is past its end; the revenue page shows that watermark.
+
 ## Write-backs (CSP to CRM)
 
 `integration/outbox.py`. A CSP action never calls the CRM inline. It records the intended write in `crm_outbox` with an audit entry (`*_writeback_queued`), and the worker delivers it:
 
 - **CSM assignment** and **health summary** carry a per-account version from `projection_versions` and the key `csm-{account}-v{n}` or `hs-{account}-v{n}`. A lost response is resent with the same key and comes back `replayed`, so the CRM applies it once. An older write can never overwrite a newer one: the CRM answers 409 `version_conflict` and the entry becomes `superseded`. The health colour follows P1-AD-16 (Healthy Green, Monitor Yellow, At Risk and Critical Red).
-- **CSQL** expansion opportunities use the `csql_id` as the key. Queuing the same CSQL twice returns the first entry, and the CRM creates at most one opportunity for it.
+- **CSQL** expansion opportunities use the `csql_id` as the key. Queuing the same CSQL twice returns the first entry, and the CRM creates at most one opportunity for it. A rejection (400 or 422) returns the CSQL to draft; a corrected resubmission reuses the same entry and key. A delivery that gives up marks the CSQL failed, and **Send again** on the CSQL resets the same entry (CSP-D-074).
 - Outcomes: `sent`; `superseded`; `failed` for other 409s (`not_owner`, `idempotency_mismatch`), 400, 422, 403 and 404, or after 8 attempts. CRM outages are retried after 30 seconds, then with the delay doubling up to 1 hour. Every outcome is audited (`*_writeback_sent`, `_superseded`, `_failed`). CS Ops can resend a failed entry.
 
-The CRM also audits each projection (`csm_assignment_projection`, `health_summary_projection`, `csql_create`), naming the CSP user in `detail.act`. CSM assignment is queued from the Phase 4 pages and health from Phase 5 scoring; CSQL arrives in Phase 7.
+The CRM also audits each projection (`csm_assignment_projection`, `health_summary_projection`, `csql_create`), naming the CSP user in `detail.act`. CSM assignment is queued from the Phase 4 pages, health from Phase 5 scoring and CSQLs from the Phase 7 CSQL page.
 
 ## Jobs and the worker
 
@@ -133,6 +139,7 @@ The CRM also audits each projection (`csm_assignment_projection`, `health_summar
 | `health_daily` | 1 hour (rescoring anything older than 24 hours) |
 | `intelligence_events` | 1 minute (customer intelligence after CSP activity, relationship, health or settings changes) |
 | `intelligence_daily` | 1 hour (refreshing intelligence older than 24 hours) |
+| `revenue` | 15 minutes (snapshots, closing periods, CSQL catch-up; sooner after an ARR movement, subscription or account change) |
 
 Run it inside the web process with `WORKER_ENABLED=true`, or on its own with `python -m csp.integration.worker loop`. Use `once` to run what is due, or `job <name>` to run one job now.
 

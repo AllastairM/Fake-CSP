@@ -35,7 +35,7 @@ MODULES: tuple[Module, ...] = (
            "Verified facts beside source-linked AI interpretation: summaries, sentiment, topics, signals and "
            "recommended actions.", empty=False),
     Module("revenue", "Revenue", "/revenue", "revenue", 7,
-           "Renewals, expansion and CSQLs; renewal risk assessments."),
+           "ARR, GRR and NRR by period; renewal assessments; expansion signals and CSQLs.", empty=False),
     Module("playbooks", "Playbooks", "/playbooks", "playbook_execution", 8,
            "Triggered playbooks, tasks and success plans."),
     Module("automation", "Automation", "/automation", "automation", 8,

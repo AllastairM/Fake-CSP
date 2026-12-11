@@ -29,10 +29,20 @@ class CSRFError(Exception):
 def money(value, digits: int = 0) -> str:
     if value is None:
         return "—"
+    value = round(value, digits) + 0.0  # -0.0 (a zero loss shown negated) and -0.3 at 0 digits are $0
+    if value < 0:
+        return f"−${-value:,.{digits}f}"
     return f"${value:,.{digits}f}"
 
 
-TEMPLATES.env.filters.update(money=money)
+def pct(value, digits: int = 1) -> str:
+    """A ratio as a percentage. None is shown as "Not applicable" (no starting cohort), never 0% or 100%."""
+    if value is None:
+        return "Not applicable"
+    return f"{value * 100:.{digits}f}%"
+
+
+TEMPLATES.env.filters.update(money=money, pct=pct)
 TEMPLATES.env.globals.update(ROLES=ROLES, MODULES=MODULES, health_label=health_label)
 
 

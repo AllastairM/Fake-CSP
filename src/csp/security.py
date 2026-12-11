@@ -58,6 +58,7 @@ _MATRIX: dict[str, tuple] = {
     "renewal_assessment":   ("R", "W",  "WT", "WA", "R",  _,    _,   "R"),
     "csql":                 ("R", "W",  "WT", "WA", "R",  _,    _,   "R"),
     "revenue":              ("R", "R",  "R",  "R",  "R",  _,    _,   "R"),
+    "revenue_settings":     ("R", "R",  "R",  _,    "W",  _,    _,   _),
     "playbook_template":    ("R", "W",  "R",  "R",  "W",  "R",  _,   _),
     "playbook_execution":   ("R", "W",  "WT", "WA", "W",  "WA", _,   _),
     "success_plan":         ("R", "W",  "WT", "WA", "R",  "WA", _,   _),

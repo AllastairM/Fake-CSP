@@ -23,7 +23,7 @@ from pymongo.errors import DuplicateKeyError
 
 from .. import log
 from ..audit import audit
-from ..crm_client import CrmClient, CrmConflict, CrmError, CrmUnavailable, integration
+from ..crm_client import CrmClient, CrmConflict, CrmError, CrmRejected, CrmUnavailable, integration
 from ..db import new_id, utcnow
 
 KINDS = ("csm_assignment", "health_summary", "csql")
@@ -105,10 +105,12 @@ def _send(crm: CrmClient, entry: dict) -> dict:
 
 
 def _close(db: Database, entry: dict, status: str, now: datetime, error: str | None = None,
-           result: dict | None = None) -> None:
+           result: dict | None = None, error_kind: str | None = None) -> None:
+    """`error_kind`: rejected (the CRM refused the content), conflict, refused (forbidden, not found) or
+    unavailable (attempts used up). A CSQL goes back to draft only when rejected."""
     db.crm_outbox.update_one({"_id": entry["_id"], "lease_owner": entry["lease_owner"]}, {"$set": {
         "status": status, "lease_owner": None, "lease_expires_at": None, "last_error": error, "result": result,
-        "finished_at": now}})
+        "error_kind": error_kind, "finished_at": now}})
     detail = {"outbox_id": entry["_id"], "attempts": entry["attempts"], "idempotency_key": entry["idempotency_key"]}
     if error:
         detail["error"] = error[:300]
@@ -121,6 +123,9 @@ def _close(db: Database, entry: dict, status: str, now: datetime, error: str | N
     elif entry["kind"] == "health_summary":  # guide Phase 5: the health tab shows whether the CRM has it
         from ..services.health import on_projection as on_health_projection
         on_health_projection(db, entry, status)
+    elif entry["kind"] == "csql":  # guide Phase 7: the CSQL follows its CRM opportunity
+        from ..services.expansion import on_outbox
+        on_outbox(db, entry, status)
 
 
 def deliver(db: Database, crm: CrmClient, worker: str = "worker", now_fn=utcnow, limit: int = 50) -> dict[str, int]:
@@ -135,11 +140,12 @@ def deliver(db: Database, crm: CrmClient, worker: str = "worker", now_fn=utcnow,
             _close(db, entry, status, now_fn(), result=result)
         except CrmConflict as exc:
             status = "superseded" if exc.code == "version_conflict" else "failed"
-            _close(db, entry, status, now_fn(), error=f"{exc.code}: {exc.message}")
+            _close(db, entry, status, now_fn(), error=f"{exc.code}: {exc.message}", error_kind="conflict")
         except CrmUnavailable as exc:
             if entry["attempts"] >= MAX_ATTEMPTS:
                 status = "failed"
-                _close(db, entry, status, now_fn(), error=f"gave up after {entry['attempts']} attempts: {exc.message}")
+                _close(db, entry, status, now_fn(), error=f"gave up after {entry['attempts']} attempts: {exc.message}",
+                       error_kind="unavailable")
             else:
                 status = "retry_wait"
                 delay = min(FIRST_BACKOFF_S * 2 ** (entry["attempts"] - 1), MAX_BACKOFF_S)
@@ -149,7 +155,8 @@ def deliver(db: Database, crm: CrmClient, worker: str = "worker", now_fn=utcnow,
         except CrmError as exc:  # rejected (400/422), forbidden, not found: retrying will not help
             status = "failed"
             errors = getattr(exc, "errors", None)
-            _close(db, entry, status, now_fn(), error=exc.message + (f" ({'; '.join(errors[:3])})" if errors else ""))
+            _close(db, entry, status, now_fn(), error=exc.message + (f" ({'; '.join(errors[:3])})" if errors else ""),
+                   error_kind="rejected" if isinstance(exc, CrmRejected) else "refused")
         outcomes[status] = outcomes.get(status, 0) + 1
     return outcomes
 

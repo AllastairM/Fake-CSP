@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf_input with context %}
+{% import "_revenue.html" as rv with context %}
+{% import "_intel.html" as ix %}
+{% block title %}{{ csql.name if csql else 'New CSQL' }}{% endblock %}
+{% block content %}
+{% set c = csql or {} %}
+<div class="page-head">
+  <div><h1>{{ c.name or 'New CSQL' }}</h1>
+    <p class="muted">Customer Success Qualified Lead on <a href="/accounts/{{ account.id }}?tab=revenue">{{ account.display_name }}</a>.
+      {% if csql %}{{ rv.csql_status(csql.status) }}{% endif %}</p></div>
+  <div class="inline"><a class="btn secondary" href="/accounts/{{ account.id }}?tab=revenue">Back to the account</a></div>
+</div>
+
+{% if signal %}
+<div class="card"><h2>Raised from a signal</h2>
+  <p>{% if signal.label == 'ai_interpretation' %}{{ ix.ai_label() }}{% else %}{{ ix.fact_label() }}{% endif %} {{ signal.text }} <span class="small muted">({{ signal.source }})</span></p></div>
+{% endif %}
+
+{% if csql and csql.status != 'draft' %}
+<div class="card">
+  <h2>In the CRM</h2>
+  {% if csql.status == 'submitted' %}
+  <p>Sending to the CRM. The CRM creates exactly one Expansion opportunity for this CSQL, however often the send is retried.{% if outbox and outbox.attempts %} Attempts so far: {{ outbox.attempts }}{% if outbox.last_error %}; last error: {{ outbox.last_error }}{% endif %}.{% endif %}</p>
+  {% elif csql.status == 'failed' %}
+  <p class="bad-text"><span aria-hidden="true">!</span> Delivery failed: {{ csql.last_error }}</p>
+  {% if can_act %}<form method="post" action="/accounts/{{ account.id }}/csqls/{{ csql._id }}/resend" class="inline">{{ csrf_input() }}<button class="btn secondary" type="submit">Send again</button></form>{% endif %}
+  {% elif csql.crm_opportunity_id %}
+  <dl class="kv">
+    <dt>Opportunity</dt><dd class="mono">{{ csql.crm_opportunity_id }}</dd>
+    <dt>Stage</dt><dd>{{ (csql.crm or {}).get('stage') or '—' }}{% if (csql.crm or {}).get('loss_reason') %} · {{ csql.crm.loss_reason }}{% endif %}</dd>
+    <dt>Amount</dt><dd>{% if csql.redacted %}<span class="restricted">Hidden by CRM</span>{% else %}{{ ((csql.crm or {}).get('amount_usd')) | money }}{% endif %}</dd>
+    <dt>Expected close</dt><dd>{{ fdate((csql.crm or {}).get('close_date')) if (csql.crm or {}).get('close_date') else '—' }}</dd>
+    <dt>Lead</dt><dd class="mono">{{ (csql.crm or {}).get('lead_id') or '—' }}</dd>
+  </dl>
+  <p class="source">The CRM owns this opportunity; the seller moves it on there. Its stage and outcome show here as the CRM reports them.</p>
+  {% endif %}
+</div>
+{% endif %}
+
+{% if check %}
+<div class="card">
+  <h2>Qualification {% if check.qualified %}<span class="badge good"><span aria-hidden="true">✓</span> Qualified</span>{% else %}<span class="badge warn"><span aria-hidden="true">!</span> Not qualified yet</span>{% endif %}</h2>
+  <ul class="checklist">{% for k in check.checks %}<li>{% if k.ok %}<span class="good-text" aria-hidden="true">✓</span><span class="skip">Passed:</span>{% else %}<span class="bad-text" aria-hidden="true">✕</span><span class="skip">Not yet:</span>{% endif %} {{ k.label }}</li>{% endfor %}</ul>
+  {% if csql.status == 'draft' and editable %}
+  <div class="inline">
+    {% if check.qualified %}<form method="post" action="/accounts/{{ account.id }}/csqls/{{ csql._id }}/submit" data-confirm="Submit this CSQL? The CRM will create an Expansion opportunity and assign it to the account's AE. It cannot be edited here afterwards.">{{ csrf_input() }}<button class="btn" type="submit">Submit to the CRM</button></form>{% endif %}
+    <details class="fb"><summary>Withdraw</summary>
+      <form method="post" action="/accounts/{{ account.id }}/csqls/{{ csql._id }}/withdraw" class="stack">{{ csrf_input() }}
+        <label class="small">Why (optional)<input name="reason" maxlength="300"></label>
+        <button class="btn secondary small" type="submit">Withdraw CSQL</button></form></details>
+  </div>
+  {% endif %}
+</div>
+{% endif %}
+
+<form method="post" action="/accounts/{{ account.id }}/csqls{% if csql %}/{{ csql._id }}{% endif %}">{{ csrf_input() }}
+{% if csql %}<input type="hidden" name="version" value="{{ csql.version }}">{% endif %}
+{% if signal %}<input type="hidden" name="signal_key" value="{{ signal.key }}">{% endif %}
+<fieldset class="card" {{ 'disabled' if not editable }}>
+  <legend><h2>Opportunity</h2></legend>
+  <p class="small muted">These details go to the CRM. Do not include patient information, personal contact details, government ids or payment details; the CSP refuses text that looks like it does.</p>
+  <div class="grid g2">
+    <label>Name<input name="name" maxlength="200" required value="{{ c.name or (account.display_name ~ ' - expansion') }}"></label>
+    <label>Type<select name="type" required>{% for k, v in types.items() %}<option value="{{ k }}"{% if c.type == k %} selected{% endif %}>{{ v }}</option>{% endfor %}</select></label>
+    <label>Estimated ARR (USD)<input name="estimated_arr_usd" type="number" min="0" step="100" required value="{{ c.estimated_arr_usd if c.estimated_arr_usd is not none else '' }}"></label>
+    <label>Expected close date<input name="expected_close_date" type="date" required value="{{ c.expected_close_date or '' }}"></label>
+    <label>Additional units (optional)<input name="additional_units" type="number" min="1" value="{{ c.additional_units or '' }}"></label>
+    <fieldset><legend>Products</legend>{% for p in products %}<label class="inline-check"><input type="checkbox" name="product_ids" value="{{ p.id }}" {{ 'checked' if p.id in (c.product_ids or []) }}> {{ p.name }}</label> {% endfor %}</fieldset>
+  </div>
+  <label>Business need<textarea name="business_need" maxlength="2000" rows="3" class="full-width">{{ c.business_need or '' }}</textarea></label>
+  <label>Qualification notes (optional)<textarea name="qualification_notes" maxlength="4000" rows="3" class="full-width">{{ c.qualification_notes or '' }}</textarea></label>
+</fieldset>
+<fieldset class="card" {{ 'disabled' if not editable }}>
+  <legend><h2>MEDDPIC</h2></legend>
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Component</th><th scope="col">Status</th><th scope="col">Evidence</th></tr></thead>
+    <tbody>{% for k, title in components.items() %}{% set m = (c.meddpic or {}).get(k) or {} %}<tr>
+      <th scope="row"><label for="m-{{ k }}">{{ title }}</label></th>
+      <td><select id="m-{{ k }}" name="m_{{ k }}">{% for l in levels %}<option value="{{ l }}"{% if (m.status or 'unknown') == l %} selected{% endif %}>{{ l | capitalize }}</option>{% endfor %}</select></td>
+      <td><label class="sr-only" for="m-{{ k }}-e">{{ title }} evidence</label><input id="m-{{ k }}-e" name="m_{{ k }}_evidence" maxlength="2000" class="full-width" value="{{ m.evidence or '' }}"></td></tr>{% endfor %}</tbody>
+  </table></div>
+</fieldset>
+{% if editable %}<p><button class="btn" type="submit">{{ 'Save draft' if csql else 'Create draft' }}</button></p>{% endif %}
+</form>
+
+{% if csql %}
+<div class="card">
+  <h2>History</h2>
+  <ul class="small">{% for h in csql.history | reverse %}<li>{{ fdt(h.at) }} · {{ h.status | capitalize }} · {{ h.note }}{% if h.by %} · {{ people.get(h.by, h.by) }}{% endif %}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+{% endblock %}

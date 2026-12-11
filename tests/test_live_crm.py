@@ -351,6 +351,7 @@ class FailingAfter:
 
 def test_batch_sync_resumes_after_failure_and_reconciles_clean(live, monkeypatch):
     monkeypatch.setattr(sync, "PAGE_SIZE", 7)
+    live.csp_db.sync_checkpoints.delete_one({"_id": "account"})  # a full pass, not one since the fixture's watermark
     first = sync.sync_object(live.csp_db, FailingAfter(live.crm, ok=2), "account")
     assert first["status"] == "failed" and first["items"] == 14
     cp = live.csp_db.sync_checkpoints.find_one({"_id": "account"})
@@ -541,3 +542,93 @@ def test_intelligence_reads_real_crm_data_and_writes_nothing_back(live, user):
     grant = access.grant_for(db, live.crm, user("csu_csm1"))
     rows = intelligence.portfolio(db, grant)["rows"]
     assert rows and {r["id"] for r in rows} <= {a["_id"] for a in live.store.accounts.find({"csm_id": "usr_csm1"})}
+
+
+def test_a_csql_creates_exactly_one_crm_opportunity_and_follows_it(live, user):
+    """Guide Phase 7 gate against the real Fake-CRM: a CSQL submitted twice and delivered twice is one Expansion
+    opportunity; its outcome comes back through sync."""
+    from crm.services import opportunities as crm_opps
+
+    from csp import access
+    from csp.services import customers, expansion
+    _fresh_cache(live)
+    db = live.csp_db
+    csm = user("csu_csm1")
+    grant = access.grant_for(db, live.crm, csm)
+    acc_id = _customer_of(live, "usr_csm1")["_id"]
+    account = customers.get_account(db, grant, acc_id)
+    product = db.crm_products.find_one({"deleted": False})["_id"]
+    form = {"name": "Live CSQL - extra seats", "type": "additional users", "estimated_arr_usd": "24000",
+            "expected_close_date": (date.today() + timedelta(days=60)).isoformat(), "additional_units": "40",
+            "product_ids": [product], "business_need": "A second department goes live",
+            "m_identify_pain": "validated", "m_champion": "identified", "m_economic_buyer": "identified",
+            "m_metrics": "identified", "m_metrics_evidence": "Hours saved per month"}
+    q = expansion.create(db, csm, grant, account, form, {product})
+    expansion.submit(db, csm, grant, account, q["_id"])
+    with pytest.raises(Exception, match="already been submitted"):
+        expansion.submit(db, csm, grant, account, q["_id"])
+    assert outbox.deliver(db, live.crm) == {"sent": 1}
+    entry = db.crm_outbox.find_one({"idempotency_key": q["_id"]})
+    db.crm_outbox.update_one({"_id": entry["_id"]}, {"$set": {"status": "pending", "next_attempt_at": utcnow()}})
+    assert outbox.deliver(db, live.crm) == {"sent": 1}  # replayed after a crash: still one opportunity
+    opps = list(live.store.opportunities.find({"csql_id": q["_id"]}))
+    assert len(opps) == 1 and opps[0]["opp_type"] == "Expansion" and opps[0]["account_id"] == acc_id
+    got = db.csqls.find_one({"_id": q["_id"]})
+    assert got["status"] == "created" and got["crm_opportunity_id"] == opps[0]["_id"]
+    assert live.store.audit_log.count_documents({"action": "csql_create", "record_id": opps[0]["_id"]}) <= 1
+    # the seller closes it in the CRM; sync and the revenue job's catch-up bring the outcome back
+    ae = CrmUser.from_doc(live.store.users.find_one({"_id": opps[0]["owner_id"]}))
+    crm_opps.change_stage(live.store, ae, opps[0]["_id"], "Closed Lost", loss_reason="Budget")
+    sync.sync_object(db, live.crm, "opportunity", "live")
+    expansion.reconcile(db)
+    got = db.csqls.find_one({"_id": q["_id"]})
+    assert got["status"] == "lost" and got["crm"]["loss_reason"] == "Budget"
+
+
+def _all_grant(db, live):
+    from csp import access
+    from csp.security import CurrentUser
+    db.users.update_one({"_id": "csu_vpcx"}, {"$set": {"crm_user_id": "usr_vpcx"}})
+    return access.grant_for(db, live.crm, CurrentUser.from_doc(db.users.find_one({"_id": "csu_vpcx"})))
+
+
+def test_revenue_from_the_real_crm_ledger_matches_its_report_and_writes_nothing(live):
+    """Guide Phase 7: ARR, movements and retention from the ARR movements synced through the contract agree with
+    the CRM's own retention report; the CSP writes nothing back."""
+    from crm.services import reporting
+
+    from csp.services import revenue
+    _fresh_cache(live)
+    db = live.csp_db
+    for name in ("revenue_periods", "revenue_snapshots", "revenue_adjustments", "revenue_state"):
+        db[name].delete_many({})  # the app's start-up built these from the fake fixture
+    before = {n: json.dumps(list(live.store[n].find()), default=str, sort_keys=True)
+              for n in ("arr_movements", "subscriptions", "accounts", "audit_log")}
+    revenue.run(db)
+    revenue.run(db)
+    assert revenue.refresh(db)["written"] == 0  # stable
+    for n, text in before.items():
+        assert json.dumps(list(live.store[n].find()), default=str, sort_keys=True) == text, n
+    assert db.crm_outbox.count_documents({}) == 0
+    year = str(date.today().year)
+    snap = db.revenue_snapshots.find_one({"_id": f"year:{year}:company:all"})
+    crm = reporting.retention(live.store, date(int(year), 1, 1), date.today())
+    # Where the CRM's own ledger and subscriptions disagree, rolling back gives some accounts negative ARR on
+    # 1 January. The CRM report counts that; the CSP starts them at zero and shows the gap as unexplained.
+    inp = revenue._inputs(db, "employee_band")
+    negative = sum(min(0.0, revenue.arr_at(inp, aid, date(int(year), 1, 1))) for aid in inp["ids"]
+                   if not db.revenue_snapshots.find_one({"_id": f"year:{int(year) - 1}:account:{aid}"}))
+    assert snap["starting_arr"] + negative == pytest.approx(crm["start_arr"], abs=0.02)
+    assert snap["unexplained_arr"] == pytest.approx(negative, abs=0.02)
+    assert snap["ending_arr"] + snap["unexplained_arr"] == pytest.approx(crm["end_arr"], abs=0.02)
+    flagged = {i["account_id"] for i in revenue.report(db, _all_grant(db, live), "year", year)["issues"]
+               if "negative ARR" in i["issue"]}
+    assert {aid for aid in inp["ids"] if revenue.arr_at(inp, aid, date(int(year), 1, 1)) < -0.5} <= flagged
+    for kind, sign in (("new", 1), ("expansion", 1), ("contraction", -1), ("churn", -1)):
+        assert snap[f"{kind}_arr"] == pytest.approx(sign * crm["movements"][kind], abs=0.02), kind
+    # GRR: same losses; the only difference is the CRM's denominator, which includes the negative starts
+    lost = snap["contraction_arr"] + snap["churn_arr"]
+    assert snap["cohort_lost_arr"] == pytest.approx(lost)  # every loss in this seed is on a starting customer
+    base = snap["cohort_starting_arr"]
+    assert snap["grr"] == pytest.approx((base - lost) / base, abs=1e-6)
+    assert crm["grr"] == pytest.approx((base + negative - lost) / (base + negative), abs=1e-6)

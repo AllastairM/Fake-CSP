@@ -64,7 +64,7 @@ def test_seed_publishes_the_prd_model_once(db):
 
 
 def test_startup_scores_active_top_level_customers_only(app, db):
-    assert db.health_current.count_documents({}) == 22
+    assert db.health_current.count_documents({}) == 26
     assert db.health_current.find_one({"_id": SITE}) is None
     cur = db.health_current.find_one({"_id": NOVAGEN})
     assert (cur["status"], cur["score"], cur["model_version"], cur["coverage_pct"]) == ("At Risk", 49, 1, 45)
@@ -113,8 +113,8 @@ def test_publishing_adds_a_version_and_keeps_old_scores(app, db, user):
     assert health.score_account(db, app.state.crm, NOVAGEN, "event")["model_version"] == 1  # drafts change nothing
     health_models.publish(db, ops, m["_id"], "Lower bands")
     assert health_models.version(db, m["_id"], 1) == v1  # published versions never change
-    assert db.health_queue.count_documents({}) == 22  # every account is queued for the new version
-    assert health.process_queue(db, app.state.crm) == {"scored": 22, "skipped": 0}
+    assert db.health_queue.count_documents({}) == 26  # every account is queued for the new version
+    assert health.process_queue(db, app.state.crm) == {"scored": 26, "skipped": 0}
     cur = db.health_current.find_one({"_id": NOVAGEN})
     assert (cur["model_version"], cur["score"], cur["status"]) == (2, 49, "At Risk")
     old = db.health_scores.find_one({"account_id": NOVAGEN, "model_version": 1})
@@ -255,7 +255,7 @@ def test_a_change_during_scoring_keeps_the_item_queued(app, db, monkeypatch):
 def test_daily_job_rescores_scores_older_than_a_day(app, db):
     assert health.run_daily(db, app.state.crm)["scored"] == 0  # all fresh
     later = utcnow() + timedelta(hours=25)
-    assert health.run_daily(db, app.state.crm, now_fn=lambda: later)["scored"] == 22
+    assert health.run_daily(db, app.state.crm, now_fn=lambda: later)["scored"] == 26
 
 
 def test_worker_runs_the_health_jobs(app, db):
@@ -355,17 +355,17 @@ def test_nothing_is_sent_while_the_crm_owns_health(app, db):
     health.score_account(db, app.state.crm, NOVAGEN, "event")
     assert db.crm_outbox.count_documents({"kind": "health_summary"}) == 0
     rows = health.shadow_compare(db, access.Grant("x", "all"))
-    assert len(rows) == 22 and {"csp_score", "crm_score", "difference"} <= set(rows[0])
+    assert len(rows) == 26 and {"csp_score", "crm_score", "difference"} <= set(rows[0])
 
 
 def test_summary_is_projected_once_the_csp_owns_health(owned, db, monkeypatch):
     monkeypatch.setenv("CSP_PUBLIC_URL", "https://csp.example.test")
     crm = owned.state.crm
-    assert db.crm_outbox.count_documents({"kind": "health_summary"}) == 22  # first scores at startup
+    assert db.crm_outbox.count_documents({"kind": "health_summary"}) == 26  # first scores at startup
     entry = db.crm_outbox.find_one({"kind": "health_summary", "account_id": NOVAGEN})
     assert entry["body"]["status"] == "At Risk" and entry["body"]["crm_status"] == "Red"
     assert entry["body"]["csp_url"] is None  # not configured when startup ran
-    assert outbox.deliver(db, crm, limit=100) == {"sent": 22}
+    assert outbox.deliver(db, crm, limit=100) == {"sent": 26}
     h = crm._accounts[NOVAGEN]["health"]
     assert (h["source"], h["status"], h["score"], h["model_version"]) == ("csp", "At Risk", 49, 1)
     assert set(h) <= {"score", "status", "crm_status", "trend", "computed_at", "source", "model_id", "model_version",
@@ -397,11 +397,11 @@ def test_an_override_is_what_the_crm_shows(owned, db, user):
 def test_legacy_crm_history_import(app, db, user):
     with pytest.raises(Forbidden):
         health.import_legacy(db, app.state.crm, user("csu_vpcx"))
-    assert health.import_legacy(db, app.state.crm, user("csu_ops1")) == {"rows": 22}  # accounts the CRM scored
+    assert health.import_legacy(db, app.state.crm, user("csu_ops1")) == {"rows": 26}  # accounts the CRM scored
     row = db.health_legacy_history.find_one({"account_id": NOVAGEN})
     assert row["source"] == "crm" and row["score"] == 79
-    assert health.import_legacy(db, app.state.crm, None) == {"rows": 22}  # idempotent
-    assert db.health_legacy_history.count_documents({}) == 22
+    assert health.import_legacy(db, app.state.crm, None) == {"rows": 26}  # idempotent
+    assert db.health_legacy_history.count_documents({}) == 26
 
 
 # ---- pages -----------------------------------------------------------------------------------------

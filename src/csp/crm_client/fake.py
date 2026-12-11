@@ -57,6 +57,9 @@ COMMERCIAL_FIELDS = {
     "account": ("arr_usd", "billing_status"),
     "renewal": ("current_arr_usd", "expected_arr_usd", "renewal_arr_usd"),
     "subscription": ("arr_usd",),
+    "contract": ("arr_usd", "total_value_usd"),
+    "arr_movement": ("arr_usd", "amount", "fx_rate"),
+    "opportunity": ("amount_usd",),
 }
 OWNER_FIELDS = ("owner_id", "sdr_id", "ae_id", "csm_id", "onboarding_owner_id")
 INTEGRATION_USER = {"id": INTEGRATION_USER_ID, "email": "csp-integration@example.com", "role": "integration_csp",
@@ -133,12 +136,13 @@ class FakeCrmClient:
             raise CrmNotFound("No such account, or the CRM does not let you see it.")
         return acc
 
-    def _children(self, user: dict, obj: str, account_id: str, rows: list[dict]) -> list[dict]:
+    def _children(self, user: dict, obj: str, account_id: str, rows: list[dict], kind: str | None = None) -> list[dict]:
+        """`obj` is the scope rule that governs the rows; `kind` the contract object, for redaction."""
         self._account_or_404(user, account_id)
         visible = self._visible(user, obj)
         if visible is not None and account_id not in visible:
             return []
-        return [self._redact(user, obj, r) for r in rows if r["account_id"] == account_id]
+        return [self._redact(user, kind or obj, r) for r in rows if r["account_id"] == account_id]
 
     # ---- interface ------------------------------------------------------------------------
     def status(self) -> dict:
@@ -216,8 +220,8 @@ class FakeCrmClient:
         return [scrub(copy.deepcopy(u)) for u in self._data["users"]]
 
     # ---- guide Phase 3: sync, more reads and the three writes ------------------------------
-    # The fixture has no contracts, ARR movements, onboarding or products; those reads return
-    # empty results after the same visibility checks. Writes are kept in memory and follow the
+    # The fixture has no onboarding projects or product catalog; those reads return empty or derived
+    # results after the same visibility checks. Contracts and ARR movements came with guide Phase 7. Writes are kept in memory and follow the
     # CRM's rules: integration context only, ownership flags, versions and idempotency.
 
     def _integration_only(self, acting) -> None:
@@ -238,10 +242,13 @@ class FakeCrmClient:
         return edges
 
     def list_contracts(self, acting, account_id) -> list[dict]:
-        return self._children(self._user(acting), "subscription", account_id, [])
+        return self._children(self._user(acting), "subscription", account_id, self._data.get("contracts", []),
+                              "contract")
 
     def list_arr_movements(self, acting, account_id, start=None, end=None) -> list[dict]:
-        return self._children(self._user(acting), "subscription", account_id, [])
+        rows = [m for m in self._data.get("arr_movements", [])
+                if (not start or m["date"] >= start) and (not end or m["date"] <= end)]
+        return self._children(self._user(acting), "subscription", account_id, rows, "arr_movement")
 
     def get_support_summary(self, acting, account_id) -> dict:
         self._account_or_404(self._user(acting), account_id)
@@ -274,7 +281,8 @@ class FakeCrmClient:
 
     def _sync_rows(self, obj: str) -> list[dict]:
         source = {"account": "accounts", "contact": "contacts", "renewal": "renewals", "subscription": "subscriptions",
-                  "user": "users"}.get(obj)
+                  "user": "users", "contract": "contracts", "arr_movement": "arr_movements",
+                  "opportunity": "opportunities"}.get(obj)
         if obj == "usage_summary":
             acc = self._accounts
             return [{"id": u["account_id"], "version": acc[u["account_id"]]["version"],
@@ -391,8 +399,21 @@ class FakeCrmClient:
         if not acc or acc["account_type"] != "Customer":
             raise CrmRejected("A CSQL must be linked to an existing customer account")
         n = len(store["csql"]) + 1
+        now = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
         result = {"opportunity_id": f"opp_fake{n:05d}", "lead_id": f"led_fake{n:05d}", "csql_id": body["csql_id"],
-                  "owner_id": acc.get("ae_id"), "stage": "Qualification",
-                  "created_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"), "replayed": False}
+                  "owner_id": acc.get("ae_id"), "stage": "Qualification", "created_at": now, "replayed": False}
         store["csql"][body["csql_id"]] = (digest, result)
+        # as the CRM does: a standard Expansion opportunity, which sync and events then return
+        self._data.setdefault("opportunities", []).append({
+            "id": result["opportunity_id"], "account_id": body["account_id"], "csql_id": body["csql_id"],
+            "name": body["name"], "stage": "Qualification", "amount_usd": body["estimated_arr_usd"],
+            "close_date": body["expected_close_date"], "owner_id": acc.get("ae_id"), "loss_reason": None,
+            "version": 1, "updated_at": now, "redacted_fields": []})
         return result
+
+    def set_opportunity_stage(self, opportunity_id: str, stage: str, loss_reason: str | None = None) -> dict:
+        """Stand-in for a seller moving the opportunity on in the CRM (tests and the fake demo only)."""
+        opp = next(o for o in self._data.get("opportunities", []) if o["id"] == opportunity_id)
+        opp.update(stage=stage, loss_reason=loss_reason, version=opp["version"] + 1,
+                   updated_at=datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"))
+        return copy.deepcopy(opp)
