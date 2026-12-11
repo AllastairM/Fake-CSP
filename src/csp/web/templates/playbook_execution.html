@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf_input with context %}
+{% import "_playbooks.html" as pb with context %}
+{% block title %}{{ ex.template_name }} · {{ account.display_name }}{% endblock %}
+{% block content %}
+<p class="small"><a href="/accounts/{{ account.id }}?tab=playbooks">← {{ account.display_name }}</a> · <a href="/playbooks?view=running">All executions</a></p>
+<div class="page-head">
+  <div><h1>{{ ex.template_name }} {{ pb.status(ex.status) }}{% if ex.escalated %} <span class="badge bad"><span aria-hidden="true">!</span> Escalated</span>{% endif %}</h1>
+    <p class="muted">{{ account.display_name }} · owner {{ names.get(ex.owner_id, '—') }} · <a href="/playbooks/templates/{{ ex.template_id }}/versions/{{ ex.version }}">version {{ ex.version }}</a> · started {{ fdt(ex.started_at) }}{% if ex.started_by %} by {{ names.get(ex.started_by) }}{% endif %} · {{ (ex.trigger or {}).summary }}</p></div>
+</div>
+{% if imported_locked %}<p class="source">Imported from the CRM risk play {{ ex.crm_risk_play_id }}. The CRM still owns risk plays, so this is read-only here until the risk play cutover.</p>
+{% elif ex.source == 'migration' %}<p class="source">Imported from the CRM risk play {{ ex.crm_risk_play_id }}.</p>{% endif %}
+{% if ex.status == 'failed' %}<div class="card" role="alert"><h2>This playbook stopped on an error</h2><p class="bad-text">{{ ex.error }}</p><p class="small muted">Fix the cause (for example, give back a permission or publish a fix as a new version for new runs), then retry the failed step.</p></div>{% endif %}
+
+<div class="grid g4 status-tiles">
+  <div class="stat"><div class="label">Progress</div><div class="value">{{ progress.pct }}%</div><div class="sub">{{ progress.done }} steps done{% if progress.left %}, at least {{ progress.left }} to go{% endif %}</div></div>
+  <div class="stat"><div class="label">Current step</div><div class="value small-value">{{ current_label }}</div><div class="sub">{% if ex.waiting %}{% if ex.waiting.kind == 'delay' %}waiting until {{ fdt(ex.waiting.until) }}{% else %}waiting for its task{% endif %}{% elif ex.status == 'running' %}moving on{% else %}{{ ex.status }}{% endif %}</div></div>
+  <div class="stat"><div class="label">Open tasks</div><div class="value">{{ tasks | selectattr('status', 'equalto', 'open') | list | length }}</div><div class="sub">{{ tasks | selectattr('overdue') | list | length }} overdue</div></div>
+  <div class="stat"><div class="label">{{ 'Outcome' if ex.outcome else 'Updated' }}</div><div class="value small-value">{{ ex.outcome or fdt(ex.updated_at) }}</div><div class="sub">{% if ex.completed_at %}finished {{ fdt(ex.completed_at) }}{% endif %}</div></div>
+</div>
+
+{% if can_control and ex.status in ('running', 'paused', 'failed') %}
+<div class="card"><h2>Manage</h2>
+  <div class="inline">
+    {% if ex.status == 'running' %}<form method="post" action="/playbooks/executions/{{ ex._id }}/pause" class="inline">{{ csrf_input() }}<label class="skip" for="p-reason">Reason</label><input id="p-reason" name="reason" maxlength="300" placeholder="Reason (optional)"><button class="btn secondary" type="submit">Pause</button></form>{% endif %}
+    {% if ex.status == 'paused' %}<form method="post" action="/playbooks/executions/{{ ex._id }}/resume">{{ csrf_input() }}<button class="btn" type="submit">Resume</button></form>{% endif %}
+    {% if ex.status == 'failed' %}<form method="post" action="/playbooks/executions/{{ ex._id }}/retry">{{ csrf_input() }}<button class="btn" type="submit">Retry the failed step</button></form>{% endif %}
+    <form method="post" action="/playbooks/executions/{{ ex._id }}/reassign" class="inline">{{ csrf_input() }}
+      <label class="skip" for="r-owner">New owner</label><select id="r-owner" name="owner_id">{% for p in people %}<option value="{{ p._id }}"{{ ' selected' if p._id == ex.owner_id }}>{{ p.name }}</option>{% endfor %}</select>
+      <span class="field check"><input id="r-tasks" type="checkbox" name="with_tasks" value="1" checked><label for="r-tasks">with open tasks</label></span>
+      <button class="btn secondary" type="submit">Reassign</button></form>
+    <form method="post" action="/playbooks/executions/{{ ex._id }}/cancel" class="inline">{{ csrf_input() }}<label class="skip" for="c-reason">Reason</label><input id="c-reason" name="reason" maxlength="300" placeholder="Why cancel?" required><button class="btn danger" type="submit">Cancel playbook</button></form>
+  </div>
+</div>
+{% endif %}
+
+<div class="grid g2">
+  <div class="card"><h2>Flow</h2>{{ pb.diagram(diagram, done=done, current=ex.current, describe=describe) }}
+    <p class="source">✓ done · ● current step. The flow is the version this execution started on.</p></div>
+  <div class="card" id="tasks"><h2>Tasks</h2>
+    {% if tasks %}<div class="table-wrap"><table>
+      <thead><tr><th scope="col">Task</th><th scope="col">Owner</th><th scope="col">Due</th><th scope="col">Priority</th><th scope="col">Action</th></tr></thead>
+      <tbody>{% for t in tasks %}{{ pb.task_row(t, names, None, '/playbooks/executions/' ~ ex._id, people if t.may_change and not imported_locked else None) }}{% endfor %}</tbody>
+    </table></div>{% else %}<p class="empty">No tasks yet.</p>{% endif %}
+  </div>
+</div>
+
+<div class="card"><h2>History</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">When</th><th scope="col">Step</th><th scope="col">What happened</th><th scope="col">Detail</th><th scope="col">By</th></tr></thead>
+    <tbody>{% for e in ex.step_log | reverse %}<tr><td class="small nowrap">{{ fdt(e.at) }}</td><td class="small">{{ e.label }}</td><td>{{ pb.status(e.outcome) if e.outcome in ('failed',) else (e.outcome | replace('_', ' ')) }}</td><td class="small">{{ e.detail }}</td><td class="small">{{ names.get(e.by, '—') if e.by else 'Automatic' }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+</div>
+
+<div class="grid g2">
+<div class="card"><h2>Notes</h2>
+  {% for n in (ex.notes or []) | reverse %}<p><span class="small muted">{{ fdt(n.at) }} · {{ names.get(n.by, '—') }}</span><br>{{ n.text }}</p>{% else %}<p class="empty">No notes.</p>{% endfor %}
+  {% if can('playbook_execution', 'write') and not imported_locked %}
+  <form method="post" action="/playbooks/executions/{{ ex._id }}/note">{{ csrf_input() }}<div class="field"><label for="note">Add a note</label><textarea id="note" name="text" rows="3" maxlength="2000" required></textarea></div><button class="btn secondary" type="submit">Add note</button></form>
+  {% endif %}
+</div>
+<div class="card"><h2>Background work</h2>
+  {% if items %}<ul class="plain small">{% for i in items %}<li>{{ i.kind }} · {{ pb.status(i.status) }} · attempt {{ i.attempts }}/{{ i.max_attempts }}{% if i.recovered %} · <span class="warn-text">recovered after a restart</span>{% endif %}{% if i.last_error %} · <span class="bad-text">{{ i.last_error | truncate(140) }}</span>{% endif %} <span class="muted">· due {{ fdt(i.run_after) }}</span></li>{% endfor %}</ul>
+  {% else %}<p class="empty">None.</p>{% endif %}
+  <p class="source">Each step runs as a durable work item: it survives restarts, retries with backoff and is never run twice.</p>
+</div>
+</div>
+{% endblock %}

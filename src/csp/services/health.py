@@ -209,6 +209,11 @@ def score_account(db: Database, crm: CrmClient | None, account_id: str, trigger:
     if (prev_cur.get("effective_status"), prev_cur.get("effective_score")) != (eff_status, eff_score):
         from .intelligence import enqueue as refresh_intelligence
         refresh_intelligence(db, account_id, "health changed")
+    if prev_cur.get("effective_status") and eff_status and prev_cur.get("effective_status") != eff_status:
+        from . import events  # guide Phase 8: playbooks and automations react to status changes
+        events.emit(db, "health.status_changed", account_id,
+                    {"status": eff_status, "previous_status": prev_cur.get("effective_status"), "score": eff_score},
+                    f"health.status_changed:{account_id}:{score_id}:{eff_status}", at=now)
     if crm is not None and result["scored"] and ownership(db, crm, now, "health") == "csp":
         _project(db, cur, now)
     return cur

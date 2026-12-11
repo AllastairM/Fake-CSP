@@ -223,6 +223,16 @@ async def account_detail(request: Request, account_id: str, tab: str = "overview
         ctx["intel_eligible"] = intelligence.eligible(db.crm_accounts.find_one({"_id": account_id}))
         ctx["intel"] = (intelligence.view(db, grant, user, account)
                         if ctx["intel_eligible"] and not ctx["intel_denied"] else None)
+    elif tab == "playbooks":  # guide Phase 8
+        from . import playbook_routes
+        ctx["pb_denied"] = not can(user, "playbook_execution")
+        if not ctx["pb_denied"]:
+            ctx.update(playbook_routes.playbooks_tab(db, user, grant, account))
+    elif tab == "success-plans":
+        from . import playbook_routes
+        ctx["plan_denied"] = not can(user, "success_plan")
+        if not ctx["plan_denied"]:
+            ctx.update(playbook_routes.success_plan_tab(db, crm, user, grant, account))
     return render(request, "account_detail.html", user, **ctx)
 
 

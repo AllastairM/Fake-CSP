@@ -1,0 +1,101 @@
+{% from "_macros.html" import csrf_input with context %}
+{% import "_playbooks.html" as pb with context %}
+{% set L = plan_labels %}
+{% if plan_flag != 'csp' %}<p class="source stale">The CRM still owns success plans, so this plan is read-only here{% if plan and plan.source == 'migration' %} (imported from the CRM {{ fdt(plan.imported_at) }}){% endif %}. Edit it in the CRM until the success plan cutover.</p>{% endif %}
+<div class="card">
+  <h2>Success plan {% if plan %}{{ pb.status(plan.status) }}{% endif %}</h2>
+  {% if plan %}
+  <p>{{ plan.summary or '' }}</p>
+  <p class="small muted">Owner {{ names.get(plan.owner_id, '—') }} · version {{ plan.version }} · updated {{ fdt(plan.updated_at) }}{% if plan.updated_by %} by {{ names.get(plan.updated_by) }}{% endif %}</p>
+  <p>{{ pb.progress_bar(plan_progress, 'Plan progress') }} <span class="small muted">worked out from the objectives' progress and the share of milestones done</span></p>
+  {% else %}<p class="empty">No success plan yet.</p>{% endif %}
+  {% if can_plan %}
+  <details{{ ' open' if not plan }}><summary>{{ 'Edit the plan' if plan else 'Start a success plan' }}</summary>
+  <form method="post" action="/accounts/{{ account.id }}/success-plan">{{ csrf_input() }}<input type="hidden" name="version" value="{{ plan.version if plan else '' }}">
+    <div class="field"><label for="sp-sum">Summary</label><textarea id="sp-sum" name="summary" rows="3" maxlength="2000">{{ plan.summary if plan else '' }}</textarea></div>
+    <div class="form-grid">
+      <div class="field"><label for="sp-status">Status</label><select id="sp-status" name="status">{% for s in plan_statuses %}<option value="{{ s }}"{{ ' selected' if plan and plan.status == s }}>{{ L[s] }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="sp-owner">Owner</label><select id="sp-owner" name="owner_id">{% for p in plan_people %}<option value="{{ p._id }}"{{ ' selected' if (plan.owner_id if plan else user.id) == p._id }}>{{ p.name }}</option>{% endfor %}</select></div>
+    </div>
+    <button class="btn" type="submit">Save plan</button>
+  </form></details>
+  {% endif %}
+</div>
+
+{% macro objective_form(o, action) %}
+<form method="post" action="{{ action }}">{{ csrf_input() }}<input type="hidden" name="version" value="{{ plan.version if plan else '' }}">
+  {% set k = o.id if o else 'new' %}
+  <div class="field"><label for="o-obj-{{ k }}">Customer objective</label><input id="o-obj-{{ k }}" name="objective" value="{{ o.objective if o }}" maxlength="200" required></div>
+  <div class="field"><label for="o-out-{{ k }}">Desired business outcome</label><input id="o-out-{{ k }}" name="outcome" value="{{ (o.outcome or '') if o }}" maxlength="500"></div>
+  <div class="form-grid">
+    <div class="field"><label for="o-met-{{ k }}">Success metric</label><input id="o-met-{{ k }}" name="metric" value="{{ (o.metric or '') if o }}" maxlength="200"></div>
+    <div class="field"><label for="o-base-{{ k }}">Baseline</label><input id="o-base-{{ k }}" name="baseline" value="{{ (o.baseline or '') if o }}" maxlength="60"></div>
+    <div class="field"><label for="o-tgt-{{ k }}">Target</label><input id="o-tgt-{{ k }}" name="target" value="{{ (o.target or '') if o }}" maxlength="60"></div>
+    <div class="field"><label for="o-cur-{{ k }}">Current</label><input id="o-cur-{{ k }}" name="current" value="{{ (o.current or '') if o }}" maxlength="60"></div>
+    <div class="field"><label for="o-own-{{ k }}">Owner</label><select id="o-own-{{ k }}" name="owner_id">{% for p in plan_people %}<option value="{{ p._id }}"{{ ' selected' if (o.owner_id if o else user.id) == p._id }}>{{ p.name }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="o-date-{{ k }}">Target date</label><input id="o-date-{{ k }}" name="target_date" type="date" value="{{ (o.target_date or '') if o }}"></div>
+    <div class="field"><label for="o-st-{{ k }}">Status</label><select id="o-st-{{ k }}" name="status">{% for s in objective_statuses %}<option value="{{ s }}"{{ ' selected' if o and o.status == s }}>{{ L[s] }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="o-pct-{{ k }}">Progress (%)</label><input id="o-pct-{{ k }}" name="progress_pct" type="number" min="0" max="100" value="{{ o.progress_pct if o else 0 }}"></div>
+  </div>
+  <div class="field"><label for="o-ev-{{ k }}">Evidence</label><textarea id="o-ev-{{ k }}" name="evidence" rows="2" maxlength="1000">{{ (o.evidence or '') if o }}</textarea></div>
+  <button class="btn secondary" type="submit">Save objective</button>
+</form>
+{% endmacro %}
+
+<div class="card" id="objectives">
+  <h2>Objectives</h2>
+  {% if plan and plan.objectives %}
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Objective and outcome</th><th scope="col">Metric</th><th scope="col">Baseline → current → target</th><th scope="col">Owner</th><th scope="col">Target date</th><th scope="col">Status</th><th scope="col">Progress</th></tr></thead>
+    <tbody>{% for o in plan.objectives %}<tr>
+      <td><strong>{{ o.objective }}</strong>{% if o.outcome %}<div class="small muted">{{ o.outcome }}</div>{% endif %}{% if o.evidence %}<div class="small">Evidence: {{ o.evidence }}</div>{% endif %}
+        {% if can_plan %}<details><summary class="small">Edit</summary>{{ objective_form(o, '/accounts/' ~ account.id ~ '/success-plan/objectives/' ~ o.id) }}
+          <form method="post" action="/accounts/{{ account.id }}/success-plan/objectives/{{ o.id }}/remove">{{ csrf_input() }}<input type="hidden" name="version" value="{{ plan.version }}"><button class="btn danger small" type="submit">Remove objective</button></form></details>{% endif %}</td>
+      <td class="small">{{ o.metric or '—' }}</td>
+      <td class="small">{{ o.baseline or '—' }} → {{ o.current or '—' }} → {{ o.target or '—' }}</td>
+      <td class="small">{{ names.get(o.owner_id, '—') }}</td>
+      <td class="small nowrap">{{ fdate(o.target_date) if o.target_date else '—' }}</td>
+      <td>{{ pb.status(o.status) }}</td>
+      <td>{{ pb.progress_bar(o.progress_pct) }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% else %}<p class="empty">No objectives yet.</p>{% endif %}
+  {% if can_plan %}<details><summary>Add an objective</summary>{{ objective_form(None, '/accounts/' ~ account.id ~ '/success-plan/objectives') }}</details>{% endif %}
+</div>
+
+{% macro milestone_form(m, action) %}
+{% set k = m.id if m else 'new' %}
+<form method="post" action="{{ action }}">{{ csrf_input() }}<input type="hidden" name="version" value="{{ plan.version if plan else '' }}">
+  <div class="field"><label for="m-t-{{ k }}">Milestone</label><input id="m-t-{{ k }}" name="title" value="{{ m.title if m }}" maxlength="120" required></div>
+  <div class="form-grid">
+    <div class="field"><label for="m-o-{{ k }}">Objective</label><select id="m-o-{{ k }}" name="objective_id"><option value="">None</option>{% for o in (plan.objectives if plan else []) %}<option value="{{ o.id }}"{{ ' selected' if m and m.objective_id == o.id }}>{{ o.objective | truncate(50) }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="m-own-{{ k }}">Owner</label><select id="m-own-{{ k }}" name="owner_id">{% for p in plan_people %}<option value="{{ p._id }}"{{ ' selected' if (m.owner_id if m and m.owner_id else user.id) == p._id }}>{{ p.name }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="m-d-{{ k }}">Target date</label><input id="m-d-{{ k }}" name="target_date" type="date" value="{{ m.target_date if m }}" required></div>
+    <div class="field"><label for="m-s-{{ k }}">Status</label><select id="m-s-{{ k }}" name="status">{% for s in milestone_statuses %}<option value="{{ s }}"{{ ' selected' if m and m.status == s }}>{{ L[s] }}</option>{% endfor %}</select></div>
+  </div>
+  <div class="field"><label for="m-e-{{ k }}">Evidence</label><textarea id="m-e-{{ k }}" name="evidence" rows="2" maxlength="1000">{{ (m.evidence or '') if m }}</textarea></div>
+  <button class="btn secondary" type="submit">Save milestone</button>
+</form>
+{% endmacro %}
+
+<div class="card" id="milestones">
+  <h2>Milestones</h2>
+  {% if plan and plan.milestones %}
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Milestone</th><th scope="col">Objective</th><th scope="col">Owner</th><th scope="col">Target date</th><th scope="col">Status</th></tr></thead>
+    <tbody>{% for m in plan.milestones | sort(attribute='target_date') %}<tr>
+      <td><strong>{{ m.title }}</strong>{% if m.source and m.source.execution_id %} <span class="small"><a href="/playbooks/executions/{{ m.source.execution_id }}">from a playbook</a></span>{% endif %}{% if m.evidence %}<div class="small">Evidence: {{ m.evidence }}</div>{% endif %}
+        {% if can_plan %}<details><summary class="small">Edit</summary>{{ milestone_form(m, '/accounts/' ~ account.id ~ '/success-plan/milestones/' ~ m.id) }}</details>{% endif %}</td>
+      <td class="small">{{ ((plan.objectives | selectattr('id', 'equalto', m.objective_id) | first) or {}).get('objective', '—') | truncate(60) }}</td>
+      <td class="small">{{ names.get(m.owner_id, '—') }}</td>
+      <td class="small nowrap">{{ fdate(m.target_date) }}</td>
+      <td>{{ pb.status(m.status) }}{% if m.completed_at %} <span class="small muted">{{ fdt(m.completed_at) }}</span>{% endif %}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% else %}<p class="empty">No milestones yet.</p>{% endif %}
+  {% if can_plan %}<details><summary>Add a milestone</summary>{{ milestone_form(None, '/accounts/' ~ account.id ~ '/success-plan/milestones') }}</details>{% endif %}
+</div>
+
+{% if plan_history %}
+<div class="card"><h2>History</h2>
+  <ul class="plain small">{% for h in plan_history %}<li>Version {{ h.version }} · {{ fdt(h.updated_at) }} · {{ names.get(h.updated_by, 'Automatic') if h.updated_by else ('Imported from the CRM' if h.action == 'imported' else 'Automatic') }} · {{ h.action | replace('_', ' ') }} · {{ L.get(h.status, h.status) }}</li>{% endfor %}</ul>
+</div>
+{% endif %}

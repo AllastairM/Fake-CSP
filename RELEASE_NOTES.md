@@ -1,5 +1,22 @@
 # Release notes
 
+## 0.8.0: guide Phase 8, playbooks, success plans and automation (unreleased)
+
+**New**
+- **Playbooks page:** my work (open tasks and running playbooks), running playbooks with filters, the template library and success plans across the portfolio.
+- **Template library:** the ten PRD templates (Customer Onboarding, Adoption, Low Product Usage, At-Risk Customer, Critical Customer Escalation, Executive Engagement, Renewal Management, Expansion Opportunity, Customer Feedback, Customer Offboarding), published and ready. Customer Onboarding works beside the CRM's onboarding project and never changes it.
+- **Visual builder** for CS Ops and CS leaders: a diagram of the workflow and a form for each step (start, trigger, condition, branch, task, wait, notification, email, assignment, survey, success plan milestone, escalation, completion). Problems are listed before publishing. Publishing makes a version that never changes; running playbooks stay on theirs. Duplicate, archive and restore templates, and view any published version.
+- **Triggers and conditions:** launch a playbook when an event happens (account created, subscription change, usage decline, health status change, health alert, renewal approaching, support escalation, playbook completed, CSQL created or updated) and its conditions hold. Eight operators with AND/OR groups. Every decision is shown with the values it saw.
+- **Executions:** launch from the account's Playbooks tab; tasks with owners, due dates, priorities and dependencies; waits that survive restarts; escalation; pause, resume, cancel, retry, reassign and notes. Overdue tasks escalate once.
+- **Success plans** on the account: status, objectives (outcome, metric, baseline, target, current value, owner, date, progress, evidence) and milestones, with progress and full history.
+- **Automation page** for CS Ops: rules with a trigger, conditions and up to five actions (create task, assign owner, internal email, notification, launch playbook, update open task priority, read-only CRM health note, escalate, follow-up, survey request), a test run that changes nothing, run history with each action's result, the work queue (retry and cancel), recent events, settings (renewal thresholds, overdue escalation days) and the migration. Managers and leaders can read it.
+- **Migration** of the CRM's success plans and risk plays: import, read-only shadow, cutover by CRM flag, rollback. Open risk plays stay open and keep their escalations and history.
+
+**Changed**
+- Durable work queue (`work_items`): retries with backoff, dead items, recovery after a crash, audited. New worker jobs `automation` (every 10 seconds) and `automation_hourly`.
+- Permissions: `playbook_template`, `playbook_execution`, `task`, `success_plan` and `automation` follow ROLE_MAPPING.
+- **Contract 1.3.0:** documents the migration-only success plan and risk play records and adds objective evidence and risk play updates. Needs Fake-CRM 0.2.5, which also locks those records after each cutover.
+
 ## 0.7.0: guide Phase 7, revenue, renewals and expansion (unreleased)
 
 **New**

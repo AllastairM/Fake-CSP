@@ -1,0 +1,119 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf_input with context %}
+{% import "_playbooks.html" as pb with context %}
+{% block title %}{{ a.name if a else 'New automation' }}{% endblock %}
+
+{% macro sel_field(name, value, kind='owner', multiple=False, label='Owner') -%}
+<div class="field"><label for="{{ name }}">{{ label }}</label>{{ pb.selector(name, value, sel, multiple, kind) }}{% if multiple %}<p class="small muted">Hold Ctrl or ⌘ to choose more than one.</p>{% endif %}</div>
+{%- endmacro %}
+
+{% macro action_fields(n, t, c) -%}
+{% set p = 'a_' ~ n ~ '_' ~ t ~ '_' %}
+{% if t == 'create_task' %}
+  <div class="field"><label for="{{ p }}title">Task</label><input id="{{ p }}title" name="{{ p }}title" value="{{ c.title or '' }}" maxlength="120"></div>
+  <div class="field"><label for="{{ p }}description">Instructions</label><textarea id="{{ p }}description" name="{{ p }}description" rows="2" maxlength="1000">{{ c.description or '' }}</textarea></div>
+  <div class="form-grid">{{ sel_field(p ~ 'owner', c.owner or 'account_csm') }}
+    <div class="field"><label for="{{ p }}due_in_days">Due in (days)</label><input id="{{ p }}due_in_days" name="{{ p }}due_in_days" type="number" min="0" max="365" value="{{ c.due_in_days if c.due_in_days is not none else 3 }}"></div>
+    <div class="field"><label for="{{ p }}priority">Priority</label><select id="{{ p }}priority" name="{{ p }}priority">{% for x in priorities %}<option{{ ' selected' if (c.priority or 'normal') == x }}>{{ x }}</option>{% endfor %}</select></div></div>
+{% elif t == 'assign_owner' %}
+  <div class="field"><label for="{{ p }}target">What gets the new owner</label><select id="{{ p }}target" name="{{ p }}target">{% for k, l in assign_targets.items() %}<option value="{{ k }}"{{ ' selected' if c.target == k }}>{{ l }}</option>{% endfor %}</select></div>
+  {{ sel_field(p ~ 'owner', c.owner or 'account_csm', label='New owner') }}
+{% elif t == 'send_email' %}
+  {{ sel_field(p ~ 'recipients', c.recipients or [], 'recipients', True, 'Send to') }}
+  <div class="field"><label for="{{ p }}subject">Subject</label><input id="{{ p }}subject" name="{{ p }}subject" value="{{ c.subject or '' }}" maxlength="150"></div>
+  <div class="field"><label for="{{ p }}body">Text</label><textarea id="{{ p }}body" name="{{ p }}body" rows="3" maxlength="3000">{{ c.body or '' }}</textarea></div>
+  <p class="small muted">Internal email to CSP users, recorded in the outbox; a provider arrives with guide Phase 10.</p>
+{% elif t == 'send_notification' %}
+  {{ sel_field(p ~ 'recipients', c.recipients or [], 'recipients', True, 'Notify') }}
+  <div class="field"><label for="{{ p }}message">Message</label><input id="{{ p }}message" name="{{ p }}message" value="{{ c.message or '' }}" maxlength="300"></div>
+{% elif t == 'launch_playbook' %}
+  <div class="field"><label for="{{ p }}template_id">Playbook</label><select id="{{ p }}template_id" name="{{ p }}template_id">{% for x in templates %}<option value="{{ x._id }}"{{ ' selected' if c.template_id == x._id }}>{{ x.name }}</option>{% endfor %}</select></div>
+  {{ sel_field(p ~ 'owner', c.owner or 'account_csm', label='Playbook owner') }}
+  <p class="small muted">Not launched again while the same playbook is already running on the account.</p>
+{% elif t == 'update_record' %}
+  <div class="form-grid"><div class="field"><label for="{{ p }}target">Record</label><select id="{{ p }}target" name="{{ p }}target">{% for k, l in update_targets.items() %}<option value="{{ k }}"{{ ' selected' if c.target == k }}>{{ l }}</option>{% endfor %}</select></div>
+  <div class="field"><label for="{{ p }}value">New value</label><select id="{{ p }}value" name="{{ p }}value">{% for x in priorities %}<option{{ ' selected' if c.value == x }}>{{ x }}</option>{% endfor %}</select></div></div>
+{% elif t == 'crm_operation' %}
+  <div class="field"><label for="{{ p }}operation">Operation</label><select id="{{ p }}operation" name="{{ p }}operation">{% for k, l in crm_operations.items() %}<option value="{{ k }}"{{ ' selected' if c.operation == k }}>{{ l }}</option>{% endfor %}</select></div>
+  <p class="small muted">Only operations the CRM contract already approves; they go through the normal outbox and owner flags.</p>
+{% elif t == 'escalate_account' %}
+  {{ sel_field(p ~ 'recipients', c.recipients or ['team_manager'], 'recipients', True, 'Escalate to') }}
+  <div class="field"><label for="{{ p }}reason">Reason</label><input id="{{ p }}reason" name="{{ p }}reason" value="{{ c.reason or '' }}" maxlength="300"></div>
+{% elif t == 'schedule_follow_up' %}
+  <div class="field"><label for="{{ p }}title">Follow-up task</label><input id="{{ p }}title" name="{{ p }}title" value="{{ c.title or '' }}" maxlength="120"></div>
+  <div class="form-grid"><div class="field"><label for="{{ p }}in_days">In (days)</label><input id="{{ p }}in_days" name="{{ p }}in_days" type="number" min="1" max="365" value="{{ c.in_days or 7 }}"></div>
+  {{ sel_field(p ~ 'owner', c.owner or 'account_csm') }}</div>
+{% elif t == 'request_survey' %}
+  <div class="field"><label for="{{ p }}survey">Survey</label><input id="{{ p }}survey" name="{{ p }}survey" value="{{ c.survey or '' }}" maxlength="80"></div>
+  <p class="small muted">Recorded now; surveys are sent from guide Phase 9.</p>
+{% endif %}
+{%- endmacro %}
+
+{% block content %}
+<p class="small"><a href="/automation">← Automation</a></p>
+<div class="page-head">
+  <div><h1>{{ a.name if a else 'New automation' }} {% if a %}{{ pb.status(a.status) }}{% endif %}</h1>
+    {% if a %}<p class="muted">Version {{ a.version }}{% if a.run_as %} · runs as {{ names.get(a.run_as) }}{% endif %} · updated {{ fdt(a.updated_at) }} by {{ names.get(a.updated_by, '—') }}</p>{% endif %}</div>
+  {% if a and can('automation', 'write') %}<div class="inline">
+    {% if a.status == 'active' %}<form method="post" action="/automation/{{ a._id }}/deactivate">{{ csrf_input() }}<button class="btn danger" type="submit">Deactivate</button></form>
+    {% else %}<form method="post" action="/automation/{{ a._id }}/activate">{{ csrf_input() }}<button class="btn" type="submit">Activate</button></form>{% endif %}
+  </div>{% endif %}
+</div>
+{% if a and a.status == 'active' %}<p class="source">Active automations cannot be edited. Deactivate it first; queued runs are cancelled and the next activation freezes a new version.</p>{% endif %}
+
+{% if a and can('automation', 'write') %}
+<div class="card"><h2>Test</h2>
+  <form method="get" action="/automation/{{ a._id }}" class="inline">
+    <div class="field"><label for="t-acc">Account id</label><input id="t-acc" name="test_account" value="{{ test.account_id if test else '' }}" placeholder="acc_00001" maxlength="40" required></div>
+    <button class="btn secondary" type="submit">Test against this account</button>
+  </form>
+  {% if test %}
+  <p><strong>{{ test.account_name }}</strong>: {{ 'the conditions match, so these actions would run:' if test.matched else 'the conditions do not match, so nothing would run.' }}</p>
+  {{ pb.explain(test.explain) }}
+  {% if test.actions %}<ol>{% for x in test.actions %}<li>{{ x }}</li>{% endfor %}</ol>{% endif %}
+  <p class="source">A test changes nothing. It uses the account's current data; event details such as the new health status are empty in a test.</p>
+  {% endif %}
+</div>
+{% endif %}
+
+<div class="card"><h2>Definition</h2>
+{% if editable %}
+<form method="post" action="{{ '/automation/' ~ a._id if a else '/automation' }}">
+  {{ csrf_input() }}{% if a %}<input type="hidden" name="lock" value="{{ a.lock }}">{% endif %}
+  <div class="field"><label for="f-name">Name</label><input id="f-name" name="name" value="{{ a.name if a else '' }}" maxlength="120" required></div>
+  <div class="field"><label for="f-desc">Description</label><textarea id="f-desc" name="description" rows="2" maxlength="500">{{ (a.description or '') if a }}</textarea></div>
+  <div class="field"><label for="f-trig">When</label><select id="f-trig" name="trigger">{% for k, tr in triggers.items() %}<option value="{{ k }}"{{ ' selected' if a and a.trigger.type == k }}>{{ tr[0] }}{{ ' (guide Phase 9)' if not tr[2] }}</option>{% endfor %}</select></div>
+  {{ pb.condition_editor('c', a.conditions if a else None, fields, ops, 'And only if') }}
+  <h3>Then</h3>
+  {% set acts = (a.actions if a else []) %}
+  {% for n in range(1, 6) %}{% set cur = acts[n - 1] if acts | length >= n else None %}
+  {% if cur or n == acts | length + 1 %}
+  <fieldset class="conditions"><legend>Action {{ n }}</legend>
+    <div class="field"><label for="a_type_{{ n }}">Do</label><select id="a_type_{{ n }}" name="a_type_{{ n }}"><option value="">{{ 'Remove this action' if cur else 'Nothing' }}</option>{% for k, at in action_types.items() %}<option value="{{ k }}"{{ ' selected' if cur and cur.type == k }}>{{ at[0] }}</option>{% endfor %}</select></div>
+    {% for k, at in action_types.items() %}
+    <details{{ ' open' if cur and cur.type == k }}><summary class="small">Settings for “{{ at[0] }}”</summary>{{ action_fields(n, k, cur.config if cur and cur.type == k else {}) }}</details>
+    {% endfor %}
+  </fieldset>
+  {% endif %}{% endfor %}
+  <p class="small muted">Choose what to do, open its settings and fill them in; only the settings of the chosen action are used. Save to add another action (up to five).</p>
+  <button class="btn" type="submit">Save</button>
+</form>
+{% else %}
+  <p><strong>When:</strong> {{ triggers.get(a.trigger.type, [a.trigger.type])[0] }}</p>
+  <p><strong>And only if:</strong> {{ describe_conditions(a.conditions) }}</p>
+  <p><strong>Then:</strong></p><ol>{% for x in a.actions %}<li>{{ describe(x) }}</li>{% endfor %}</ol>
+{% endif %}
+</div>
+
+{% if a %}
+<div class="grid g2">
+<div class="card"><h2>Recent runs</h2>
+  {% if recent %}<ul class="plain small">{% for r in recent %}<li><a href="/automation/runs/{{ r._id }}">{{ fdt(r.created_at) }}</a> · {{ pb.status(r.status) }} · {{ r.account_id or '' }}</li>{% endfor %}</ul>{% else %}<p class="empty">No runs yet.</p>{% endif %}
+</div>
+<div class="card"><h2>Activated versions</h2>
+  {% if versions %}<ul class="plain small">{% for v in versions %}<li>Version {{ v.version }} · {{ fdt(v.frozen_at) }} by {{ names.get(v.frozen_by, '—') }}</li>{% endfor %}</ul>{% else %}<p class="empty">Never activated.</p>{% endif %}
+  <p class="source">Each run uses the version that was active when its event arrived.</p>
+</div>
+</div>
+{% endif %}
+{% endblock %}

@@ -74,6 +74,25 @@ def _revenue(db, crm, worker, now_fn):
     return revenue.run(db, now_fn)
 
 
+def _automation(db, crm, worker, now_fn):
+    """Guide Phase 8: workflow events into automation runs and playbook launches, then due work."""
+    from ..services import events, executions, workqueue
+    from ..services.assignments import ownership
+    ownership(db, crm, capability="success_plans")  # refresh the cached CRM owner flags the steps read
+    out = events.consume(db, worker, now_fn)
+    out.update(workqueue.run_due(db, worker, now_fn))
+    out["repaired"] = executions.repair(db, now_fn())
+    return out
+
+
+def _automation_hourly(db, crm, worker, now_fn):
+    from ..services import automations, events, playbook_library, tasks
+    cfg = automations.settings(db)
+    return {"library_added": playbook_library.ensure(db),
+            "renewal_events": events.renewal_scan(db, cfg["renewal_thresholds"], now_fn().date()),
+            "tasks_escalated": tasks.escalate_overdue(db, cfg["overdue_escalation_days"], now_fn())}
+
+
 def _health_daily(db, crm, worker, now_fn):
     from ..services import health
     return health.run_daily(db, crm, now_fn)
@@ -91,6 +110,9 @@ JOBS: dict[str, tuple[timedelta, Callable, str]] = {
     "intelligence_events": (timedelta(minutes=1), _intelligence_events, "Refresh customer intelligence after changes"),
     "intelligence_daily": (timedelta(hours=1), _intelligence_daily, "Daily customer intelligence refresh"),
     "revenue": (timedelta(minutes=15), _revenue, "Revenue snapshots, period close and CSQL status"),
+    "automation": (timedelta(seconds=10), _automation, "Playbooks and automations: events, steps and retries"),
+    "automation_hourly": (timedelta(hours=1), _automation_hourly,
+                          "Renewal-approaching events and overdue task escalation"),
 }
 LEASE = timedelta(minutes=30)
 

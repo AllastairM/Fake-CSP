@@ -49,14 +49,28 @@ def upsert(db: Database, obj: str, item: dict, source: str) -> str:
     if deleted:
         prior = coll.find_one({"_id": item["id"]}, {"account_id": 1})
         doc["account_id"] = (prior or {}).get("account_id") or doc["account_id"]
+    before = coll.find_one({"_id": item["id"]}) if obj in WATCHED else None
     res = coll.update_one({"_id": item["id"], "version": {"$lt": doc["version"]}}, {"$set": doc})
     if res.matched_count:
+        _changed(db, obj, before, {"_id": item["id"], **doc}, "updated")
         return "updated"
     try:
         coll.insert_one({"_id": item["id"], **doc})
-        return "inserted"
     except DuplicateKeyError:
         return "stale"
+    _changed(db, obj, None, {"_id": item["id"], **doc}, "inserted")
+    return "inserted"
+
+
+# CRM objects whose changes can trigger playbooks and automations (guide Phase 8)
+WATCHED = frozenset({"account", "subscription", "usage_summary", "support_summary"})
+
+
+def _changed(db: Database, obj: str, before: dict | None, after: dict, outcome: str) -> None:
+    if obj not in WATCHED:
+        return
+    from ..services import events
+    events.on_cache_change(db, obj, before, after, outcome)
 
 
 def mark_deleted(db: Database, obj: str, record_id: str, version: int | None = None, source: str = "event") -> str:

@@ -222,3 +222,43 @@ table.bridge th[scope="row"] { font-weight: 500; }
 .nowrap { white-space: nowrap; }
 .renewal-card { border-left: 3px solid var(--border); padding-left: 12px; margin: 12px 0; }
 form.stack.wide { max-width: none; }
+
+/* guide Phase 8: playbook diagrams, meters, condition rows */
+.flow { overflow: auto; max-height: 720px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); }
+.flow svg { display: block; }
+.flow .edge { fill: none; stroke: var(--text-2); stroke-width: 1.5; }
+.flow .edge.back { stroke-dasharray: 4 3; stroke: var(--bad); }
+.flow .arrowhead { fill: var(--text-2); }
+.flow .edge-label { font-size: 11px; fill: var(--text-2); paint-order: stroke; stroke: var(--surface-2); stroke-width: 3px; }
+.flow .node rect { fill: var(--surface); stroke: var(--border); stroke-width: 1.5; }
+.flow .node text { fill: var(--text); }
+.flow .node .kind { font-size: 11px; fill: var(--text-2); text-transform: uppercase; letter-spacing: .03em; }
+.flow .node .label { font-size: 13px; font-weight: 600; }
+.flow .node.t-start rect, .flow .node.t-completion rect { fill: var(--primary-soft); }
+.flow .node.t-trigger rect { stroke: var(--primary); stroke-dasharray: 5 3; }
+.flow .node.t-condition rect, .flow .node.t-branch rect { fill: var(--warn-bg); }
+.flow .node.t-escalation rect { fill: var(--bad-bg); }
+.flow .node.done rect { stroke: var(--good); stroke-width: 2; }
+.flow .node.current rect { stroke: var(--primary); stroke-width: 3; }
+.flow .node.selected rect { stroke: var(--primary); stroke-width: 3; }
+.flow a:hover .node rect, .flow a:focus .node rect { stroke: var(--primary); stroke-width: 2.5; }
+.flow a:focus { outline: none; }
+.flow a:focus-visible .node rect { stroke-width: 4; }
+.meter { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.meter .track { fill: var(--surface-2); stroke: var(--border); stroke-width: .5; }
+.meter .fill { fill: var(--seq); }
+fieldset.conditions { border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 12px; margin: 0 0 12px; }
+fieldset.conditions legend { font-weight: 600; padding: 0 4px; }
+.rule-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1.4fr) minmax(0, 1.6fr); gap: 6px; margin-bottom: 6px; }
+.field.check { display: flex; align-items: center; gap: 6px; }
+.field.check input { width: auto; }
+.inline-menu { display: inline-block; vertical-align: top; }
+.inline-menu > summary { list-style: none; display: inline-block; }
+.inline-menu[open] { display: block; margin-top: 6px; }
+.inline-menu form { margin: 4px 0; display: flex; gap: 6px; flex-wrap: wrap; }
+.stat .small-value { font-size: 16px; }
+.warn-text { color: var(--warn); }
+.builder { display: grid; grid-template-columns: minmax(0, 3fr) minmax(320px, 2fr); gap: 16px; align-items: start; }
+@media (max-width: 1000px) { .builder { grid-template-columns: 1fr; } }
+.btn:disabled, .btn[disabled] { opacity: .5; cursor: not-allowed; }
+.btn:disabled:hover { background: var(--primary); }

@@ -1,7 +1,7 @@
 {
- "_comment": "Synthetic fixture exported from the Fake-CRM seed (SEED_VERSION 5, seed day 2026-12-08). Shapes follow contracts/crm-api/openapi.yaml 1.2.0. Guide Phase 7 added contracts, ARR movements (split by product since 1.2.0), CSQL opportunities and six customers with expansion, contraction or churn. Contains no real data.",
+ "_comment": "Synthetic fixture exported from the Fake-CRM seed (SEED_VERSION 5, seed day 2026-12-08). Shapes follow contracts/crm-api/openapi.yaml 1.3.0. Guide Phase 7 added contracts, ARR movements (split by product since 1.2.0), CSQL opportunities and six customers with expansion, contraction or churn; guide Phase 8 added the migration-only success plans and risk plays. Contains no real data.",
  "as_of": "2026-12-08T09:00:00Z",
- "contract_version": "1.2.0",
+ "contract_version": "1.3.0",
  "accounts": [
   {
    "id": "acc_00001",
@@ -7221,5 +7221,526 @@
    "redacted_fields": []
   }
  ],
- "opportunities": []
+ "opportunities": [],
+ "success_plans": [
+  {
+   "id": "spl_00001",
+   "account_id": "acc_00025",
+   "owner_id": "usr_csm2",
+   "objectives": [
+    {
+     "id": "obj_00001",
+     "objective": "Cut policy review cycle time by 40%",
+     "measure": "Synthetic KPI",
+     "target": "Agreed in QBR",
+     "status": "On Track",
+     "due_date": "2026-10-22",
+     "owner_id": "usr_csm2",
+     "evidence": null
+    },
+    {
+     "id": "obj_00002",
+     "objective": "Zero repeat audit findings",
+     "measure": "Synthetic KPI",
+     "target": "Agreed in QBR",
+     "status": "On Track",
+     "due_date": "2027-02-26",
+     "owner_id": "usr_csm2",
+     "evidence": null
+    }
+   ],
+   "version": 1,
+   "updated_at": "2026-12-08T09:00:00Z"
+  },
+  {
+   "id": "spl_00002",
+   "account_id": "acc_00028",
+   "owner_id": "usr_csm3",
+   "objectives": [
+    {
+     "id": "obj_00003",
+     "objective": "All sites on one document system",
+     "measure": "Synthetic KPI",
+     "target": "Agreed in QBR",
+     "status": "On Track",
+     "due_date": "2026-11-18",
+     "owner_id": "usr_csm3",
+     "evidence": null
+    },
+    {
+     "id": "obj_00004",
+     "objective": "Training attestations at 98% completion",
+     "measure": "Synthetic KPI",
+     "target": "Agreed in QBR",
+     "status": "On Track",
+     "due_date": "2026-10-27",
+     "owner_id": "usr_csm3",
+     "evidence": null
+    }
+   ],
+   "version": 1,
+   "updated_at": "2026-12-08T09:00:00Z"
+  },
+  {
+   "id": "spl_00003",
+   "account_id": "acc_00032",
+   "owner_id": "usr_csm4",
+   "objectives": [
+    {
+     "id": "obj_00005",
+     "objective": "Cut policy review cycle time by 40%",
+     "measure": "Synthetic KPI",
+     "target": "Agreed in QBR",
+     "status": "On Track",
+     "due_date": "2026-11-04",
+     "owner_id": "usr_csm4",
+     "evidence": null
+    },
+    {
+     "id": "obj_00006",
+     "objective": "Zero repeat audit findings",
+     "measure": "Synthetic KPI",
+     "target": "Agreed in QBR",
+     "status": "On Track",
+     "due_date": "2027-03-24",
+     "owner_id": "usr_csm4",
+     "evidence": null
+    }
+   ],
+   "version": 1,
+   "updated_at": "2026-12-08T09:00:00Z"
+  },
+  {
+   "id": "spl_00004",
+   "account_id": "acc_00037",
+   "owner_id": "usr_csm5",
+   "objectives": [
+    {
+     "id": "obj_00007",
+     "objective": "Inspection readiness in under 2 weeks",
+     "measure": "Synthetic KPI",
+     "target": "Agreed in QBR",
+     "status": "On Track",
+     "due_date": "2027-05-29",
+     "owner_id": "usr_csm5",
+     "evidence": null
+    },
+    {
+     "id": "obj_00008",
+     "objective": "Training attestations at 98% completion",
+     "measure": "Synthetic KPI",
+     "target": "Agreed in QBR",
+     "status": "On Track",
+     "due_date": "2027-01-07",
+     "owner_id": "usr_csm5",
+     "evidence": null
+    }
+   ],
+   "version": 1,
+   "updated_at": "2026-12-08T09:00:00Z"
+  },
+  {
+   "id": "spl_00008",
+   "account_id": "acc_00052",
+   "owner_id": "usr_csm4",
+   "objectives": [
+    {
+     "id": "obj_00015",
+     "objective": "All sites on one document system",
+     "measure": "Synthetic KPI",
+     "target": "Agreed in QBR",
+     "status": "On Track",
+     "due_date": "2026-11-30",
+     "owner_id": "usr_csm4",
+     "evidence": null
+    },
+    {
+     "id": "obj_00016",
+     "objective": "Cut policy review cycle time by 40%",
+     "measure": "Synthetic KPI",
+     "target": "Agreed in QBR",
+     "status": "On Track",
+     "due_date": "2026-11-17",
+     "owner_id": "usr_csm4",
+     "evidence": null
+    }
+   ],
+   "version": 1,
+   "updated_at": "2026-12-08T09:00:00Z"
+  },
+  {
+   "id": "spl_00019",
+   "account_id": "acc_00072",
+   "owner_id": "usr_csm1",
+   "objectives": [
+    {
+     "id": "obj_00037",
+     "objective": "Cut policy review cycle time by 40%",
+     "measure": "Synthetic KPI",
+     "target": "Agreed in QBR",
+     "status": "Achieved",
+     "due_date": "2027-03-18",
+     "owner_id": "usr_csm1",
+     "evidence": null
+    },
+    {
+     "id": "obj_00038",
+     "objective": "Training attestations at 98% completion",
+     "measure": "Synthetic KPI",
+     "target": "Agreed in QBR",
+     "status": "Achieved",
+     "due_date": "2027-01-18",
+     "owner_id": "usr_csm1",
+     "evidence": null
+    },
+    {
+     "id": "obj_00039",
+     "objective": "Zero repeat audit findings",
+     "measure": "Synthetic KPI",
+     "target": "Agreed in QBR",
+     "status": "On Track",
+     "due_date": "2026-11-12",
+     "owner_id": "usr_csm1",
+     "evidence": null
+    }
+   ],
+   "version": 1,
+   "updated_at": "2026-12-08T09:00:00Z"
+  },
+  {
+   "id": "spl_00020",
+   "account_id": "acc_00073",
+   "owner_id": "usr_csm2",
+   "objectives": [
+    {
+     "id": "obj_00040",
+     "objective": "Inspection readiness in under 2 weeks",
+     "measure": "Synthetic KPI",
+     "target": "Agreed in QBR",
+     "status": "Achieved",
+     "due_date": "2027-03-26",
+     "owner_id": "usr_csm2",
+     "evidence": null
+    },
+    {
+     "id": "obj_00041",
+     "objective": "Zero repeat audit findings",
+     "measure": "Synthetic KPI",
+     "target": "Agreed in QBR",
+     "status": "Achieved",
+     "due_date": "2027-03-28",
+     "owner_id": "usr_csm2",
+     "evidence": null
+    },
+    {
+     "id": "obj_00042",
+     "objective": "Cut policy review cycle time by 40%",
+     "measure": "Synthetic KPI",
+     "target": "Agreed in QBR",
+     "status": "On Track",
+     "due_date": "2027-02-08",
+     "owner_id": "usr_csm2",
+     "evidence": null
+    }
+   ],
+   "version": 1,
+   "updated_at": "2026-12-08T09:00:00Z"
+  },
+  {
+   "id": "spl_00034",
+   "account_id": "acc_00087",
+   "owner_id": "usr_csm1",
+   "objectives": [
+    {
+     "id": "obj_00082",
+     "objective": "All sites on one document system",
+     "measure": "Synthetic KPI",
+     "target": "Agreed in QBR",
+     "status": "Achieved",
+     "due_date": "2027-01-03",
+     "owner_id": "usr_csm1",
+     "evidence": null
+    },
+    {
+     "id": "obj_00083",
+     "objective": "Cut policy review cycle time by 40%",
+     "measure": "Synthetic KPI",
+     "target": "Agreed in QBR",
+     "status": "Achieved",
+     "due_date": "2027-03-24",
+     "owner_id": "usr_csm1",
+     "evidence": null
+    },
+    {
+     "id": "obj_00084",
+     "objective": "Training attestations at 98% completion",
+     "measure": "Synthetic KPI",
+     "target": "Agreed in QBR",
+     "status": "On Track",
+     "due_date": "2027-02-15",
+     "owner_id": "usr_csm1",
+     "evidence": null
+    }
+   ],
+   "version": 1,
+   "updated_at": "2026-12-08T09:00:00Z"
+  },
+  {
+   "id": "spl_00037",
+   "account_id": "acc_00091",
+   "owner_id": "usr_csm5",
+   "objectives": [
+    {
+     "id": "obj_00091",
+     "objective": "Zero repeat audit findings",
+     "measure": "Synthetic KPI",
+     "target": "Agreed in QBR",
+     "status": "Achieved",
+     "due_date": "2027-01-17",
+     "owner_id": "usr_csm5",
+     "evidence": null
+    },
+    {
+     "id": "obj_00092",
+     "objective": "Cut policy review cycle time by 40%",
+     "measure": "Synthetic KPI",
+     "target": "Agreed in QBR",
+     "status": "Achieved",
+     "due_date": "2026-10-22",
+     "owner_id": "usr_csm5",
+     "evidence": null
+    },
+    {
+     "id": "obj_00093",
+     "objective": "All sites on one document system",
+     "measure": "Synthetic KPI",
+     "target": "Agreed in QBR",
+     "status": "On Track",
+     "due_date": "2026-10-09",
+     "owner_id": "usr_csm5",
+     "evidence": null
+    }
+   ],
+   "version": 1,
+   "updated_at": "2026-12-08T09:00:00Z"
+  },
+  {
+   "id": "spl_00051",
+   "account_id": "acc_00113",
+   "owner_id": "usr_csm2",
+   "objectives": [
+    {
+     "id": "obj_00133",
+     "objective": "Inspection readiness in under 2 weeks",
+     "measure": "Synthetic KPI",
+     "target": "Agreed in QBR",
+     "status": "At Risk",
+     "due_date": "2027-06-06",
+     "owner_id": "usr_csm2",
+     "evidence": null
+    },
+    {
+     "id": "obj_00134",
+     "objective": "Cut policy review cycle time by 40%",
+     "measure": "Synthetic KPI",
+     "target": "Agreed in QBR",
+     "status": "On Track",
+     "due_date": "2026-11-27",
+     "owner_id": "usr_csm2",
+     "evidence": null
+    },
+    {
+     "id": "obj_00135",
+     "objective": "Training attestations at 98% completion",
+     "measure": "Synthetic KPI",
+     "target": "Agreed in QBR",
+     "status": "Missed",
+     "due_date": "2027-02-18",
+     "owner_id": "usr_csm2",
+     "evidence": null
+    }
+   ],
+   "version": 1,
+   "updated_at": "2026-12-08T09:00:00Z"
+  },
+  {
+   "id": "spl_00052",
+   "account_id": "acc_00117",
+   "owner_id": "usr_csm1",
+   "objectives": [
+    {
+     "id": "obj_00136",
+     "objective": "Zero repeat audit findings",
+     "measure": "Synthetic KPI",
+     "target": "Agreed in QBR",
+     "status": "At Risk",
+     "due_date": "2026-12-18",
+     "owner_id": "usr_csm1",
+     "evidence": null
+    },
+    {
+     "id": "obj_00137",
+     "objective": "Training attestations at 98% completion",
+     "measure": "Synthetic KPI",
+     "target": "Agreed in QBR",
+     "status": "On Track",
+     "due_date": "2027-01-01",
+     "owner_id": "usr_csm1",
+     "evidence": null
+    },
+    {
+     "id": "obj_00138",
+     "objective": "Cut policy review cycle time by 40%",
+     "measure": "Synthetic KPI",
+     "target": "Agreed in QBR",
+     "status": "Missed",
+     "due_date": "2026-11-19",
+     "owner_id": "usr_csm1",
+     "evidence": null
+    }
+   ],
+   "version": 1,
+   "updated_at": "2026-12-08T09:00:00Z"
+  },
+  {
+   "id": "spl_00053",
+   "account_id": "acc_00120",
+   "owner_id": "usr_csm4",
+   "objectives": [
+    {
+     "id": "obj_00139",
+     "objective": "Zero repeat audit findings",
+     "measure": "Synthetic KPI",
+     "target": "Agreed in QBR",
+     "status": "At Risk",
+     "due_date": "2027-06-01",
+     "owner_id": "usr_csm4",
+     "evidence": null
+    },
+    {
+     "id": "obj_00140",
+     "objective": "All sites on one document system",
+     "measure": "Synthetic KPI",
+     "target": "Agreed in QBR",
+     "status": "On Track",
+     "due_date": "2026-11-24",
+     "owner_id": "usr_csm4",
+     "evidence": null
+    }
+   ],
+   "version": 1,
+   "updated_at": "2026-12-08T09:00:00Z"
+  },
+  {
+   "id": "spl_00054",
+   "account_id": "acc_00121",
+   "owner_id": "usr_csm5",
+   "objectives": [
+    {
+     "id": "obj_00141",
+     "objective": "Zero repeat audit findings",
+     "measure": "Synthetic KPI",
+     "target": "Agreed in QBR",
+     "status": "At Risk",
+     "due_date": "2026-12-30",
+     "owner_id": "usr_csm5",
+     "evidence": null
+    },
+    {
+     "id": "obj_00142",
+     "objective": "Cut policy review cycle time by 40%",
+     "measure": "Synthetic KPI",
+     "target": "Agreed in QBR",
+     "status": "On Track",
+     "due_date": "2026-11-28",
+     "owner_id": "usr_csm5",
+     "evidence": null
+    }
+   ],
+   "version": 1,
+   "updated_at": "2026-12-08T09:00:00Z"
+  }
+ ],
+ "risk_plays": [
+  {
+   "id": "rsk_00001",
+   "account_id": "acc_00112",
+   "owner_id": "usr_csm1",
+   "risk_reason": "Declining usage",
+   "action_plan": "Weekly exec check-in; remediation plan with Support; re-enable power users",
+   "next_review": "2026-12-18",
+   "status": "Open",
+   "escalated": false,
+   "escalated_to": null,
+   "opened_at": "2026-11-18T15:00:00+00:00",
+   "opened_by": "usr_csm1",
+   "updates": [],
+   "version": 1,
+   "updated_at": "2026-12-08T09:00:00Z"
+  },
+  {
+   "id": "rsk_00002",
+   "account_id": "acc_00114",
+   "owner_id": "usr_csm3",
+   "risk_reason": "Declining usage",
+   "action_plan": "Weekly exec check-in; remediation plan with Support; re-enable power users",
+   "next_review": "2026-12-22",
+   "status": "Open",
+   "escalated": false,
+   "escalated_to": null,
+   "opened_at": "2026-11-18T15:00:00+00:00",
+   "opened_by": "usr_csm3",
+   "updates": [],
+   "version": 1,
+   "updated_at": "2026-12-08T09:00:00Z"
+  },
+  {
+   "id": "rsk_00003",
+   "account_id": "acc_00116",
+   "owner_id": "usr_csm5",
+   "risk_reason": "Declining usage",
+   "action_plan": "Weekly exec check-in; remediation plan with Support; re-enable power users",
+   "next_review": "2026-12-18",
+   "status": "Open",
+   "escalated": false,
+   "escalated_to": null,
+   "opened_at": "2026-11-18T15:00:00+00:00",
+   "opened_by": "usr_csm5",
+   "updates": [],
+   "version": 1,
+   "updated_at": "2026-12-08T09:00:00Z"
+  },
+  {
+   "id": "rsk_00004",
+   "account_id": "acc_00118",
+   "owner_id": "usr_csm2",
+   "risk_reason": "Declining usage",
+   "action_plan": "Weekly exec check-in; remediation plan with Support; re-enable power users",
+   "next_review": "2026-12-11",
+   "status": "Open",
+   "escalated": false,
+   "escalated_to": null,
+   "opened_at": "2026-11-18T15:00:00+00:00",
+   "opened_by": "usr_csm2",
+   "updates": [],
+   "version": 1,
+   "updated_at": "2026-12-08T09:00:00Z"
+  },
+  {
+   "id": "rsk_00005",
+   "account_id": "acc_00120",
+   "owner_id": "usr_csm4",
+   "risk_reason": "Support escalations",
+   "action_plan": "Weekly exec check-in; remediation plan with Support; re-enable power users",
+   "next_review": "2026-12-20",
+   "status": "Open",
+   "escalated": true,
+   "escalated_to": "usr_vpcx",
+   "opened_at": "2026-11-18T15:00:00+00:00",
+   "opened_by": "usr_csm4",
+   "updates": [],
+   "version": 1,
+   "updated_at": "2026-12-08T09:00:00Z"
+  }
+ ]
 }

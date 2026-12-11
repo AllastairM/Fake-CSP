@@ -101,6 +101,13 @@ def _touch(db: Database, account_id: str, why: str) -> None:
     intelligence.enqueue(db, account_id, why)
 
 
+def _event(db: Database, csql_id: str, account_id: str, status: str, created: bool = False) -> None:
+    """Playbooks and automations react to CSQLs (guide Phase 8)."""
+    from . import events
+    events.emit(db, "csql.created" if created else "csql.updated", account_id,
+                {"csql_id": csql_id, "status": status, "kind": status}, f"csql:{csql_id}:{status}")
+
+
 def _check_write(db: Database, user: CurrentUser, grant: Grant, account: dict) -> None:
     if not grant.sees(account["id"]):
         raise Forbidden("The CRM does not let you see this account.")
@@ -216,6 +223,7 @@ def create(db: Database, user: CurrentUser, grant: Grant, account: dict, form: d
             "by": user.id, "at": now}}, upsert=True)
     audit(db, user, "csql_created", "csql", doc["_id"], detail={"account_id": account["id"], "type": doc["type"]})
     _touch(db, account["id"], "CSQL created")
+    _event(db, doc["_id"], account["id"], "draft", created=True)
     return doc
 
 
@@ -261,6 +269,7 @@ def withdraw(db: Database, user: CurrentUser, grant: Grant, account: dict, csql_
         raise Invalid("Only a draft or failed CSQL can be withdrawn.")
     audit(db, user, "csql_withdrawn", "csql", csql_id, detail={"account_id": account["id"]})
     _touch(db, account["id"], "CSQL withdrawn")
+    _event(db, csql_id, account["id"], "withdrawn")
 
 
 def body_for(db: Database, csql: dict, user: CurrentUser) -> dict:
@@ -297,6 +306,7 @@ def submit(db: Database, user: CurrentUser, grant: Grant, account: dict, csql_id
         "$push": {"history": {"at": now, "by": user.id, "status": "submitted", "note": "Sent to the CRM"}}})
     if got is None:
         raise Invalid("This CSQL changed or was submitted a moment ago. Reload it.")
+    _event(db, csql_id, account["id"], f"submitted_{got['version']}")
     body = body_for(db, cur, user)
     prior = db.crm_outbox.find_one({"kind": "csql", "idempotency_key": csql_id})
     if prior and prior["status"] == "failed" and prior.get("error_kind") == "rejected":
@@ -357,6 +367,7 @@ def _apply_outbox(db: Database, csql: dict, entry: dict) -> bool:
                                   "note": f"CRM opportunity {r.get('opportunity_id')} created"}}})
         audit(db, None, "csql_opportunity_created", "csql", csql["_id"],
               detail={"opportunity_id": r.get("opportunity_id"), "replayed": bool(r.get("replayed"))})
+        _event(db, csql["_id"], csql["account_id"], "created")
         return True
     finished, submitted = entry.get("finished_at"), (csql.get("submission") or {}).get("submitted_at")
     if finished and submitted and as_utc(finished) < as_utc(submitted):
@@ -390,6 +401,7 @@ def _apply_opportunity(db: Database, csql: dict, opp: dict) -> bool:
         audit(db, None, f"csql_{status}" if status in ("won", "lost") else "csql_stage_changed", "csql", csql["_id"],
               detail={"opportunity_id": opp["_id"], "stage": rec.get("stage")})
         _touch(db, csql["account_id"], f"CSQL {status}")
+        _event(db, csql["_id"], csql["account_id"], status)
     db.csqls.update_one({"_id": csql["_id"]}, update)
     return True
 

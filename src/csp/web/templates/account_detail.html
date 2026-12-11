@@ -688,10 +688,10 @@
   {% endif %}
   {% endif %}
 {% elif tab == 'playbooks' %}
-  {{ placeholder('Playbooks', 8, 'Triggered plays with tasks, owners, reviews and escalation.') }}
+  {% if pb_denied %}<div class="card"><p class="empty">Your role does not include playbooks.</p></div>{% else %}{% include "_account_playbooks.html" %}{% endif %}
 {% elif tab == 'surveys' %}
   {{ placeholder('Surveys', 9, 'NPS and CSAT responses and follow-ups for this customer.') }}
 {% elif tab == 'success-plans' %}
-  {{ placeholder('Success Plans', 8, 'Objectives, measures, targets and evidence, owned by the CSP.') }}
+  {% if plan_denied %}<div class="card"><p class="empty">Your role does not include success plans.</p></div>{% else %}{% include "_account_success_plan.html" %}{% endif %}
 {% endif %}
 {% endblock %}

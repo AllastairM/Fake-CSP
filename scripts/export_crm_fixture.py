@@ -131,12 +131,28 @@ opportunities = [{"id": o["_id"], "account_id": o["account_id"], "csql_id": o.ge
                   "updated_at": AS_OF, "redacted_fields": []}
                  for o in db.opportunities.find({"account_id": {"$in": sorted(ids)}, "opp_type": "Expansion",
                                                  "csql_id": {"$exists": True, "$ne": None}}).sort("_id", 1)]
+# guide Phase 8: the migration-only success plans and risk plays of the same accounts (contract 1.3.0 shapes)
+success_plans = [{"id": p["_id"], "account_id": p["account_id"], "owner_id": p.get("owner_id"),
+                  "objectives": [{"id": o.get("_id"), "objective": o.get("objective"), "measure": o.get("measure"),
+                                  "target": o.get("target"), "status": o.get("status"), "due_date": iso(o.get("due_date")),
+                                  "owner_id": o.get("owner_id"), "evidence": o.get("evidence")}
+                                 for o in p.get("objectives") or []], "version": 1, "updated_at": AS_OF}
+                 for p in db.success_plans.find({"account_id": {"$in": sorted(ids)}}).sort("_id", 1)]
+risk_plays = [{"id": r["_id"], "account_id": r["account_id"], "owner_id": r.get("owner_id"),
+               "risk_reason": r.get("risk_reason"), "action_plan": r.get("action_plan"),
+               "next_review": iso(r.get("next_review")), "status": r.get("status"), "escalated": bool(r.get("escalated")),
+               "escalated_to": r.get("escalated_to"), "opened_at": iso(r.get("opened_at")),
+               "opened_by": r.get("opened_by"),
+               "updates": [{"at": iso(u.get("at")), "by": u.get("by"), "note": u.get("note"), "status": u.get("status")}
+                           for u in r.get("updates") or []], "version": 1, "updated_at": AS_OF}
+              for r in db.risk_plays.find({"account_id": {"$in": sorted(ids)}}).sort("_id", 1)]
 out = {"_comment": "Synthetic fixture exported from the Fake-CRM seed (SEED_VERSION 5, seed day 2026-12-08). "
-                   "Shapes follow contracts/crm-api/openapi.yaml 1.2.0. Guide Phase 7 added contracts, ARR movements "
+                   "Shapes follow contracts/crm-api/openapi.yaml 1.3.0. Guide Phase 7 added contracts, ARR movements "
                    "(split by product since 1.2.0), CSQL opportunities and six customers with expansion, contraction "
-                   "or churn. Contains no real data.",
-       "as_of": AS_OF, "contract_version": "1.2.0", "accounts": [acct(a) for a in picked],
+                   "or churn; guide Phase 8 added the migration-only success plans and risk plays. Contains no real data.",
+       "as_of": AS_OF, "contract_version": "1.3.0", "accounts": [acct(a) for a in picked],
        "contacts": list(contacts.values()), "renewals": renewals, "subscriptions": subs, "usage": usage,
-       "users": users, "contracts": contracts, "arr_movements": movements, "opportunities": opportunities}
+       "users": users, "contracts": contracts, "arr_movements": movements, "opportunities": opportunities,
+       "success_plans": success_plans, "risk_plays": risk_plays}
 json.dump(out, open(sys.argv[1], "w", encoding="utf-8"), indent=1, sort_keys=False)
 print({k: len(v) for k, v in out.items() if isinstance(v, list)})
