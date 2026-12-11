@@ -23,7 +23,7 @@ from pathlib import Path
 from . import INTEGRATION_USER_ID, Acting, CrmConflict, CrmForbidden, CrmNotFound, CrmNotLinked, CrmRejected, scrub
 
 FIXTURE = Path(__file__).parent / "fixtures" / "crm_fixture.json"
-CONTRACT_VERSION = "1.1.0"
+CONTRACT_VERSION = "1.2.0"
 
 ALL, ASSIGNED = "all", "assigned"
 
@@ -58,7 +58,7 @@ COMMERCIAL_FIELDS = {
     "renewal": ("current_arr_usd", "expected_arr_usd", "renewal_arr_usd"),
     "subscription": ("arr_usd",),
     "contract": ("arr_usd", "total_value_usd"),
-    "arr_movement": ("arr_usd", "amount", "fx_rate"),
+    "arr_movement": ("arr_usd", "amount", "fx_rate", "products"),
     "opportunity": ("amount_usd",),
 }
 OWNER_FIELDS = ("owner_id", "sdr_id", "ae_id", "csm_id", "onboarding_owner_id")

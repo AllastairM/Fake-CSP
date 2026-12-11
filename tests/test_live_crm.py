@@ -141,7 +141,7 @@ def _customer_of(live, csm: str) -> dict:
 
 def test_every_read_matches_the_contract(live):
     meta = live.crm.get_meta()
-    assert meta["contract_version"] == "1.1.0"
+    assert meta["contract_version"] == "1.2.0"
     csm = live.as_user("usr_csm1")
     access = live.crm.get_access(csm)
     page = live.crm.list_accounts(csm, limit=50)
@@ -613,22 +613,27 @@ def test_revenue_from_the_real_crm_ledger_matches_its_report_and_writes_nothing(
     year = str(date.today().year)
     snap = db.revenue_snapshots.find_one({"_id": f"year:{year}:company:all"})
     crm = reporting.retention(live.store, date(int(year), 1, 1), date.today())
-    # Where the CRM's own ledger and subscriptions disagree, rolling back gives some accounts negative ARR on
-    # 1 January. The CRM report counts that; the CSP starts them at zero and shows the gap as unexplained.
+    # The CRM's ledger agrees with its subscriptions, overall and per product (Fake-CRM T-29), so nothing is
+    # flagged or unexplained and the CSP's company figures equal the CRM report's
     inp = revenue._inputs(db, "employee_band")
-    negative = sum(min(0.0, revenue.arr_at(inp, aid, date(int(year), 1, 1))) for aid in inp["ids"]
-                   if not db.revenue_snapshots.find_one({"_id": f"year:{int(year) - 1}:account:{aid}"}))
-    assert snap["starting_arr"] + negative == pytest.approx(crm["start_arr"], abs=0.02)
-    assert snap["unexplained_arr"] == pytest.approx(negative, abs=0.02)
-    assert snap["ending_arr"] + snap["unexplained_arr"] == pytest.approx(crm["end_arr"], abs=0.02)
-    flagged = {i["account_id"] for i in revenue.report(db, _all_grant(db, live), "year", year)["issues"]
-               if "negative ARR" in i["issue"]}
-    assert {aid for aid in inp["ids"] if revenue.arr_at(inp, aid, date(int(year), 1, 1)) < -0.5} <= flagged
+    assert inp["issues"] == []
+    assert snap["starting_arr"] == pytest.approx(crm["start_arr"], abs=0.02)
+    assert snap["ending_arr"] == pytest.approx(crm["end_arr"], abs=0.02)
+    assert snap["unexplained_arr"] == pytest.approx(0, abs=0.02)
     for kind, sign in (("new", 1), ("expansion", 1), ("contraction", -1), ("churn", -1)):
         assert snap[f"{kind}_arr"] == pytest.approx(sign * crm["movements"][kind], abs=0.02), kind
-    # GRR: same losses; the only difference is the CRM's denominator, which includes the negative starts
     lost = snap["contraction_arr"] + snap["churn_arr"]
     assert snap["cohort_lost_arr"] == pytest.approx(lost)  # every loss in this seed is on a starting customer
     base = snap["cohort_starting_arr"]
-    assert snap["grr"] == pytest.approx((base - lost) / base, abs=1e-6)
-    assert crm["grr"] == pytest.approx((base + negative - lost) / (base + negative), abs=1e-6)
+    assert base == pytest.approx(crm["start_arr"], abs=0.02)
+    assert snap["grr"] == pytest.approx(crm["grr"], abs=1e-6)
+    # NRR: the CRM report counts all expansion; the CSP only the cohort's (customers that started the year)
+    assert crm["nrr"] == pytest.approx((base - lost + snap["expansion_arr"]) / base, abs=1e-6)
+    assert snap["nrr"] == pytest.approx((base - lost + snap["cohort_expansion_arr"]) / base, abs=1e-6)
+    # by product: every movement carries its split, so the products add up to the company with nothing unassigned
+    rows = list(db.revenue_snapshots.find({"kind": "year", "period": year, "scope": "product"}))
+    assert rows and revenue.UNASSIGNED not in {r["scope_id"] for r in rows}
+    for k in ("starting_arr", "new_arr", "expansion_arr", "contraction_arr", "churn_arr", "ending_arr"):
+        assert sum(r[k] for r in rows) == pytest.approx(snap[k], abs=0.05), k
+    names = {d["_id"]: d["name"] for d in live.store.products.find()}
+    assert all(r["scope_name"] == names[r["scope_id"]] for r in rows)

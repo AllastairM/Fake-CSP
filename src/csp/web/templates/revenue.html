@@ -94,6 +94,20 @@
 </div>
 {% endif %}
 
+{% if data.products %}
+<div class="card">
+  <h2>By product</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Product</th><th scope="col" class="num">Accounts</th><th scope="col" class="num">Starting</th><th scope="col" class="num">New</th><th scope="col" class="num">Expansion</th><th scope="col" class="num">Contraction</th><th scope="col" class="num">Churn</th><th scope="col" class="num">Ending</th><th scope="col" class="num">GRR</th><th scope="col" class="num">NRR</th></tr></thead>
+    <tbody>{% for s in data.products %}<tr><td>{{ s.scope_name }}{% if s.adjustments_arr %} <span class="badge warn" title="Late correction to a closed period">adjusted</span>{% endif %}</td><td class="num">{{ s.accounts }}</td>
+      <td class="num nowrap">{{ s.starting_arr | money }}</td><td class="num nowrap">{{ s.new_arr | money }}</td><td class="num nowrap">{{ s.expansion_arr | money }}</td>
+      <td class="num nowrap">{{ (-s.contraction_arr) | money }}</td><td class="num nowrap">{{ (-s.churn_arr) | money }}</td><td class="num nowrap">{{ s.ending_arr | money }}</td>
+      <td class="num">{{ s.grr | pct }}</td><td class="num">{{ s.nrr | pct }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  <p class="source">Each CRM ARR movement says how it splits across products. A product's GRR and NRR use the accounts that had that product at the start; an account that adds a product shows that ARR as the CRM classed it (usually expansion), but it is outside that product's ratios. The rows add up to the {% if data.everything %}company{% else %}your accounts'{% endif %} figures.</p>
+</div>
+{% endif %}
+
 <div class="card">
   <h2>Accounts with ARR movements in {{ data.label }}</h2>
   {% set rows = data.moved %}
@@ -122,6 +136,7 @@
     <li>ARR at a point in time is today's active subscription ARR in the CRM minus every ARR movement dated on or after it. Each period starts where the one before it ended.</li>
     <li>GRR = (starting ARR − contraction − churn) ÷ starting ARR, with no account losing more than it started with. NRR adds expansion. Both use only accounts that had ARR at the start; new customers are reported separately. With no such accounts they are "Not applicable", never 0% or 100%.</li>
     <li>Expansion, contraction and churn come only from the CRM's ARR movements, never from changes in account ARR.</li>
+    <li>By product, the same rules run for each account's products, using the product split the CRM records on each movement and the product on each subscription.</li>
     <li>A period closes after it ends, once its ARR movements have synced and the grace days have passed. Closed periods never change.</li>
   </ul>
 </div>

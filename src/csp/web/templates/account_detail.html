@@ -276,6 +276,15 @@
       <td class="num">{{ s.starting_arr | money }}</td><td class="num">{{ s.new_arr | money }}</td><td class="num">{{ s.expansion_arr | money }}</td>
       <td class="num">{{ (-s.contraction_arr) | money }}</td><td class="num">{{ (-s.churn_arr) | money }}</td><td class="num">{{ s.ending_arr | money }}</td></tr>{% endif %}{% endfor %}</tbody>
   </table></div>
+  {% if rev_figures.products %}
+  <h3>By product, {{ rev_figures.year.label }}</h3>
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Product</th><th scope="col" class="num">Starting</th><th scope="col" class="num">New</th><th scope="col" class="num">Expansion</th><th scope="col" class="num">Contraction</th><th scope="col" class="num">Churn</th><th scope="col" class="num">Ending</th></tr></thead>
+    <tbody>{% for u in rev_figures.products %}<tr><td>{{ u.name }}</td>
+      <td class="num nowrap">{{ u.starting_arr | money }}</td><td class="num nowrap">{{ u.new_arr | money }}</td><td class="num nowrap">{{ u.expansion_arr | money }}</td>
+      <td class="num nowrap">{{ (-u.contraction_arr) | money }}</td><td class="num nowrap">{{ (-u.churn_arr) | money }}</td><td class="num nowrap">{{ u.ending_arr | money }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% endif %}
   {% if rev_figures.adjustments %}<p class="source stale"><span aria-hidden="true">!</span> Late CRM corrections to closed periods: {% for a in rev_figures.adjustments %}{{ a.original_period }} {{ a.type }} {{ rv.signed(a.arr_usd) }} (carried into {{ a.applied_period }}){{ ', ' if not loop.last }}{% endfor %}.</p>{% endif %}
   <p class="source">From the CRM's ARR movements. <a href="/revenue">Revenue reporting</a> explains the rules.</p>
 </div>

@@ -5,18 +5,27 @@ Format: implementation guide section 5. Date: 2026-12-11.
 | Repository | Branch | From |
 |---|---|---|
 | Fake-CSP | `feature/phase-7-revenue` | `main` at 71d3004 (the Phase 6 merge) |
-| Fake-CRM | none | No change this phase |
+| Fake-CRM | `feature/arr-movement-products` | `main` at ade21e2 (added at the review) |
 
-Nothing is committed yet. Only Fake-CSP changes, so there is one commit and one pull request. The contract does not change; it stays at 1.1.0.
+Phase 7 is Fake-CSP PR #16 (commit 89b1b40). The two points raised at the first review are resolved by a Fake-CRM change and further work on this branch, not yet committed (section 1). The contract moves to 1.2.0. **Merge the Fake-CRM pull request first, then PR #16 straight after it.** The CSP checks every CRM response against its own copy of the contract, which forbids unknown fields, so a CSP still on 1.1.0 would reject movements that carry a product split.
 
 ## 1. Phase and status
 
 Guide Phase 7, revenue, renewals and expansion. **Complete and awaiting review.** Every acceptance criterion is met and verified (section 12). Phase 8 has not been started.
 
-Two points need your attention:
+**Resolved after the first review** (both raised there):
 
-1. **The Fake-CRM seed ledger disagrees with its own subscriptions** on two accounts (section 11, item 1). The CSP reports this as unexplained ARR and a data issue rather than hiding it. Fixing the seed is a Fake-CRM change that I have not made.
-2. **No revenue by product** (section 11, item 2). The PRD asks for it, but a CRM ARR movement carries no product, so the CSP cannot split movements by product without inventing data.
+1. **The Fake-CRM seed ledger now agrees with its subscriptions** (Fake-CRM T-29). My first diagnosis was wrong: the subscriptions were not missing the expansions. acc_00076 and acc_00088 got renewal-sourced expansions dated 6 days and 6 months after their 2026 new-business deals, and their new-business movements were already the full ARR, so the ledger counted the expansions twice. Separately, four accounts' line items rounded one cent below the deal. In the seed:
+   - renewal-sourced movements now fall on a contract anniversary, so there are none in a customer's first year;
+   - line items add up to the deal exactly;
+   - new-business ARR is what the account had before everything later.
+
+   Fake-CRM's new `test_seed_ledger.py` checks this for every account and product, and the CSP's live revenue test now requires no ledger issues and the CRM report's figures exactly.
+2. **Revenue by product** (CSP-D-080, contract 1.2.0).
+   - In the CRM, each ARR movement now records how it splits across products (`products`, redacted with the amount), in the seed and in the CRM's own close-won, renewal and churn flows.
+   - The CSP runs the same rules per account and product.
+   - The revenue page has a "By product" table for leaders (company-wide) and for everyone else (their own accounts), and the account page shows its own products.
+   - A product's GRR and NRR use only the accounts that had it at the start. ARR the CRM did not split is shown as "No product recorded" and flagged, never dropped.
 
 ## 2. Requirements addressed
 
@@ -24,8 +33,8 @@ Two points need your attention:
 |---|---|
 | Import CRM commercial references | Contracts, ARR movements and opportunities were already synced (contract 1.1.0); the fake fixture now has them too, with accounts that show expansion, contraction and churn (CSP-D-077). Assessments and CSQLs keep only references to CRM records (`crm_renewal_id`, `current_arr_ref`, `crm_opportunity_id`) |
 | Define revenue movement and reporting period rules | [REVENUE_RULES.md](REVENUE_RULES.md): sources, calendar UTC periods, point-in-time ARR, chaining, formulas, cohort, completeness, closing, late corrections, currency and access. Decisions CSP-D-062 to CSP-D-069 |
-| Create historical snapshots | `services/revenue.py`: `revenue_periods` and `revenue_snapshots` for months, quarters and years at company, segment, CSM and account scope. Periods close automatically (or early, by CS Ops) and are frozen; late CRM corrections become flagged adjustments in the next open period, counted once |
-| Calculate ARR, GRR and NRR | `account_figures`, `ratios` and `combine`: pure functions, tested against ten defined cases read from the rules document |
+| Create historical snapshots | `services/revenue.py`: `revenue_periods` and `revenue_snapshots` for months, quarters and years at company, segment, CSM, product and account scope. Periods close automatically (or early, by CS Ops) and are frozen; late CRM corrections become flagged adjustments in the next open period, counted once |
+| Calculate ARR, GRR and NRR | `account_figures`, `ratios` and `combine`: pure functions, tested against eleven defined cases read from the rules document, and applied per account and per account and product |
 | Build renewal assessments linked to CRM renewals | `services/renewals.py`: one assessment per CRM renewal (unique), storing the CS view only, versioned with history, audited and screened. ARR, date, outcome and forecast are read live from the CRM cache |
 | Build renewal dashboards and risk views | `/revenue/renewals`: renewals in a configurable horizon with windows (overdue, 30 days, 31 to 90 days, later), CS risk, rule-based suggested risk with labelled reasons, owner, next action, review date and filters; ARR by risk and unassessed. Each account's Revenue tab shows its renewals with the assessment form |
 | Track expansion signals | `services/expansion.py` `signals`: seat utilisation (threshold in settings), renewals expecting more ARR, and AI expansion signals (labelled). Dismiss with a reason or start a CSQL from one |
@@ -56,7 +65,14 @@ Also built: revenue settings and the reporting periods page (CS Ops), and two mo
 - `src/csp/integration/outbox.py`: records why a write-back failed (`error_kind`) and tells the CSQL; `inbox.py` calls `revenue.on_crm_change`; `worker.py` adds the `revenue` job.
 - `src/csp/db.py` (indexes), `security.py` (`revenue_settings`), `services/modules.py` (Revenue is no longer a placeholder), `services/intelligence.py` (two facts), `web/app.py` (routes, start-up snapshots, version 0.7.0), `web/customer_routes.py` (the Revenue tab), `web/deps.py` (`money` and `pct`), `web/static/style.css`, `templates/account_detail.html` (the Revenue tab content).
 - Tests: count constants for the larger fixture (`test_assignments.py`, `test_customer_360.py`, `test_health.py`); the placeholder page test moved to Playbooks (`test_seed_and_pages.py`); two live tests (`test_live_crm.py`).
-- Docs: `DECISIONS.md` (CSP-D-062 to CSP-D-079 and open items), `DATA_MODEL.md`, `SECURITY.md`, `INTEGRATION.md`, `TEST_PLAN.md`, `README.md`, `RELEASE_NOTES.md`; `pyproject.toml` 0.7.0.
+- Docs: `DECISIONS.md` (CSP-D-062 to CSP-D-080 and open items), `DATA_MODEL.md`, `SECURITY.md`, `INTEGRATION.md`, `TEST_PLAN.md`, `README.md`, `RELEASE_NOTES.md`; `pyproject.toml` 0.7.0.
+- **After the review (product scope):**
+  - `contracts/crm-api/openapi.yaml` and `contracts/README.md`: 1.2.0, `products` on `ArrMovement`.
+  - `crm_client/fake.py`: contract 1.2.0, and the split is redacted with the amount.
+  - The fixture, re-exported from the fixed seed: the same accounts and records, with product splits. Two movements fewer and renumbered; three subscriptions a cent different.
+  - `services/revenue.py`: product lines, per-product figures, product snapshots, per-product late corrections, and the product table and account product view.
+  - `revenue.html` and `account_detail.html`.
+  - Tests in `test_revenue.py`, `test_integration.py` and `test_live_crm.py`; `REVENUE_RULES.md` (product rules and case RC-11).
 
 ## 5. Database and schema changes
 
@@ -66,7 +82,7 @@ New collections (all CSP-owned; details in DATA_MODEL):
 |---|---|
 | `revenue_settings` | Reporting and qualification settings, versioned |
 | `revenue_periods` | Each period, its state, and what it froze and absorbed when it closed |
-| `revenue_snapshots` | Figures per period, scope and scope id (unique), with an input hash |
+| `revenue_snapshots` | Figures per period, scope (including `product`) and scope id (unique), with an input hash; account rows also hold their per-product figures |
 | `revenue_adjustments` | Late corrections to closed periods, kept the first time seen |
 | `revenue_state` | The revenue job's last run |
 | `renewal_assessments` | One per CRM renewal (unique `crm_renewal_id`); no commercial fields |
@@ -78,7 +94,7 @@ No migration is needed: the collections fill on first run, and the revenue job b
 
 ## 6. API and integration changes
 
-- **No contract change** (1.1.0). The CSP reads contracts, ARR movements, subscriptions, renewals and opportunities from its cache, and writes only the CSQL expansion opportunity, once, through the outbox.
+- **Contract 1.2.0** (added at the review): `products` on `ArrMovement`, optional and additive. Fake-CRM 0.2.4 serves it. The CSP reads contracts, ARR movements, subscriptions, products, renewals and opportunities from its cache, and writes only the CSQL expansion opportunity, once, through the outbox.
 - **Events:** an `opportunity` event updates its CSQL; `arr_movement`, `subscription` and `account` events bring the revenue job forward.
 - **Job:** `revenue` every 15 minutes: recompute open periods, close what is due, recompute again if anything closed, and reconcile CSQLs. It is on Integration health with **Run now**.
 - **Permission:** `revenue_settings` (read: executives, leaders, managers; write: CS Ops).
@@ -86,10 +102,11 @@ No migration is needed: the collections fill on first run, and the revenue job b
 ## 7. Tests executed
 
 - `ruff check src tests scripts`.
-- `pytest`: 444 tests, 60 new:
-  - 36 in `test_revenue.py`: the ten formula cases from the rules document, that its table and cases agree, not averaging ratios, sign issues, period bounds, money and ratio display; on the fixture, start-up snapshots and closing, chaining and reconciliation with the ledger and subscriptions, every movement type, scopes adding up, idempotent recomputation, late corrections (changed, added, removed) carried once and never counted again, close rules and order, early close by CS Ops only, the close lease and recovery, settings, and access by role, CRM class and assignment.
+- `pytest`: 450 tests, 66 new in Phase 7 (6 of them added at the review):
+  - 42 in `test_revenue.py`: the eleven formula cases from the rules document, that its table and cases agree, not averaging ratios, sign issues, period bounds, money and ratio display; on the fixture, start-up snapshots and closing, chaining and reconciliation with the ledger and subscriptions, every movement type, scopes adding up, idempotent recomputation, late corrections (changed, added, removed) carried once and never counted again, close rules and order, early close by CS Ops only, the close lease and recovery, settings, and access by role, CRM class and assignment. By product: products add up to the company and each account in every period, a cross-sell is outside the product's cohort, unsplit ARR is flagged as "No product recorded", a correction that only moves ARR between products is carried once, CSMs see their own accounts by product, and the account page shows its products.
   - 22 in `test_renewals_expansion.py`: assessments linked to CRM renewals without commercial fields, uniqueness and locking, live CRM values, the dashboard listing each renewal once, closed renewals read-only, permissions, screening, suggestions; signals; CSQL qualification, exactly one opportunity through double submit and replay, won and lost through events and the catch-up, rejection and corrected resubmission, failed delivery sent again, screening, eligibility, withdrawal, sales visibility and redaction, intelligence facts.
-  - 2 live, against the real Fake-CRM app in the same process: `test_a_csql_creates_exactly_one_crm_opportunity_and_follows_it` and `test_revenue_from_the_real_crm_ledger_matches_its_report_and_writes_nothing`.
+  - 2 live, against the real Fake-CRM app in the same process: `test_a_csql_creates_exactly_one_crm_opportunity_and_follows_it` and `test_revenue_from_the_real_crm_ledger_matches_its_report_and_writes_nothing` (since the review: no ledger issues, figures equal to the CRM report's, and products adding up with nothing unassigned).
+- **Fake-CRM** (`feature/arr-movement-products`): ruff clean, no known vulnerabilities, 124 of 124 tests. 10 are new: `test_seed_ledger.py` (5) and `test_movement_products.py` (5), plus the close-won split in `test_closed_won_creates_contract_renewal_and_onboarding`.
 - `pip_audit -r requirements.txt`.
 - The CI build check (`create_app(load_settings())` with `CSP_ENV=test AUTH_MODE=dev CRM_MODE=fake SEED_ON_START=false`, version 0.7.0).
 - **In the browser** (the CSP alone in fake mode):
@@ -100,7 +117,9 @@ No migration is needed: the collections fill on first run, and the revenue job b
 
 ## 8. Tests passed and failed
 
-All passed: ruff clean, 444 of 444 tests (none skipped, the two new live tests included), no known vulnerabilities, build ok (0.7.0). Fake-CRM is unchanged. In the final log, pytest's per-test summary lists all 444 as passed, but its closing totals line didn't print, so I checked the count against `--collect-only`.
+All passed after the review: ruff clean, 450 of 450 tests (none skipped, the live tests included), no known vulnerabilities, build ok (0.7.0). Fake-CRM: ruff clean, no known vulnerabilities, 124 of 124 tests. Checked in the browser: Elena's 2026 product table adds up to the company, Sam sees only his own accounts by product, and Silverline Regional Health's four products add up to its $25,600. Money in the product tables no longer wraps its minus sign onto a second line.
+
+Before the review: ruff clean, 444 of 444 tests, no known vulnerabilities, build ok (0.7.0).
 
 Found during verification and fixed. Each fix that changes behaviour has a test.
 1. **A rejected CSQL could not be sent again.** After the CRM refused it and the user corrected it, the outbox's unique key returned the old failed entry, so nothing was sent and the CSQL waited forever. A corrected resubmission now reuses that entry with the new body, and an outcome older than the current submission is ignored.
@@ -128,16 +147,15 @@ My own `sed` edit rewrote the line endings of twenty-two unrelated templates; I 
 
 ## 10. Cross-repository changes required
 
-None for Phase 7: the contract stays at 1.1.0 and Fake-CRM is unchanged.
-
-Suggested for later (not done):
-- **Fake-CRM seed:** make acc_00076's and acc_00088's subscriptions include their 2026 expansions, and remove the one-cent differences (section 11, item 1).
-- **Contract:** a product on each ARR movement, if revenue by product is wanted (section 11, item 2).
+Added at the review: **Fake-CRM `feature/arr-movement-products`** (version 0.2.4, T-29), merged first.
+- Contract 1.2.0: `products` on each ARR movement, COMMERCIAL like the amount.
+- The renewal, churn and close-won flows record the split, and keep the ledger exactly in step with the subscriptions. The renewed subscriptions add up to the renewal ARR, with the largest taking the rounding remainder.
+- The seed ledger fix; seed version 5, so a demo database reseeds on its next start.
 
 ## 11. Outstanding issues and risks
 
-1. **The Fake-CRM seed ledger disagrees with its subscriptions.** acc_00076 and acc_00088 have 2026 expansion movements ($1,500 and $3,500) that their subscriptions don't include, and three accounts are a cent apart. Rolling back gives them negative ARR on 1 January. The CRM's own retention report counts that negative amount in its starting ARR; the CSP starts those accounts at zero, shows the −$5,000.04 as unexplained and lists the accounts as data issues. The live test checks that this is the only difference.
-2. **No product scope** (CSP-D-063): needs a product on each CRM ARR movement.
+1. **Product figures in the seed are proportional.** The seed splits each account's movements in proportion to its subscriptions, so every product on an account moves together. This is a limit of the synthetic data, not of the engine, which takes whatever split the CRM records (a cross-sell is tested directly).
+2. **Release order.** The CSP rejects unknown fields, so Fake-CRM 0.2.4 must not go live before this CSP version (section 1).
 3. **Restated history.** If the CRM changes its ledger for a period that is still open, the open snapshots change; once closed, they never do. Adjustments are counted in ending ARR, not in the ratios, by design.
 4. **Assigned users see "Your accounts" only.** A CS manager's CRM grant is still the CSM scope in the fixture and seed (open item C14 in DECISIONS), so managers see their own accounts, not their team's.
 5. **Suggested risk is rules**, not a model: health status, CRM forecast confidence and AI renewal signals. It never sets the risk.
@@ -148,9 +166,9 @@ Suggested for later (not done):
 
 | Criterion | Status | Evidence |
 |---|---|---|
-| Revenue formulas pass defined test cases | Met | Ten cases (RC-01 to RC-10) defined in [REVENUE_RULES.md](REVENUE_RULES.md) and read from it by `test_revenue_formula_cases_from_the_rules`; `test_the_rules_table_and_the_test_cases_list_the_same_cases`. On data: `test_each_period_starts_where_the_last_ended_and_reconciles_with_the_ledger`, `test_movements_drive_every_type_and_retention`, `test_scopes_add_up_to_the_company`, and the live comparison with the CRM's own retention report |
+| Revenue formulas pass defined test cases | Met | Eleven cases (RC-01 to RC-11) defined in [REVENUE_RULES.md](REVENUE_RULES.md) and read from it by `test_revenue_formula_cases_from_the_rules`; `test_the_rules_table_and_the_test_cases_list_the_same_cases`. On data: `test_each_period_starts_where_the_last_ended_and_reconciles_with_the_ledger`, `test_movements_drive_every_type_and_retention`, `test_scopes_add_up_to_the_company`, `test_products_add_up_to_the_company_and_each_account_in_every_period`, and the live comparison with the CRM's own retention report, now exact |
 | Historical snapshots are stable | Met | `test_recomputing_is_idempotent` (nothing written, nothing changed), `test_a_closed_period_never_changes_and_a_late_correction_is_carried_forward_once`, `test_a_removed_movement_in_a_closed_period_is_a_negative_adjustment`, `test_an_interrupted_close_is_finished_by_the_next_run_and_a_live_lease_blocks_a_second`; the live revenue test runs the job twice and writes nothing the second time |
 | Renewal assessments do not duplicate CRM commercial renewals | Met | Unique `crm_renewal_id`; no ARR, date, outcome or forecast stored (`test_an_assessment_links_to_the_crm_renewal_and_copies_no_commercial_fields`); values read live (`test_the_crm_commercial_record_is_shown_live_not_stored`); one per renewal with locking (`test_one_assessment_per_crm_renewal_with_optimistic_locking`); the dashboard lists each CRM renewal once (`test_the_dashboard_lists_each_crm_renewal_once`) |
 | CSQL creates exactly one CRM opportunity | Met | `test_a_csql_creates_exactly_one_crm_opportunity` (double submit and replay), `test_a_crm_rejection_returns_the_csql_to_draft_and_a_corrected_one_goes_once`, `test_a_failed_delivery_is_sent_again_with_the_same_key`, and live against the real Fake-CRM: `test_a_csql_creates_exactly_one_crm_opportunity_and_follows_it` |
 
-**STOP for review.** Nothing is committed or pushed. Phase 8 will not start until you ask.
+**STOP for review.** The review changes are not committed or pushed. Phase 8 will not start until you ask.

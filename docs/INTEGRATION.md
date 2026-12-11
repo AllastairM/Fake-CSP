@@ -110,7 +110,7 @@ No contract change and no CRM call. Intelligence reads only the cache and CSP re
 
 ## Revenue, renewals and expansion (guide Phase 7)
 
-No contract change. Revenue reads `crm_arr_movements`, `crm_subscriptions` and `crm_accounts` from the cache; a sync or event for any of them sets the `revenue` job to run at its next tick. An `opportunity` event updates the CSQL it belongs to (`revenue.on_crm_change`). The CSQL is the only Phase 7 write: one `POST /expansion-opportunities` through the outbox.
+Contract 1.2.0 (added at the Phase 7 review) gives each ARR movement its product split (`products`), which revenue by product needs (CSP-D-080). Additive: a CRM on 1.1.0 sends no split and that ARR shows as "No product recorded". Note that the CSP validates every response against its own contract copy, which forbids unknown fields, so the CSP must be on 1.2.0 before, or at the same time as, a CRM that sends `products`. Revenue reads `crm_arr_movements`, `crm_subscriptions`, `crm_products` and `crm_accounts` from the cache; a sync or event for any of them sets the `revenue` job to run at its next tick. An `opportunity` event updates the CSQL it belongs to (`revenue.on_crm_change`). The CSQL is the only Phase 7 write: one `POST /expansion-opportunities` through the outbox.
 
 A period is complete only when the `arr_movement` sync watermark is past its end; the revenue page shows that watermark.
 

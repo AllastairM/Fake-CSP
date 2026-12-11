@@ -121,7 +121,8 @@ contracts = [{"id": c["_id"], "account_id": c["account_id"], "name": c.get("name
              for c in db.contracts.find({"account_id": {"$in": sorted(ids)}}).sort("_id", 1)]
 movements = [{"id": m["_id"], "account_id": m["account_id"], "type": m["type"], "arr_usd": m.get("arr_usd"),
               "currency": m.get("currency"), "amount": m.get("amount"), "fx_rate": m.get("fx_rate"),
-              "fx_date": iso(m.get("fx_date")), "date": iso(m["date"]), "ref_id": m.get("ref_id"), "version": 1,
+              "fx_date": iso(m.get("fx_date")), "date": iso(m["date"]), "ref_id": m.get("ref_id"),
+              "products": m.get("products"), "version": 1,
               "updated_at": AS_OF, "redacted_fields": []}
              for m in db.arr_movements.find({"account_id": {"$in": sorted(ids)}}).sort([("date", 1), ("_id", 1)])]
 opportunities = [{"id": o["_id"], "account_id": o["account_id"], "csql_id": o.get("csql_id"), "name": o["name"],
@@ -130,10 +131,11 @@ opportunities = [{"id": o["_id"], "account_id": o["account_id"], "csql_id": o.ge
                   "updated_at": AS_OF, "redacted_fields": []}
                  for o in db.opportunities.find({"account_id": {"$in": sorted(ids)}, "opp_type": "Expansion",
                                                  "csql_id": {"$exists": True, "$ne": None}}).sort("_id", 1)]
-out = {"_comment": "Synthetic fixture exported from the Fake-CRM seed (SEED_VERSION 4, seed day 2026-12-08). "
-                   "Shapes follow contracts/crm-api/openapi.yaml 1.1.0. Guide Phase 7 added contracts, ARR movements, "
-                   "CSQL opportunities and six customers with expansion, contraction or churn. Contains no real data.",
-       "as_of": AS_OF, "contract_version": "1.1.0", "accounts": [acct(a) for a in picked],
+out = {"_comment": "Synthetic fixture exported from the Fake-CRM seed (SEED_VERSION 5, seed day 2026-12-08). "
+                   "Shapes follow contracts/crm-api/openapi.yaml 1.2.0. Guide Phase 7 added contracts, ARR movements "
+                   "(split by product since 1.2.0), CSQL opportunities and six customers with expansion, contraction "
+                   "or churn. Contains no real data.",
+       "as_of": AS_OF, "contract_version": "1.2.0", "accounts": [acct(a) for a in picked],
        "contacts": list(contacts.values()), "renewals": renewals, "subscriptions": subs, "usage": usage,
        "users": users, "contracts": contracts, "arr_movements": movements, "opportunities": opportunities}
 json.dump(out, open(sys.argv[1], "w", encoding="utf-8"), indent=1, sort_keys=False)

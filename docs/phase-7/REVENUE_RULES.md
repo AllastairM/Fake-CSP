@@ -41,7 +41,12 @@ These are left out of both ratios but still count in ending ARR:
 
 Money is rounded to cents after each sum. Ratios are kept to 6 decimal places and shown to 1.
 
-Product scope is not reported. A CRM ARR movement carries no product (contract 1.1.0), so movements cannot be split by product without inventing data (CSP-D-063).
+**By product** (contract 1.2.0, CSP-D-080). Each CRM ARR movement says how its amount splits across products, and each subscription has a product. The same formulas then run for each account's products, so:
+
+- a product's figures are the sums of its account-product figures, and all products add up to the company (or to "Your accounts");
+- a product's **cohort** is the accounts that had ARR in that product at the start. An account that adds a product (a cross-sell) shows that ARR as the CRM classed it, usually expansion, but it is outside that product's ratios. It still counts in the account's own NRR, because the account was in the company cohort;
+- ARR the CRM did not split (a movement with no product lines, or lines that do not add up to its amount) goes to **"No product recorded"** and the movement is listed under data to check, so the products still add up;
+- a late correction carries its per-product part too, so a correction that only moves ARR between products is carried as an adjustment of zero for the account and the matching amounts for the products.
 
 ## 4. Completeness, closing and late corrections
 
@@ -53,14 +58,14 @@ Product scope is not reported. A CRM ARR movement carries no product (contract 1
   - the period before it is closed.
 
   The revenue job closes periods automatically (setting, on by default). CS Ops can close an ended, complete period early.
-- **Frozen.** Closing freezes the period's snapshots. A frozen snapshot is never updated, and its database update is guarded by `frozen: false`. The period records the id and amount of each movement it included.
+- **Frozen.** Closing freezes the period's snapshots. A frozen snapshot is never updated, and its database update is guarded by `frozen: false`. The period records the id, amount and product split of each movement it included.
 - **Late corrections.** The CRM may later add, change or remove a movement dated in a closed period. The difference from what the period froze becomes an **adjustment** in the earliest open period:
   - it is flagged on the page;
   - it is kept in `revenue_adjustments`;
   - it is audited the first time it is seen;
   - it is left out of GRR and NRR.
 
-  When that open period closes, it records the adjustments it carried, so the same correction is never counted twice.
+  When that open period closes, it records the adjustments it carried, per movement and per product, so the same correction is never counted twice.
 - **Safe closing.** Closing is leased (`closing` status), so two workers cannot close one period at once. If a close crashes partway, the period stays open and is closed again from current data on the next run.
 
 ## 5. Snapshots and stability
@@ -85,12 +90,12 @@ Reporting currency is USD (`arr_usd`, converted by the CRM). The CRM keeps each 
 ## 7. Access
 
 - **Who can read revenue:** executives, CS leaders, CS managers, CSMs, CS Ops and Sales (ROLE_MAPPING). The CRM grant must also include the COMMERCIAL class and ARR movements. Otherwise the page explains why nothing is shown, and the refusal is audited.
-- **All accounts:** people whose grant covers every account see the stored company, segment and CSM snapshots.
-- **Some accounts:** everyone else sees "Your accounts", combined from the snapshots of the accounts the CRM lets them see. Company figures are never shown to someone who cannot see every account.
+- **All accounts:** people whose grant covers every account see the stored company, segment, CSM and product snapshots.
+- **Some accounts:** everyone else sees "Your accounts", and their products, combined from the snapshots of the accounts the CRM lets them see. Company figures are never shown to someone who cannot see every account.
 
 ## 8. Test cases
 
-Each case is one period. `accounts` lists each account's starting ARR, its movements in the period (signed as the CRM records them) and any adjustments. `expected` lists the results. Ratios are compared to 6 decimal places, money to the cent. `null` means "Not applicable".
+Each case is one period. `accounts` lists each account's starting ARR, its movements in the period (signed as the CRM records them) and any adjustments. `expected` lists the results. Ratios are compared to 6 decimal places, money to the cent. `null` means "Not applicable". In RC-11 the two "accounts" are one product on two accounts, worked out the same way.
 
 | Case | What it checks | GRR | NRR | Ending ARR |
 |---|---|---|---|---|
@@ -104,6 +109,7 @@ Each case is one period. `accounts` lists each account's starting ARR, its movem
 | RC-08 | A late correction counts in ending ARR, not the ratios | 100% | 100% | 105,000 |
 | RC-09 | Mixed portfolio | 80.0% | 91.4% | 345,000 |
 | RC-10 | Expansion does not offset contraction in GRR | 90% | 110% | 110,000 |
+| RC-11 | One product on two accounts: the account that adds it (a cross-sell) is outside that product's ratios | 100% | 125% | 13,000 |
 
 ```json
 [
@@ -137,6 +143,10 @@ Each case is one period. `accounts` lists each account's starting ARR, its movem
                 "new_logos": 1}},
   {"id": "RC-10", "accounts": [{"starting_arr": 100000, "movements": [{"type": "expansion", "arr_usd": 20000},
                                                                      {"type": "contraction", "arr_usd": -10000}]}],
-   "expected": {"grr": 0.9, "nrr": 1.1, "ending_arr": 110000, "new_arr": 0, "churned_logos": 0}}
+   "expected": {"grr": 0.9, "nrr": 1.1, "ending_arr": 110000, "new_arr": 0, "churned_logos": 0}},
+  {"id": "RC-11", "accounts": [{"starting_arr": 8000, "movements": [{"type": "expansion", "arr_usd": 2000}]},
+                               {"starting_arr": 0, "movements": [{"type": "expansion", "arr_usd": 3000}]}],
+   "expected": {"grr": 1.0, "nrr": 1.25, "ending_arr": 13000, "expansion_arr": 5000, "cohort_expansion_arr": 2000,
+                "new_arr": 0, "accounts": 2, "cohort_accounts": 1}}
 ]
 ```

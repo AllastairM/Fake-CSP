@@ -155,6 +155,106 @@ def test_scopes_add_up_to_the_company(app, db):
         assert revenue.combine(rows)["grr"] == pytest.approx(company["grr"])
 
 
+SUMMED = ("starting_arr", "new_arr", "expansion_arr", "contraction_arr", "churn_arr", "adjustments_arr", "ending_arr",
+          "unexplained_arr")
+
+
+def _sums_match(rows, whole):
+    for k in SUMMED:
+        assert sum(r[k] for r in rows) == pytest.approx(whole[k], abs=0.02), k
+
+
+def test_products_add_up_to_the_company_and_each_account_in_every_period(app, db):
+    inp = revenue._inputs(db, "employee_band")
+    assert not inp["issues"]  # the seed ledger, split by product, agrees with the subscriptions (Fake-CRM T-29)
+    for kind in revenue.KINDS:
+        for q in _ordered(db, kind):
+            rows = list(db.revenue_snapshots.find({"kind": kind, "period": q, "scope": "product"}))
+            company = _company(db, kind, q)
+            if company is None:
+                continue
+            assert rows and revenue.UNASSIGNED not in {r["scope_id"] for r in rows}
+            _sums_match(rows, company)
+            assert all(abs(r["unexplained_arr"]) < 0.01 for r in rows)
+            for acc in db.revenue_snapshots.find({"kind": kind, "period": q, "scope": "account"}):
+                _sums_match(list(acc["products"].values()), acc)
+    catalog = {d["_id"]: d["record"]["name"] for d in db.crm_products.find({"deleted": False})}
+    for r in db.revenue_snapshots.find({"scope": "product"}):
+        assert r["scope_name"] == catalog[r["scope_id"]]  # named from the CRM product catalog
+
+
+def _sub(db, sid, account_id, product_id, arr):
+    from csp.integration import cache
+    cache.upsert(db, "subscription", {"id": sid, "version": 1, "updated_at": "2026-12-10T00:00:00Z", "deleted": False,
+                                      "record": {"id": sid, "account_id": account_id, "product_id": product_id,
+                                                 "arr_usd": arr, "status": "Active"}}, "event")
+
+
+def test_a_product_ratio_uses_only_accounts_that_had_the_product(app, db):
+    """A cross-sell is expansion for the account but outside the new product's cohort; a contraction on a product
+    the account had counts against that product."""
+    acc = next(a for a in db.revenue_snapshots.find({"kind": "quarter", "period": "2026-Q4", "scope": "account"})
+               if a["cohort_starting_arr"] > 0 and a["products"])
+    aid = acc["scope_id"]
+    had = sorted(acc["products"])
+    catalog = sorted({d["record"]["product_id"] for d in db.crm_subscriptions.find({"deleted": False})})
+    new_pid = next(p for p in catalog if p not in had)
+    _sub(db, "sub_cross01", aid, new_pid, 3000.0)
+    assert _bump(db, aid, -1000) in had
+    shrunk = _bump(db, aid, 0)
+    _move(db, "arm_cross01", aid, "expansion", 3000.0, "2026-11-15", version=1, products={new_pid: 3000.0})
+    _move(db, "arm_shrink01", aid, "contraction", -1000.0, "2026-11-16", version=1, products={shrunk: -1000.0})
+    revenue.refresh(db)
+    a = db.revenue_snapshots.find_one({"_id": f"quarter:2026-Q4:account:{aid}"})
+    cross, kept = a["products"][new_pid], a["products"][shrunk]
+    assert cross["starting_arr"] == 0 and cross["expansion_arr"] == 3000 and cross["cohort_starting_arr"] == 0
+    assert kept["cohort_contraction_arr"] == pytest.approx(acc["products"][shrunk]["cohort_contraction_arr"] + 1000)
+    assert a["cohort_expansion_arr"] == pytest.approx(acc["cohort_expansion_arr"] + 3000)  # the account's NRR counts it
+    _sums_match(list(a["products"].values()), a)
+    assert abs(a["unexplained_arr"]) < 0.01 and all(abs(u["unexplained_arr"]) < 0.01 for u in a["products"].values())
+
+
+def test_arr_the_crm_did_not_split_is_flagged_and_shown_as_no_product(app, db):
+    aid = db.crm_subscriptions.find_one({"deleted": False, "record.status": "Active"})["record"]["account_id"]
+    _bump(db, aid, 700)
+    _move(db, "arm_nosplit01", aid, "expansion", 700.0, "2026-11-20", version=1)
+    revenue.refresh(db)
+    issues = revenue._inputs(db, "employee_band")["issues"]
+    assert {"account_id": aid, "movement_id": "arm_nosplit01", "issue": "no product split recorded"} in issues
+    rows = list(db.revenue_snapshots.find({"kind": "quarter", "period": "2026-Q4", "scope": "product"}))
+    none = next(r for r in rows if r["scope_id"] == revenue.UNASSIGNED)
+    assert none["scope_name"] == "No product recorded" and none["expansion_arr"] == 700
+    _sums_match(rows, _company(db, "quarter", "2026-Q4"))  # still adds up: the ARR is shown, not lost
+
+
+def test_a_late_correction_that_only_moves_arr_between_products_is_carried(app, db):
+    closed = db.revenue_periods.find_one({"_id": "quarter:2026-Q3"})
+    mid, old = next((k, v) for k, v in closed["movements"].items() if len(v["products"]) >= 2)
+    a, b = sorted(old["products"])[:2]
+    shift = 400.0
+    for pid, delta in ((a, -shift), (b, shift)):
+        sub = db.crm_subscriptions.find_one({"account_id": old["account_id"], "deleted": False,
+                                             "record.status": "Active", "record.product_id": pid})
+        db.crm_subscriptions.update_one({"_id": sub["_id"]}, {"$inc": {"record.arr_usd": delta}})
+    lines = dict(old["products"])
+    lines[a] -= shift
+    lines[b] += shift
+    day = db.crm_arr_movements.find_one({"_id": mid})["record"]["date"]
+    _move(db, mid, old["account_id"], old["type"], old["arr_usd"], day, products=lines)
+    frozen = {d["_id"]: d for d in db.revenue_snapshots.find({"kind": "quarter", "period": "2026-Q3"})}
+    revenue.refresh(db)
+    assert {d["_id"]: d for d in db.revenue_snapshots.find({"kind": "quarter", "period": "2026-Q3"})} == frozen
+    q4 = _company(db, "quarter", "2026-Q4")
+    assert q4["adjustments_arr"] == 0 and [x["products"] for x in q4["adjustments"]] == [{a: -shift, b: shift}]
+    by = {r["scope_id"]: r for r in db.revenue_snapshots.find({"kind": "quarter", "period": "2026-Q4",
+                                                                "scope": "product"})}
+    assert by[a]["adjustments_arr"] == pytest.approx(-shift) and by[b]["adjustments_arr"] == pytest.approx(shift)
+    assert all(abs(r["unexplained_arr"]) < 0.01 for r in by.values())  # explained, so nothing unexplained
+    assert db.revenue_adjustments.count_documents({"kind": "quarter", "movement_id": mid, "arr_usd": 0}) == 1
+    revenue.refresh(db)
+    assert db.revenue_adjustments.count_documents({"kind": "quarter", "movement_id": mid}) == 1
+
+
 def test_recomputing_is_idempotent(app, db):
     before = {d["_id"]: d for d in db.revenue_snapshots.find({})}
     out = revenue.refresh(db)
@@ -162,11 +262,22 @@ def test_recomputing_is_idempotent(app, db):
     assert {d["_id"]: d for d in db.revenue_snapshots.find({})} == before
 
 
-def _move(db, mid, account_id, kind, amount, day, version=2):
+def _move(db, mid, account_id, kind, amount, day, version=2, products=None):
+    """A CRM movement as the cache holds it; `products` is its product split ({product_id: ARR})."""
     from csp.integration import cache
+    lines = [{"product_id": k, "arr_usd": v} for k, v in (products or {}).items()] or None
     cache.upsert(db, "arr_movement", {"id": mid, "version": version, "updated_at": "2026-12-10T00:00:00Z",
                                       "deleted": False, "record": {"id": mid, "account_id": account_id, "type": kind,
-                                                                   "arr_usd": amount, "date": day}}, "event")
+                                                                   "arr_usd": amount, "date": day,
+                                                                   "products": lines}}, "event")
+
+
+def _bump(db, account_id, extra) -> str:
+    """Raise one of the account's active subscriptions, as the CRM does with a movement; returns its product."""
+    sub = db.crm_subscriptions.find_one({"account_id": account_id, "deleted": False, "record.status": "Active"},
+                                        sort=[("_id", 1)])
+    db.crm_subscriptions.update_one({"_id": sub["_id"]}, {"$inc": {"record.arr_usd": extra}})
+    return sub["record"]["product_id"]
 
 
 def test_a_closed_period_never_changes_and_a_late_correction_is_carried_forward_once(app, db):
@@ -176,12 +287,12 @@ def test_a_closed_period_never_changes_and_a_late_correction_is_carried_forward_
     # the CRM corrects Q3: one movement changes, one is added; it updates the subscriptions to match, as it would
     mid, old = next((k, v) for k, v in closed["movements"].items() if db.crm_subscriptions.find_one(
         {"account_id": v["account_id"], "deleted": False, "record.status": "Active"}))
-    for account_id, extra in ((old["account_id"], 1000), ("acc_00073", 2500)):
-        db.crm_subscriptions.update_one({"account_id": account_id, "deleted": False, "record.status": "Active"},
-                                        {"$inc": {"record.arr_usd": extra}})
+    pid_a, pid_b = _bump(db, old["account_id"], 1000), _bump(db, "acc_00073", 2500)
+    lines = dict(old["products"])
+    lines[pid_a] = lines.get(pid_a, 0.0) + 1000
     day = db.crm_arr_movements.find_one({"_id": mid})["record"]["date"]
-    _move(db, mid, old["account_id"], old["type"], old["arr_usd"] + 1000, day)
-    _move(db, "arm_late01", "acc_00073", "expansion", 2500.0, "2026-09-15", version=1)
+    _move(db, mid, old["account_id"], old["type"], old["arr_usd"] + 1000, day, products=lines)
+    _move(db, "arm_late01", "acc_00073", "expansion", 2500.0, "2026-09-15", version=1, products={pid_b: 2500.0})
     revenue.refresh(db)
     assert {d["_id"]: d for d in db.revenue_snapshots.find({"kind": "quarter", "period": "2026-Q3"})} == frozen
     q4 = _company(db, "quarter", "2026-Q4")
@@ -198,13 +309,14 @@ def test_a_closed_period_never_changes_and_a_late_correction_is_carried_forward_
     db.sync_checkpoints.update_one({"_id": "arr_movement"}, {"$set": {"watermark": "2027-01-20T00:00:00Z"}})
     revenue.close(db, "quarter", "2026-Q4", now=_at(2027, 1, 21))
     assert db.revenue_periods.find_one({"_id": "quarter:2026-Q4"})["absorbed"] == {
-        f"2026-Q3|{mid}": 1000.0, "2026-Q3|arm_late01": 2500.0}
+        f"2026-Q3|{mid}": 1000.0, "2026-Q3|arm_late01": 2500.0,  # per movement, and per product
+        f"2026-Q3|{mid}|{pid_a}": 1000.0, f"2026-Q3|arm_late01|{pid_b}": 2500.0}
     revenue.refresh(db, _at(2027, 1, 21))
     assert _company(db, "quarter", "2027-Q1")["adjustments_arr"] == 0
     # a further change to the same movement carries only the new difference
-    db.crm_subscriptions.update_one({"account_id": old["account_id"], "deleted": False, "record.status": "Active"},
-                                    {"$inc": {"record.arr_usd": 500}})
-    _move(db, mid, old["account_id"], old["type"], old["arr_usd"] + 1500, day, version=3)
+    assert _bump(db, old["account_id"], 500) == pid_a
+    lines[pid_a] += 500
+    _move(db, mid, old["account_id"], old["type"], old["arr_usd"] + 1500, day, version=3, products=lines)
     revenue.refresh(db, _at(2027, 1, 21))
     assert _company(db, "quarter", "2027-Q1")["adjustments_arr"] == pytest.approx(500)
 
@@ -307,13 +419,16 @@ def test_a_csm_sees_only_their_own_accounts_combined(app, db):
     assert {s["scope_id"] for s in rep["accounts"]} == {s["scope_id"] for s in mine}
     assert rep["total"]["ending_arr"] == pytest.approx(sum(s["ending_arr"] for s in mine))
     assert rep["total"]["ending_arr"] < _company(db, "quarter", q)["ending_arr"]
+    _sums_match(rep["products"], rep["total"])  # by product, still only their own accounts
     html = _login(app, "csu_csm1").get(f"/revenue?kind=quarter&period={q}").text
     assert "Your accounts" in html and "All customers" not in html and "Quantia" not in html
+    assert "By product" in html and rep["products"][0]["scope_name"] in html
 
 
 def test_leaders_see_company_segment_and_csm_figures(app, db):
     html = _login(app, "csu_vpcx").get("/revenue?kind=year&period=2026").text
     assert "All customers" in html and "By segment" in html and "By CSM" in html and "Sam Patel" in html
+    assert "By product" in html and "Regulatory Horizon Scanning" in html
     assert "Gross revenue retention" in html and "%" in html
 
 
@@ -321,3 +436,15 @@ def test_a_period_without_a_cohort_shows_not_applicable(app, db):
     db.revenue_snapshots.update_one({"_id": "month:2025-12:company:all"}, {"$set": {"grr": None, "nrr": None}})
     html = _login(app, "csu_vpcx").get("/revenue?kind=month&period=2025-12").text
     assert "Not applicable" in html
+
+
+def test_the_account_page_shows_its_arr_and_its_products(app, db):
+    sam = _user(db, "csu_csm1")
+    grant = access.grant_for(db, app.state.crm, sam)
+    snap = next(s for s in db.revenue_snapshots.find({"kind": "year", "period": "2026", "scope": "account"})
+                if grant.sees(s["scope_id"], "arr_movement") and len(s["products"]) >= 2)
+    view = revenue.account_view(db, grant, snap["scope_id"])
+    assert [u["ending_arr"] for u in view["products"]] == sorted((u["ending_arr"] for u in view["products"]), reverse=True)
+    assert sum(u["ending_arr"] for u in view["products"]) == pytest.approx(snap["ending_arr"])
+    html = _login(app, "csu_csm1").get(f"/accounts/{snap['scope_id']}?tab=revenue").text
+    assert "ARR and retention" in html and "By product, 2026" in html and view["products"][0]["name"] in html

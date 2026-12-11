@@ -14,9 +14,12 @@ Rules (docs/phase-1/CSP_DATA_MODEL.md section 6; docs/phase-7/REVENUE_RULES.md):
 - Closed periods are frozen. A CRM change to a movement in a closed period (added, changed or removed) is
   not written back: it is carried as a flagged adjustment in the earliest open period after it.
 - Reporting currency is USD; the CRM keeps the source currency, amount and rate on each movement.
+- By product (contract 1.2.0): each movement says how it splits across products, and each subscription has a
+  product, so the same rules run per account and product. Product figures always add up to the company's.
+  ARR the CRM did not split goes to "No product recorded" and is flagged.
 
-Snapshots are stored per period and scope (company, segment, csm, account) and rewritten only when their
-inputs change, so recomputing is idempotent and a frozen snapshot never changes."""
+Snapshots are stored per period and scope (company, segment, csm, product, account) and rewritten only when
+their inputs change, so recomputing is idempotent and a frozen snapshot never changes."""
 from __future__ import annotations
 
 import copy
@@ -36,7 +39,9 @@ from . import Invalid
 
 KINDS = ("month", "quarter", "year")
 TYPES = ("new", "expansion", "contraction", "churn")
-SCOPES = ("company", "segment", "csm", "account")
+SCOPES = ("company", "segment", "csm", "product", "account")
+UNASSIGNED = "unassigned"  # ARR the CRM did not attribute to a product
+UNASSIGNED_NAME = "No product recorded"
 SEGMENT_FIELDS = {"employee_band": "Company size", "region": "Region", "industry": "Industry"}
 CLOSING_LEASE = timedelta(minutes=10)
 COMPONENTS = ("starting_arr", "new_arr", "expansion_arr", "contraction_arr", "churn_arr", "adjustments_arr",
@@ -206,6 +211,20 @@ def movement_issues(m: dict) -> str | None:
     return None
 
 
+def product_lines(r: dict) -> tuple[dict[str, float], str | None]:
+    """How a CRM movement's ARR splits across products ({product_id: arr}), and any problem with the split. Whatever
+    the lines do not cover goes to UNASSIGNED, so the lines always add up to the movement."""
+    amount = float(r.get("arr_usd") or 0)
+    lines: dict[str, float] = defaultdict(float)
+    for line in r.get("products") or []:
+        lines[line.get("product_id") or UNASSIGNED] += float(line.get("arr_usd") or 0)
+    rest, issue = _r(amount - sum(lines.values())), None
+    if rest:
+        issue = "its product lines do not add up to its ARR" if r.get("products") else "no product split recorded"
+        lines[UNASSIGNED] += rest
+    return {pid: _r(v) for pid, v in sorted(lines.items()) if _r(v)}, issue
+
+
 # ---- inputs from the cache ---------------------------------------------------------------------------------
 
 def _day(value) -> str:
@@ -219,14 +238,22 @@ def _inputs(db: Database, segment_field: str) -> dict:
         r = d["record"] or {}
         accounts[d["_id"]] = {"name": r.get("display_name") or d["_id"], "segment": r.get(segment_field) or "Not set",
                               "account_arr": r.get("arr_usd"), "type": r.get("account_type")}
+    names = {d["_id"]: (d.get("record") or {}).get("name") or d["_id"]
+             for d in db.crm_products.find({"deleted": False}, {"record.name": 1})}
+    names[UNASSIGNED] = UNASSIGNED_NAME
     current = defaultdict(float)
+    current_p: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
     for s in db.crm_subscriptions.find({"deleted": False, "record.status": "Active"}, {"record": 1}):
-        current[s["record"]["account_id"]] += float(s["record"].get("arr_usd") or 0)
+        r = s["record"]
+        current[r["account_id"]] += float(r.get("arr_usd") or 0)
+        current_p[r["account_id"]][r.get("product_id") or UNASSIGNED] += float(r.get("arr_usd") or 0)
     ledger = defaultdict(list)
     for m in db.crm_arr_movements.find({"deleted": False}, {"record": 1}).sort("_id", 1):
         r = m["record"]
+        lines, line_issue = product_lines(r)
         ledger[r["account_id"]].append({"id": m["_id"], "type": r["type"], "arr_usd": float(r.get("arr_usd") or 0),
-                                        "date": _day(r.get("date")), "issue": movement_issues(r)})
+                                        "date": _day(r.get("date")), "products": lines,
+                                        "issue": movement_issues(r) or line_issue})
     csm = {a["_id"]: a.get("primary_csm_id") for a in db.csm_assignments.find({}, {"primary_csm_id": 1})}
     ids = sorted(set(current) | set(ledger))
     issues = []
@@ -236,20 +263,40 @@ def _inputs(db: Database, segment_field: str) -> dict:
             issues.append({"account_id": aid, "issue": "account ARR differs from its active subscriptions"})
         issues += [{"account_id": aid, "movement_id": m["id"], "issue": m["issue"]} for m in ledger[aid] if m["issue"]]
         # rolling today's ARR back through the ledger must never go below zero
-        later = 0.0
+        later, later_p = 0.0, defaultdict(float)
         for m in sorted(ledger[aid], key=lambda m: m["date"], reverse=True):
             later += m["arr_usd"]
+            for pid, v in m["products"].items():
+                later_p[pid] += v
             if current[aid] - later < -0.5:
                 issues.append({"account_id": aid, "movement_id": m["id"], "issue": "the ledger implies negative ARR "
                                f"before {m['date']}: its movements and active subscriptions disagree"})
                 break
-    return {"accounts": accounts, "current": current, "ledger": ledger, "csm": csm, "ids": ids, "issues": issues}
+            short = sorted(pid for pid, v in later_p.items() if current_p[aid][pid] - v < -0.5)
+            if short:
+                issues.append({"account_id": aid, "movement_id": m["id"], "issue": "the ledger implies negative "
+                               f"{names.get(short[0], short[0])} ARR before {m['date']}: its product lines and active "
+                               "subscriptions disagree"})
+                break
+    return {"accounts": accounts, "current": current, "current_p": current_p, "ledger": ledger, "csm": csm,
+            "ids": ids, "issues": issues, "products": names}
 
 
 def arr_at(inp: dict, account_id: str, day: date) -> float:
     """ARR at 00:00 UTC on `day`: today's subscription ARR minus movements dated on or after it."""
     iso = day.isoformat()
     return _r(inp["current"][account_id] - sum(m["arr_usd"] for m in inp["ledger"][account_id] if m["date"] >= iso))
+
+
+def arr_at_product(inp: dict, account_id: str, product_id: str, day: date) -> float:
+    """The same for one product of one account."""
+    iso = day.isoformat()
+    return _r(inp["current_p"][account_id][product_id]
+              - sum(m["products"].get(product_id, 0.0) for m in inp["ledger"][account_id] if m["date"] >= iso))
+
+
+def product_name(inp: dict, product_id: str) -> str:
+    return inp["products"].get(product_id) or product_id
 
 
 def watermark(db: Database) -> str | None:
@@ -283,7 +330,8 @@ def _frozen_accounts(db: Database, kind: str, period: str) -> dict[str, dict]:
 
 def _late(inp: dict, closed: list[dict], absorbed: dict[str, float]) -> list[dict]:
     """Movements in closed periods that differ from what the period froze (added, changed or removed), less what
-    later closed periods have already carried as adjustments."""
+    later closed periods have already carried as adjustments. Each carries its per-product part too, so a
+    correction that only moves ARR between products is carried as well (with a zero account amount)."""
     out = []
     by_id = {m["id"]: (aid, m) for aid, ms in inp["ledger"].items() for m in ms}
     for p in closed:
@@ -293,11 +341,17 @@ def _late(inp: dict, closed: list[dict], absorbed: dict[str, float]) -> list[dic
             before = frozen.get(mid, {}).get("arr_usd", 0.0)
             after = now_in[mid][1]["arr_usd"] if mid in now_in else 0.0
             remaining = _r(after - before - absorbed.get(f"{p['period']}|{mid}", 0.0))
-            if remaining:
+            before_p = frozen.get(mid, {}).get("products") or ({UNASSIGNED: before} if before else {})
+            after_p = now_in[mid][1]["products"] if mid in now_in else {}
+            remaining_p = {pid: _r(after_p.get(pid, 0.0) - before_p.get(pid, 0.0)
+                                   - absorbed.get(f"{p['period']}|{mid}|{pid}", 0.0))
+                           for pid in sorted(set(before_p) | set(after_p))}
+            remaining_p = {pid: v for pid, v in remaining_p.items() if v}
+            if remaining or remaining_p:
                 aid = now_in[mid][0] if mid in now_in else frozen[mid]["account_id"]
                 mtype = now_in[mid][1]["type"] if mid in now_in else frozen[mid]["type"]
                 out.append({"movement_id": mid, "account_id": aid, "type": mtype, "original_period": p["period"],
-                            "arr_usd": remaining,
+                            "arr_usd": remaining, "products": remaining_p,
                             "change": "added" if mid not in frozen else "removed" if mid not in now_in else "changed"})
     return out
 
@@ -318,13 +372,15 @@ def compute(db: Database, kind: str, now: datetime | None = None, inp: dict | No
     for c in closed_all:
         for key, v in (c.get("absorbed") or {}).items():
             absorbed[key] += v
-    out, prev_end, first_open = [], None, True
+    out, prev_end, prev_units, first_open = [], None, None, True
     for p in docs:
         first, last = date.fromisoformat(p["start"]), date.fromisoformat(p["end"])
         in_progress = first <= today <= last
         if p["status"] == "closed":
             frozen = _frozen_accounts(db, kind, p["period"])
             prev_end = {aid: s["ending_arr"] for aid, s in frozen.items()}
+            prev_units = {aid: {pid: u["ending_arr"] for pid, u in (s.get("products") or {}).items()}
+                          for aid, s in frozen.items()}
             out.append({"period": p, "accounts": None, "frozen": True, "in_progress": False,
                         "complete": True, "adjustments": []})
             continue
@@ -333,17 +389,33 @@ def compute(db: Database, kind: str, now: datetime | None = None, inp: dict | No
             pending = _late(inp, [c for c in closed_all if c["end"] < p["start"]], absorbed)
             first_open = False
         adj_by = defaultdict(float)
+        adj_p: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
         for a in pending:
             adj_by[a["account_id"]] += a["arr_usd"]
+            for pid, v in (a.get("products") or {}).items():
+                adj_p[a["account_id"]][pid] += v
         end_day = min(last, today) + timedelta(days=1) if in_progress else last + timedelta(days=1)
         figs = {}
         for aid in inp["ids"]:
             start = prev_end.get(aid, 0.0) if prev_end is not None else arr_at(inp, aid, first)
             moves = [m for m in inp["ledger"][aid] if p["start"] <= m["date"] < end_day.isoformat()]
             fig = account_figures(start, moves, adj_by.get(aid, 0.0), arr_at(inp, aid, end_day))
-            if fig["accounts"] or fig["adjustments_arr"]:
-                figs[aid] = {**fig, "movement_ids": [m["id"] for m in moves]}
+            # the same account, product by product (contract 1.2.0)
+            units = {}
+            pids = (set(inp["current_p"][aid]) | {pid for m in inp["ledger"][aid] for pid in m["products"]}
+                    | set(adj_p.get(aid, {})) | set((prev_units or {}).get(aid, {})))
+            for pid in sorted(pids):
+                ustart = ((prev_units or {}).get(aid, {}).get(pid, 0.0) if prev_end is not None
+                          else arr_at_product(inp, aid, pid, first))
+                umoves = [{"type": m["type"], "arr_usd": m["products"][pid]} for m in moves if pid in m["products"]]
+                uf = account_figures(ustart, umoves, adj_p.get(aid, {}).get(pid, 0.0),
+                                     arr_at_product(inp, aid, pid, end_day))
+                if uf["accounts"] or uf["adjustments_arr"]:
+                    units[pid] = uf
+            if fig["accounts"] or fig["adjustments_arr"] or units:
+                figs[aid] = {**fig, "movement_ids": [m["id"] for m in moves], "products": units}
         prev_end = {aid: f["ending_arr"] for aid, f in figs.items()}
+        prev_units = {aid: {pid: u["ending_arr"] for pid, u in f["products"].items()} for aid, f in figs.items()}
         out.append({"period": p, "accounts": figs, "frozen": False, "in_progress": in_progress,
                     "complete": not in_progress and _complete(wm, last), "adjustments": pending, "end_day": end_day})
     return out
@@ -357,6 +429,8 @@ def _scope_rows(inp: dict, figs: dict[str, dict]) -> dict[tuple[str, str], tuple
         for key, name in ((("company", "all"), "All customers"), (("segment", seg), seg), (("csm", csm), csm),
                           (("account", aid), acc.get("name") or aid)):
             groups.setdefault(key, (name, []))[1].append(f)
+        for pid, u in (f.get("products") or {}).items():
+            groups.setdefault(("product", pid), (product_name(inp, pid), []))[1].append(u)
     return groups
 
 
@@ -379,6 +453,7 @@ def refresh(db: Database, now: datetime | None = None) -> dict:
                 fig = combine(rows)
                 if scope == "account":
                     fig["movement_ids"] = rows[0]["movement_ids"]
+                    fig["products"] = rows[0].get("products") or {}
                     fig["adjustments"] = [a for a in res["adjustments"] if a["account_id"] == sid]
                 elif scope == "company":
                     fig["adjustments"] = res["adjustments"]
@@ -415,10 +490,12 @@ def refresh(db: Database, now: datetime | None = None) -> dict:
 def _record_adjustment(db: Database, kind: str, applied: str, a: dict, now: datetime) -> None:
     """Keep a history of each late correction the first time it is seen (audited once)."""
     _id = f"{kind}:{a['original_period']}:{a['movement_id']}:{a['arr_usd']}"
+    if not a["arr_usd"]:  # only moved between products: the split tells two such corrections apart
+        _id += ":" + _hash(a.get("products"))[:8]
     res = db.revenue_adjustments.update_one({"_id": _id}, {"$setOnInsert": {
         "kind": kind, "original_period": a["original_period"], "applied_period": applied, "movement_id": a["movement_id"],
-        "account_id": a["account_id"], "type": a["type"], "arr_usd": a["arr_usd"], "change": a["change"],
-        "detected_at": now}}, upsert=True)
+        "account_id": a["account_id"], "type": a["type"], "arr_usd": a["arr_usd"], "products": a.get("products") or {},
+        "change": a["change"], "detected_at": now}}, upsert=True)
     if res.upserted_id:
         audit(db, None, "revenue_adjustment_detected", "account", a["account_id"],
               detail={"kind": kind, "original_period": a["original_period"], "applied_period": applied,
@@ -470,11 +547,14 @@ def close(db: Database, kind: str, period: str, user: CurrentUser | None = None,
     for s in snaps:
         for a in (s.get("adjustments") or []) if s["scope"] == "account" else []:
             absorbed[f"{a['original_period']}|{a['movement_id']}"] += a["arr_usd"]
+            for pid, v in (a.get("products") or {}).items():
+                absorbed[f"{a['original_period']}|{a['movement_id']}|{pid}"] += v
         if s["scope"] == "account":
             for mid in s.get("movement_ids") or []:
                 m = db.crm_arr_movements.find_one({"_id": mid}, {"record": 1})
                 movements[mid] = {"account_id": s["scope_id"], "type": m["record"]["type"],
-                                  "arr_usd": float(m["record"].get("arr_usd") or 0)}
+                                  "arr_usd": float(m["record"].get("arr_usd") or 0),
+                                  "products": product_lines(m["record"])[0]}
     db.revenue_snapshots.update_many({"kind": kind, "period": period, "frozen": False},
                                      {"$set": {"frozen": True, "frozen_at": now, "complete": True}})
     db.revenue_periods.update_one({"_id": p["_id"], "status": "closing"}, {"$set": {
@@ -558,12 +638,14 @@ def report(db: Database, grant: Grant, kind: str = "quarter", period: str | None
         today = utcnow().date().isoformat()
         p = next((x for x in plist if x["start"] <= today <= x["end"]), plist[0])
     everything = grant.object_scope("arr_movement") == "all"
+    inp = _inputs(db, settings(db)["segment_field"])
     snaps = list(db.revenue_snapshots.find({"kind": kind, "period": p["period"]}))
     accounts = [s for s in snaps if s["scope"] == "account" and grant.sees(s["scope_id"], "arr_movement")]
     if everything:
         total = next((s for s in snaps if s["scope"] == "company"), None)
         segments = sorted((s for s in snaps if s["scope"] == "segment"), key=lambda s: -s["ending_arr"])
         csms = sorted((s for s in snaps if s["scope"] == "csm"), key=lambda s: -s["ending_arr"])
+        products = [s for s in snaps if s["scope"] == "product"]
     else:
         total = {**combine(accounts), "scope_name": "Your accounts"} if accounts else None
         if total is not None:
@@ -572,14 +654,21 @@ def report(db: Database, grant: Grant, kind: str = "quarter", period: str | None
                          frozen=any_snap["frozen"], adjustments=[x for a in accounts for x in a.get("adjustments") or []],
                          as_of_day=any_snap.get("as_of_day"), computed_at=max(a["computed_at"] for a in accounts))
         segments, csms = [], []
+        by_product: dict[str, list[dict]] = defaultdict(list)
+        for a in accounts:  # the user's own accounts, product by product
+            for pid, u in (a.get("products") or {}).items():
+                by_product[pid].append(u)
+        products = [{**combine(rows), "scope_id": pid, "scope_name": product_name(inp, pid)}
+                    for pid, rows in by_product.items()]
+    products = sorted(products, key=lambda s: (s["scope_id"] == UNASSIGNED, -s["ending_arr"], s["scope_name"]))
     trend = _trend(db, grant, kind, everything)
-    issues = [i for i in _inputs(db, settings(db)["segment_field"])["issues"]
-              if grant.sees(i["account_id"], "arr_movement")]
+    issues = [i for i in inp["issues"] if grant.sees(i["account_id"], "arr_movement")]
     moved = sorted((s for s in accounts if any(s[k] for k in ("new_arr", "expansion_arr", "contraction_arr",
                                                                "churn_arr", "adjustments_arr"))),
                    key=lambda s: s["scope_name"])
     cfg = settings(db)
     return {"kind": kind, "periods": plist, "period": p, "total": total, "segments": segments, "csms": csms,
+            "products": products,
             "accounts": accounts, "moved": moved, "segment_label": SEGMENT_FIELDS[cfg["segment_field"]],
             "trend": trend, "everything": everything, "issues": issues, "label": label(kind, p["period"]),
             "watermark": watermark(db), "state": db.revenue_state.find_one({"_id": "default"})}
@@ -611,6 +700,12 @@ def account_view(db: Database, grant: Grant, account_id: str) -> dict | None:
     for kind in ("quarter", "year"):
         s = db.revenue_snapshots.find_one({"_id": f"{kind}:{period_of(kind, today)}:account:{account_id}"})
         out[kind] = {**s, "label": label(kind, s["period"])} if s else None
+    names = {d["_id"]: (d.get("record") or {}).get("name") or d["_id"]
+             for d in db.crm_products.find({"deleted": False}, {"record.name": 1})}
+    names[UNASSIGNED] = UNASSIGNED_NAME
+    year = out["year"] or {}
+    out["products"] = sorted(({**u, "name": names.get(pid, pid)} for pid, u in (year.get("products") or {}).items()),
+                             key=lambda u: (-u["ending_arr"], u["name"]))
     out["adjustments"] = list(db.revenue_adjustments.find({"account_id": account_id}).sort("detected_at", -1).limit(10))
     return out
 

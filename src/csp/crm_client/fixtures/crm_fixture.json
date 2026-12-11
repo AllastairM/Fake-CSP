@@ -1,7 +1,7 @@
 {
- "_comment": "Synthetic fixture exported from the Fake-CRM seed (SEED_VERSION 4, seed day 2026-12-08). Shapes follow contracts/crm-api/openapi.yaml 1.1.0. Guide Phase 7 added contracts, ARR movements, CSQL opportunities and six customers with expansion, contraction or churn. Contains no real data.",
+ "_comment": "Synthetic fixture exported from the Fake-CRM seed (SEED_VERSION 5, seed day 2026-12-08). Shapes follow contracts/crm-api/openapi.yaml 1.2.0. Guide Phase 7 added contracts, ARR movements (split by product since 1.2.0), CSQL opportunities and six customers with expansion, contraction or churn. Contains no real data.",
  "as_of": "2026-12-08T09:00:00Z",
- "contract_version": "1.1.0",
+ "contract_version": "1.2.0",
  "accounts": [
   {
    "id": "acc_00001",
@@ -225,7 +225,7 @@
    "customer_since": "2026-12-01",
    "go_live_date": null,
    "churned_at": null,
-   "arr_usd": 86599.99,
+   "arr_usd": 86600.0,
    "billing_status": "Current",
    "health": {
     "score": 79,
@@ -470,7 +470,7 @@
    "customer_since": "2026-11-06",
    "go_live_date": null,
    "churned_at": null,
-   "arr_usd": 25200.01,
+   "arr_usd": 25200.0,
    "billing_status": "Current",
    "health": {
     "score": 79,
@@ -862,7 +862,7 @@
    "customer_since": "2025-11-10",
    "go_live_date": "2026-02-07",
    "churned_at": null,
-   "arr_usd": 34299.99,
+   "arr_usd": 34300.0,
    "billing_status": "Current",
    "health": {
     "score": 49,
@@ -4305,7 +4305,7 @@
    "product_name": "Training Tracker",
    "site_id": null,
    "quantity": 1,
-   "arr_usd": 35069.39,
+   "arr_usd": 35069.4,
    "start_date": "2026-12-01",
    "end_date": "2028-11-30",
    "status": "Active",
@@ -4526,7 +4526,7 @@
    "product_name": "CAPA Manager",
    "site_id": null,
    "quantity": 1,
-   "arr_usd": 9076.28,
+   "arr_usd": 9076.27,
    "start_date": "2026-11-06",
    "end_date": "2027-11-05",
    "status": "Active",
@@ -5070,7 +5070,7 @@
    "product_name": "Risk Register",
    "site_id": null,
    "quantity": 1,
-   "arr_usd": 13749.44,
+   "arr_usd": 13749.45,
    "start_date": "2025-11-10",
    "end_date": "2027-11-09",
    "status": "Active",
@@ -6598,7 +6598,7 @@
  ],
  "arr_movements": [
   {
-   "id": "arm_00065",
+   "id": "arm_00063",
    "account_id": "acc_00115",
    "type": "new",
    "arr_usd": 89900.0,
@@ -6608,12 +6608,55 @@
    "fx_date": null,
    "date": "2025-12-13",
    "ref_id": "opp_00088",
+   "products": [
+    {
+     "product_id": "prd_005",
+     "arr_usd": 38960.0
+    },
+    {
+     "product_id": "prd_013",
+     "arr_usd": 50940.0
+    }
+   ],
    "version": 1,
    "updated_at": "2026-12-08T09:00:00Z",
    "redacted_fields": []
   },
   {
-   "id": "arm_00074",
+   "id": "arm_00051",
+   "account_id": "acc_00091",
+   "type": "contraction",
+   "arr_usd": -3500.0,
+   "currency": null,
+   "amount": null,
+   "fx_rate": null,
+   "fx_date": null,
+   "date": "2026-01-14",
+   "ref_id": null,
+   "products": [
+    {
+     "product_id": "prd_002",
+     "arr_usd": -922.29
+    },
+    {
+     "product_id": "prd_009",
+     "arr_usd": -551.92
+    },
+    {
+     "product_id": "prd_012",
+     "arr_usd": -933.63
+    },
+    {
+     "product_id": "prd_013",
+     "arr_usd": -1092.16
+    }
+   ],
+   "version": 1,
+   "updated_at": "2026-12-08T09:00:00Z",
+   "redacted_fields": []
+  },
+  {
+   "id": "arm_00072",
    "account_id": "acc_00136",
    "type": "new",
    "arr_usd": 17200.0,
@@ -6623,12 +6666,55 @@
    "fx_date": null,
    "date": "2026-01-23",
    "ref_id": "opp_00109",
+   "products": [
+    {
+     "product_id": "prd_003",
+     "arr_usd": 7264.15
+    },
+    {
+     "product_id": "prd_005",
+     "arr_usd": 4934.13
+    },
+    {
+     "product_id": "prd_007",
+     "arr_usd": 5001.72
+    }
+   ],
    "version": 1,
    "updated_at": "2026-12-08T09:00:00Z",
    "redacted_fields": []
   },
   {
-   "id": "arm_00066",
+   "id": "arm_00048",
+   "account_id": "acc_00087",
+   "type": "contraction",
+   "arr_usd": -2400.0,
+   "currency": null,
+   "amount": null,
+   "fx_rate": null,
+   "fx_date": null,
+   "date": "2026-01-25",
+   "ref_id": null,
+   "products": [
+    {
+     "product_id": "prd_003",
+     "arr_usd": -740.44
+    },
+    {
+     "product_id": "prd_005",
+     "arr_usd": -721.5
+    },
+    {
+     "product_id": "prd_009",
+     "arr_usd": -938.06
+    }
+   ],
+   "version": 1,
+   "updated_at": "2026-12-08T09:00:00Z",
+   "redacted_fields": []
+  },
+  {
+   "id": "arm_00064",
    "account_id": "acc_00119",
    "type": "new",
    "arr_usd": 62700.0,
@@ -6638,6 +6724,24 @@
    "fx_date": null,
    "date": "2026-01-29",
    "ref_id": "opp_00092",
+   "products": [
+    {
+     "product_id": "prd_003",
+     "arr_usd": 10244.29
+    },
+    {
+     "product_id": "prd_005",
+     "arr_usd": 15509.62
+    },
+    {
+     "product_id": "prd_007",
+     "arr_usd": 17309.87
+    },
+    {
+     "product_id": "prd_008",
+     "arr_usd": 19636.22
+    }
+   ],
    "version": 1,
    "updated_at": "2026-12-08T09:00:00Z",
    "redacted_fields": []
@@ -6653,12 +6757,18 @@
    "fx_date": null,
    "date": "2026-02-09",
    "ref_id": "opp_00031",
+   "products": [
+    {
+     "product_id": "prd_011",
+     "arr_usd": 22700.0
+    }
+   ],
    "version": 1,
    "updated_at": "2026-12-08T09:00:00Z",
    "redacted_fields": []
   },
   {
-   "id": "arm_00079",
+   "id": "arm_00077",
    "account_id": "acc_00142",
    "type": "churn",
    "arr_usd": -42800.0,
@@ -6668,12 +6778,18 @@
    "fx_date": null,
    "date": "2026-03-21",
    "ref_id": null,
+   "products": [
+    {
+     "product_id": "prd_014",
+     "arr_usd": -42800.0
+    }
+   ],
    "version": 1,
    "updated_at": "2026-12-08T09:00:00Z",
    "redacted_fields": []
   },
   {
-   "id": "arm_00064",
+   "id": "arm_00062",
    "account_id": "acc_00114",
    "type": "new",
    "arr_usd": 87800.0,
@@ -6683,12 +6799,26 @@
    "fx_date": null,
    "date": "2026-03-22",
    "ref_id": "opp_00087",
+   "products": [
+    {
+     "product_id": "prd_002",
+     "arr_usd": 29190.76
+    },
+    {
+     "product_id": "prd_008",
+     "arr_usd": 30797.86
+    },
+    {
+     "product_id": "prd_012",
+     "arr_usd": 27811.38
+    }
+   ],
    "version": 1,
    "updated_at": "2026-12-08T09:00:00Z",
    "redacted_fields": []
   },
   {
-   "id": "arm_00080",
+   "id": "arm_00078",
    "account_id": "acc_00143",
    "type": "churn",
    "arr_usd": -27800.0,
@@ -6698,12 +6828,18 @@
    "fx_date": null,
    "date": "2026-04-10",
    "ref_id": null,
+   "products": [
+    {
+     "product_id": "prd_005",
+     "arr_usd": -27800.0
+    }
+   ],
    "version": 1,
    "updated_at": "2026-12-08T09:00:00Z",
    "redacted_fields": []
   },
   {
-   "id": "arm_00067",
+   "id": "arm_00065",
    "account_id": "acc_00120",
    "type": "new",
    "arr_usd": 100700.0,
@@ -6713,21 +6849,16 @@
    "fx_date": null,
    "date": "2026-04-26",
    "ref_id": "opp_00093",
-   "version": 1,
-   "updated_at": "2026-12-08T09:00:00Z",
-   "redacted_fields": []
-  },
-  {
-   "id": "arm_00053",
-   "account_id": "acc_00091",
-   "type": "contraction",
-   "arr_usd": -3500.0,
-   "currency": null,
-   "amount": null,
-   "fx_rate": null,
-   "fx_date": null,
-   "date": "2026-07-18",
-   "ref_id": null,
+   "products": [
+    {
+     "product_id": "prd_008",
+     "arr_usd": 35053.03
+    },
+    {
+     "product_id": "prd_013",
+     "arr_usd": 65646.97
+    }
+   ],
    "version": 1,
    "updated_at": "2026-12-08T09:00:00Z",
    "redacted_fields": []
@@ -6743,6 +6874,12 @@
    "fx_date": null,
    "date": "2026-07-26",
    "ref_id": "opp_00032",
+   "products": [
+    {
+     "product_id": "prd_011",
+     "arr_usd": 6900.0
+    }
+   ],
    "version": 1,
    "updated_at": "2026-12-08T09:00:00Z",
    "redacted_fields": []
@@ -6758,6 +6895,16 @@
    "fx_date": null,
    "date": "2026-08-31",
    "ref_id": "opp_00007",
+   "products": [
+    {
+     "product_id": "prd_002",
+     "arr_usd": 18176.94
+    },
+    {
+     "product_id": "prd_010",
+     "arr_usd": 12723.06
+    }
+   ],
    "version": 1,
    "updated_at": "2026-12-08T09:00:00Z",
    "redacted_fields": []
@@ -6773,6 +6920,12 @@
    "fx_date": null,
    "date": "2026-09-23",
    "ref_id": "opp_00034",
+   "products": [
+    {
+     "product_id": "prd_011",
+     "arr_usd": 14900.0
+    }
+   ],
    "version": 1,
    "updated_at": "2026-12-08T09:00:00Z",
    "redacted_fields": []
@@ -6788,21 +6941,20 @@
    "fx_date": null,
    "date": "2026-09-27",
    "ref_id": "opp_00014",
-   "version": 1,
-   "updated_at": "2026-12-08T09:00:00Z",
-   "redacted_fields": []
-  },
-  {
-   "id": "arm_00049",
-   "account_id": "acc_00087",
-   "type": "contraction",
-   "arr_usd": -2400.0,
-   "currency": null,
-   "amount": null,
-   "fx_rate": null,
-   "fx_date": null,
-   "date": "2026-10-18",
-   "ref_id": null,
+   "products": [
+    {
+     "product_id": "prd_004",
+     "arr_usd": 24107.54
+    },
+    {
+     "product_id": "prd_008",
+     "arr_usd": 33503.5
+    },
+    {
+     "product_id": "prd_013",
+     "arr_usd": 19188.96
+    }
+   ],
    "version": 1,
    "updated_at": "2026-12-08T09:00:00Z",
    "redacted_fields": []
@@ -6818,6 +6970,20 @@
    "fx_date": null,
    "date": "2026-10-24",
    "ref_id": "opp_00008",
+   "products": [
+    {
+     "product_id": "prd_002",
+     "arr_usd": 7012.35
+    },
+    {
+     "product_id": "prd_009",
+     "arr_usd": 3428.46
+    },
+    {
+     "product_id": "prd_014",
+     "arr_usd": 5459.19
+    }
+   ],
    "version": 1,
    "updated_at": "2026-12-08T09:00:00Z",
    "redacted_fields": []
@@ -6833,6 +6999,24 @@
    "fx_date": null,
    "date": "2026-10-27",
    "ref_id": "opp_00009",
+   "products": [
+    {
+     "product_id": "prd_001",
+     "arr_usd": 3748.6
+    },
+    {
+     "product_id": "prd_002",
+     "arr_usd": 4216.96
+    },
+    {
+     "product_id": "prd_003",
+     "arr_usd": 5092.38
+    },
+    {
+     "product_id": "prd_004",
+     "arr_usd": 4842.06
+    }
+   ],
    "version": 1,
    "updated_at": "2026-12-08T09:00:00Z",
    "redacted_fields": []
@@ -6848,6 +7032,20 @@
    "fx_date": null,
    "date": "2026-11-06",
    "ref_id": "opp_00010",
+   "products": [
+    {
+     "product_id": "prd_004",
+     "arr_usd": 6370.79
+    },
+    {
+     "product_id": "prd_006",
+     "arr_usd": 9752.94
+    },
+    {
+     "product_id": "prd_009",
+     "arr_usd": 9076.27
+    }
+   ],
    "version": 1,
    "updated_at": "2026-12-08T09:00:00Z",
    "redacted_fields": []
@@ -6863,6 +7061,12 @@
    "fx_date": null,
    "date": "2026-11-28",
    "ref_id": "opp_00006",
+   "products": [
+    {
+     "product_id": "prd_011",
+     "arr_usd": 54000.0
+    }
+   ],
    "version": 1,
    "updated_at": "2026-12-08T09:00:00Z",
    "redacted_fields": []
@@ -6878,6 +7082,20 @@
    "fx_date": null,
    "date": "2026-11-29",
    "ref_id": "opp_00001",
+   "products": [
+    {
+     "product_id": "prd_001",
+     "arr_usd": 10805.6
+    },
+    {
+     "product_id": "prd_002",
+     "arr_usd": 10773.54
+    },
+    {
+     "product_id": "prd_013",
+     "arr_usd": 5420.86
+    }
+   ],
    "version": 1,
    "updated_at": "2026-12-08T09:00:00Z",
    "redacted_fields": []
@@ -6893,6 +7111,24 @@
    "fx_date": null,
    "date": "2026-11-29",
    "ref_id": "opp_00004",
+   "products": [
+    {
+     "product_id": "prd_002",
+     "arr_usd": 15869.61
+    },
+    {
+     "product_id": "prd_009",
+     "arr_usd": 20832.33
+    },
+    {
+     "product_id": "prd_010",
+     "arr_usd": 13838.46
+    },
+    {
+     "product_id": "prd_011",
+     "arr_usd": 18059.6
+    }
+   ],
    "version": 1,
    "updated_at": "2026-12-08T09:00:00Z",
    "redacted_fields": []
@@ -6908,6 +7144,20 @@
    "fx_date": null,
    "date": "2026-12-01",
    "ref_id": "opp_00005",
+   "products": [
+    {
+     "product_id": "prd_002",
+     "arr_usd": 35501.34
+    },
+    {
+     "product_id": "prd_006",
+     "arr_usd": 16029.26
+    },
+    {
+     "product_id": "prd_010",
+     "arr_usd": 35069.4
+    }
+   ],
    "version": 1,
    "updated_at": "2026-12-08T09:00:00Z",
    "redacted_fields": []
@@ -6923,6 +7173,20 @@
    "fx_date": null,
    "date": "2026-12-04",
    "ref_id": "opp_00002",
+   "products": [
+    {
+     "product_id": "prd_003",
+     "arr_usd": 13590.35
+    },
+    {
+     "product_id": "prd_006",
+     "arr_usd": 14618.87
+    },
+    {
+     "product_id": "prd_014",
+     "arr_usd": 10590.78
+    }
+   ],
    "version": 1,
    "updated_at": "2026-12-08T09:00:00Z",
    "redacted_fields": []
@@ -6938,6 +7202,20 @@
    "fx_date": null,
    "date": "2026-12-06",
    "ref_id": "opp_00003",
+   "products": [
+    {
+     "product_id": "prd_008",
+     "arr_usd": 9761.04
+    },
+    {
+     "product_id": "prd_011",
+     "arr_usd": 12198.48
+    },
+    {
+     "product_id": "prd_012",
+     "arr_usd": 5540.48
+    }
+   ],
    "version": 1,
    "updated_at": "2026-12-08T09:00:00Z",
    "redacted_fields": []
