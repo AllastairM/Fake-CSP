@@ -86,9 +86,10 @@ def _automation(db, crm, worker, now_fn):
 
 
 def _automation_hourly(db, crm, worker, now_fn):
-    from ..services import automations, events, playbook_library, tasks
+    from ..services import automations, events, playbook_library, survey_library, survey_sends, tasks
     cfg = automations.settings(db)
-    return {"library_added": playbook_library.ensure(db),
+    return {"library_added": playbook_library.ensure(db), "surveys_added": survey_library.ensure(db),
+            "survey_invitations_expired": survey_sends.expire_due(db, now_fn()),
             "renewal_events": events.renewal_scan(db, cfg["renewal_thresholds"], now_fn().date()),
             "tasks_escalated": tasks.escalate_overdue(db, cfg["overdue_escalation_days"], now_fn())}
 
@@ -112,7 +113,7 @@ JOBS: dict[str, tuple[timedelta, Callable, str]] = {
     "revenue": (timedelta(minutes=15), _revenue, "Revenue snapshots, period close and CSQL status"),
     "automation": (timedelta(seconds=10), _automation, "Playbooks and automations: events, steps and retries"),
     "automation_hourly": (timedelta(hours=1), _automation_hourly,
-                          "Renewal-approaching events and overdue task escalation"),
+                          "Renewal-approaching events, overdue task escalation and survey expiry"),
 }
 LEASE = timedelta(minutes=30)
 
@@ -190,8 +191,9 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     settings = load_settings()
     log.configure(settings.log_level)
-    from ..services import intelligence
+    from ..services import intelligence, survey_mail
     intelligence.configure(settings.ai_provider)
+    survey_mail.configure(settings)
     db = connect(settings.mongodb_uri, settings.db_name)
     ensure_schema(db, real=not settings.uses_mock_db)
     crm = make_client(settings)

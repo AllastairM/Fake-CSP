@@ -39,8 +39,8 @@ def test_navigation_shows_only_permitted_modules_and_each_page_renders(client_fo
 
 
 def test_module_page_names_its_phase(client_for):
-    html = client_for("csu_vpcx").get("/surveys").text
-    assert "Surveys" in html and "Arrives in guide Phase 9" in html
+    html = client_for("csu_vpcx").get("/reports").text
+    assert "Reports" in html and "Arrives in guide Phase 10" in html
 
 
 def test_customer_360_tabs_render(client_for):
@@ -50,7 +50,8 @@ def test_customer_360_tabs_render(client_for):
         r = c.get(f"/accounts/{acc}?tab={key}")
         assert r.status_code == 200 and label.replace("&", "&amp;") in r.text, key
     assert c.get(f"/accounts/{acc}?tab=bogus").status_code == 200
-    assert "Arrives in guide Phase 9" in c.get(f"/accounts/{acc}?tab=surveys").text
+    surveys_tab = c.get(f"/accounts/{acc}?tab=surveys").text
+    assert "NPS (180 days)" in surveys_tab and 'class="placeholder"' not in surveys_tab
     assert 'class="placeholder"' not in c.get(f"/accounts/{acc}?tab=playbooks").text
 
 

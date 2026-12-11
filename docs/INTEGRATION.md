@@ -120,6 +120,14 @@ Contract 1.3.0 documents the migration-only sync objects `success_plan` and `ris
 
 Nothing in Phase 8 writes to the CRM: playbooks, tasks, success plans and automation actions change CSP records only (CSP-D-089). Workflow triggers come from CRM cache changes after the first completed sync of each object (CSP-D-082).
 
+## Surveys (guide Phase 9)
+
+Surveys are CSP-owned: no contract change and nothing written to the CRM. Contacts come from the CRM cache (`contact` objects with their account links and stakeholder roles); sending by hand needs the person's CRM grant to show contacts (CSP-D-098).
+
+- **Email:** through `survey_mail` (CSP-D-092). The outbox is the default; SMTP needs an approved provider (`EMAIL_SENDER`, `EMAIL_PROVIDER_APPROVED`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `EMAIL_FROM`). Links use `CSP_PUBLIC_URL`.
+- **In-app API** (CSP-D-094): `POST /api/inapp/v1/survey`, signed with the app's Ed25519 key over `timestamp + "." + body` in `X-CSP-App`, `X-CSP-Timestamp`, `X-CSP-Signature`. Answers `{"survey": null}` or `{"survey": {"id", "name", "url", "expires_at"}}`; 401 for any authentication failure, 413 over 4 KB, 422 for a malformed body. The `url` is a one-time embed link that only the app's origin may frame.
+- **Public pages:** `GET` and `POST /s/{token}`, `POST /s/{token}/dismiss` (in-app only). No sign-in, no cookie, no referrer, `no-store`.
+
 ## Write-backs (CSP to CRM)
 
 `integration/outbox.py`. A CSP action never calls the CRM inline. It records the intended write in `crm_outbox` with an audit entry (`*_writeback_queued`), and the worker delivers it:

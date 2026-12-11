@@ -1,0 +1,124 @@
+{% extends "base.html" %}
+{% import "_surveys.html" as sv with context %}
+{% block title %}{{ s.name }}{% endblock %}
+{% block content %}
+<p class="small"><a href="/surveys">← Surveys</a></p>
+<div class="page-head">
+  <div><h1>{{ s.name }} {{ sv.status(s.status) }}</h1>
+    <p class="muted">{{ types.get(s.type, s.type) }} · {% if s.current_version %}version {{ s.current_version }} published {{ fdt(s.published_at) }}{% if s.draft_changed %}; the draft has unpublished changes{% endif %}{% else %}not published yet{% endif %} · {{ n_responses }} response{{ 's' if n_responses != 1 }}</p>
+    {% if s.description %}<p>{{ s.description }}</p>{% endif %}</div>
+  <div class="actions inline">
+    <a class="btn secondary" href="/surveys/{{ s._id }}/preview">Preview draft</a>
+    {% if n_responses %}<a class="btn secondary" href="/surveys/results?survey={{ s._id }}">Results</a>{% endif %}
+    {% if can_send %}<a class="btn" href="/surveys/{{ s._id }}/send">Send</a>{% endif %}
+  </div>
+</div>
+
+{% if can_edit and problems %}
+<div class="flash warning"><strong>Before this can be published:</strong><ul>{% for p in problems %}<li>{{ p }}</li>{% endfor %}</ul></div>
+{% endif %}
+
+<div class="grid g2">
+<div class="span2">
+<div class="card">
+  <h2>Questions</h2>
+  <p class="small muted">{% if d.metric != 'none' %}This survey measures <strong>{{ metrics[d.metric] }}</strong> with its first marked question; that question is always required and its scale is fixed.{% else %}This custom survey has no score: a response counts as negative only when its comments read negative.{% endif %}</p>
+  {% for q in d.questions %}
+  <div class="signal" id="q-{{ q.key }}">
+    <p><strong>{{ loop.index }}. {{ q.text }}</strong>{% if q.required %} <span class="small muted">(required)</span>{% endif %}
+      <span class="badge">{{ kinds[q.kind] }}</span>{% if q.primary %} <span class="badge info">{{ metrics[d.metric] }} question</span>{% endif %}</p>
+    {% if q.kind == 'rating' %}<p class="small muted">Scale {{ q.scale.min }} ({{ q.scale.low or '—' }}) to {{ q.scale.max }} ({{ q.scale.high or '—' }})</p>
+    {% elif q.options %}<p class="small muted">Options: {{ q.options | join(' · ') }}</p>{% endif %}
+    {% if can_edit %}
+    <details{{ ' open' if selected == q.key }}><summary>Edit</summary>
+      <form method="post" action="/surveys/{{ s._id }}/questions/{{ q.key }}" class="stack">{{ csrf_input() }}<input type="hidden" name="version" value="{{ s.version }}">
+        <div class="field"><label for="qt-{{ q.key }}">Question</label><input id="qt-{{ q.key }}" name="text" value="{{ q.text }}" maxlength="300" required></div>
+        {% if not q.primary %}<div class="field check"><input id="qr-{{ q.key }}" type="checkbox" name="required" value="1"{{ ' checked' if q.required }}><label for="qr-{{ q.key }}">Required</label></div>{% endif %}
+        {% if q.kind == 'rating' %}
+        <div class="form-grid">
+          {% if not q.primary %}
+          <div class="field"><label for="qmin-{{ q.key }}">Lowest (0 or 1)</label><input id="qmin-{{ q.key }}" name="scale_min" type="number" min="0" max="1" value="{{ q.scale.min }}"></div>
+          <div class="field"><label for="qmax-{{ q.key }}">Highest (3 to 10)</label><input id="qmax-{{ q.key }}" name="scale_max" type="number" min="3" max="10" value="{{ q.scale.max }}"></div>
+          {% endif %}
+          <div class="field"><label for="qlo-{{ q.key }}">Label for the lowest</label><input id="qlo-{{ q.key }}" name="scale_low" value="{{ q.scale.low }}" maxlength="40"></div>
+          <div class="field"><label for="qhi-{{ q.key }}">Label for the highest</label><input id="qhi-{{ q.key }}" name="scale_high" value="{{ q.scale.high }}" maxlength="40"></div>
+        </div>
+        {% elif q.kind in ('single', 'multiple') %}
+        <div class="field"><label for="qo-{{ q.key }}">Options, one per line (2 to 10)</label><textarea id="qo-{{ q.key }}" name="options" rows="4">{{ (q.options or []) | join('\n') }}</textarea></div>
+        {% endif %}
+        <button class="btn small" type="submit">Save question</button>
+      </form>
+      <div class="inline">
+        {% if not loop.first %}<form method="post" action="/surveys/{{ s._id }}/questions/{{ q.key }}/move">{{ csrf_input() }}<input type="hidden" name="version" value="{{ s.version }}"><input type="hidden" name="direction" value="up"><button class="btn small secondary" type="submit">Move up</button></form>{% endif %}
+        {% if not loop.last %}<form method="post" action="/surveys/{{ s._id }}/questions/{{ q.key }}/move">{{ csrf_input() }}<input type="hidden" name="version" value="{{ s.version }}"><input type="hidden" name="direction" value="down"><button class="btn small secondary" type="submit">Move down</button></form>{% endif %}
+        {% if not q.primary %}<form method="post" action="/surveys/{{ s._id }}/questions/{{ q.key }}/remove">{{ csrf_input() }}<input type="hidden" name="version" value="{{ s.version }}"><button class="btn small danger" type="submit">Remove</button></form>{% endif %}
+      </div>
+    </details>
+    {% endif %}
+  </div>
+  {% else %}<p class="empty">No questions yet.</p>{% endfor %}
+  {% if can_edit %}
+  <form method="post" action="/surveys/{{ s._id }}/questions" class="inline">{{ csrf_input() }}<input type="hidden" name="version" value="{{ s.version }}">
+    <div class="field"><label for="add-kind">Add a question</label><select id="add-kind" name="kind">{% for k, l in kinds.items() %}<option value="{{ k }}">{{ l }}</option>{% endfor %}</select></div>
+    <button class="btn secondary" type="submit">Add</button>
+  </form>
+  {% endif %}
+</div>
+</div>
+
+<div class="card">
+  <h2>Responses and invitations</h2>
+  {% if can_edit %}
+  <form method="post" action="/surveys/{{ s._id }}/settings" class="stack">{{ csrf_input() }}<input type="hidden" name="version" value="{{ s.version }}">
+    <fieldset><legend>Who a response is attributed to</legend>
+      {% for k, l in anonymity.items() %}<div class="field check"><input id="an-{{ k }}" type="radio" name="anonymity" value="{{ k }}"{{ ' checked' if d.anonymity == k }}><label for="an-{{ k }}">{{ l }}</label></div>{% endfor %}
+    </fieldset>
+    <div class="form-grid">
+      <div class="field"><label for="st-exp">Invitations expire after (days, 1 to 90)</label><input id="st-exp" name="expires_after_days" type="number" min="1" max="90" value="{{ d.expires_after_days }}"></div>
+      <div class="field"><label for="st-rem">Reminders after (days, up to 3, for example 3, 7)</label><input id="st-rem" name="reminder_days" value="{{ d.reminder_days | join(', ') }}" maxlength="20"></div>
+    </div>
+    <div class="field"><label for="st-intro">Introduction shown above the questions</label><textarea id="st-intro" name="intro" rows="2" maxlength="1000">{{ d.intro }}</textarea></div>
+    <div class="field"><label for="st-thanks">Thank-you message</label><input id="st-thanks" name="thanks" value="{{ d.thanks }}" maxlength="500"></div>
+    <div class="field"><label for="st-subj">Email subject</label><input id="st-subj" name="email_subject" value="{{ d.email_subject }}" maxlength="150" required></div>
+    <div class="field"><label for="st-body">Invitation text</label><textarea id="st-body" name="email_body" rows="7" maxlength="3000" required>{{ d.email_body }}</textarea></div>
+    <p class="small muted">Placeholders: {% for p in placeholders %}<code>{{ '{' ~ p ~ '}' }}</code>{{ ', ' if not loop.last }}{% endfor %}. The text must include <code>{link}</code>.</p>
+    <button class="btn small" type="submit">Save to the draft</button>
+  </form>
+  {% else %}
+  <dl class="kv">
+    <dt>Attribution</dt><dd>{{ anonymity[d.anonymity] }}</dd>
+    <dt>Expiry</dt><dd>{{ d.expires_after_days }} days</dd>
+    <dt>Reminders</dt><dd>{{ d.reminder_days | join(', ') or 'None' }}{{ ' days' if d.reminder_days }}</dd>
+    <dt>Email subject</dt><dd>{{ d.email_subject }}</dd>
+  </dl>
+  {% endif %}
+</div>
+
+<div class="card">
+  <h2>Details and publishing</h2>
+  {% if can_edit %}
+  <form method="post" action="/surveys/{{ s._id }}/details" class="stack">{{ csrf_input() }}<input type="hidden" name="version" value="{{ s.version }}">
+    <div class="field"><label for="dt-name">Name</label><input id="dt-name" name="name" value="{{ s.name }}" maxlength="120" required></div>
+    <div class="field"><label for="dt-type">Type</label><select id="dt-type" name="type"{{ ' disabled' if s.current_version }}>{% for k, l in types.items() %}<option value="{{ k }}"{{ ' selected' if s.type == k }}>{{ l }}</option>{% endfor %}</select>
+      {% if s.current_version %}<input type="hidden" name="type" value="{{ s.type }}"><span class="small muted">A published survey keeps its type; duplicate it to change type.</span>{% endif %}</div>
+    <div class="field"><label for="dt-desc">Description</label><textarea id="dt-desc" name="description" rows="2" maxlength="1000">{{ s.description or '' }}</textarea></div>
+    <button class="btn small secondary" type="submit">Save details</button>
+  </form>
+  <form method="post" action="/surveys/{{ s._id }}/publish">{{ csrf_input() }}<input type="hidden" name="version" value="{{ s.version }}">
+    <p class="small muted">Publishing makes a new version. Invitations already sent keep the version they were sent with, so earlier answers are never re-scored.</p>
+    <button class="btn" type="submit"{{ ' disabled' if problems }}>Publish version {{ (s.current_version or 0) + 1 }}</button>
+  </form>
+  {% endif %}
+  {% if can_manage %}
+  <div class="inline">
+    <form method="post" action="/surveys/{{ s._id }}/duplicate">{{ csrf_input() }}<button class="btn small secondary" type="submit">Duplicate</button></form>
+    <form method="post" action="/surveys/{{ s._id }}/archive">{{ csrf_input() }}<input type="hidden" name="archive" value="{{ '0' if s.status == 'archived' else '1' }}"><button class="btn small {{ 'secondary' if s.status == 'archived' else 'danger' }}" type="submit">{{ 'Restore' if s.status == 'archived' else 'Archive' }}</button></form>
+  </div>
+  {% endif %}
+  <h3>Published versions</h3>
+  {% if versions %}
+  <ul class="plain">{% for v in versions %}<li>Version {{ v.version }} · {{ fdt(v.published_at) }} · {{ names.get(v.published_by, 'installed with the CSP') if v.published_by else 'installed with the CSP' }} · {{ sv.anon(v.anonymity) }} · <a href="/surveys/{{ s._id }}/preview?version={{ v.version }}">Preview</a> <span class="small muted mono">{{ v.checksum }}</span></li>{% endfor %}</ul>
+  {% else %}<p class="empty">Not published yet.</p>{% endif %}
+</div>
+</div>
+{% endblock %}

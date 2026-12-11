@@ -38,7 +38,7 @@ ACTIONS: dict[str, tuple[str, str | None]] = {
     "crm_operation": ("Submit an approved CRM operation", "health_recalculate"),
     "escalate_account": ("Escalate an account", "playbook_execution"),
     "schedule_follow_up": ("Schedule a follow-up", "task"),
-    "request_survey": ("Request a survey", None),
+    "request_survey": ("Send a survey", "survey_distribution"),
 }
 ASSIGN_TARGETS = {"running_playbooks": "Owner of the account's running playbooks",
                   "open_tasks": "Owner of the account's open automation tasks"}
@@ -152,7 +152,11 @@ def action_from_form(db: Database, form: dict, n: int) -> dict | None:
         cfg = {"title": workflow.clean_text(f.get("title"), "follow-up", 120, required=True),
                "in_days": days("in_days", 1, 365, "Follow up in (days)"), "owner": owner_sel()}
     else:
-        cfg = {"survey": workflow.clean_text(f.get("survey"), "survey name", 80, required=True)}
+        from . import survey_sends, surveys
+        v = surveys.current(db, f.get("survey_id") or "")
+        if v is None:
+            raise Invalid("Choose a published survey.")
+        cfg = {"survey_id": v["survey_id"], "survey": v["name"], "audience": survey_sends.check_rule(db, f.get("audience"))}
     return {"type": kind, "config": cfg}
 
 
@@ -258,7 +262,8 @@ def describe_action(db: Database, action: dict) -> str:
         return CRM_OPERATIONS[c["operation"]]
     if t == "schedule_follow_up":
         return f"In {c['in_days']} days, create “{c['title']}” for {workflow.selector_label(db, c['owner'])}"
-    return f"Request the “{c['survey']}” survey (sent from guide Phase 9)"
+    from .survey_sends import rule_label
+    return f"Email the “{c.get('survey')}” survey to {rule_label(c.get('audience') or 'primary').lower()}"
 
 
 def test(db: Database, user: CurrentUser, grant, automation_id: str, account_id: str) -> dict:
@@ -395,10 +400,11 @@ def _do(db: Database, run: dict, i: int, action: dict, user: CurrentUser, now: d
                           run_after=when, dedupe_key=f"{key}:follow_up", run_as=run.get("run_as"), account_id=aid,
                           ref={"automation_run_id": run["_id"], "automation_id": run["automation_id"]}, now=now)
         return f"Follow-up scheduled for {when.date().isoformat()}"
-    db.survey_requests.update_one({"_id": key}, {"$setOnInsert": {
-        "account_id": aid, "survey": c["survey"], "note": None, "status": "awaiting_phase_9", "source": ref,
-        "requested_at": now}}, upsert=True)
-    return "Survey request recorded; surveys are sent from guide Phase 9"
+    from . import survey_sends
+    send, what = survey_sends.send_for_workflow(db, c, aid, {"kind": "automation", **ref}, key, now)
+    if send is None:
+        raise workqueue.Permanent("no_survey", what)
+    return what
 
 
 @workqueue.handler("automation.run", "Run an automation")

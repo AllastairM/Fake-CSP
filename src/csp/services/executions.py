@@ -205,11 +205,11 @@ def _apply(db: Database, ex: dict, node: dict, now: datetime) -> tuple[str, str,
     if t in ("start", "trigger"):
         return "next", "", ""
     if t == "condition":
-        ctx = conditions.context(db, aid, ex.get("event"))
+        ctx = conditions.context(db, aid, ex.get("event"), execution_id=ex["_id"])
         holds = conditions.evaluate(c.get("conditions"), ctx)
         return "next", "yes" if holds else "no", conditions.saw(c.get("conditions"), ctx)
     if t == "branch":
-        ctx = conditions.context(db, aid, ex.get("event"))
+        ctx = conditions.context(db, aid, ex.get("event"), execution_id=ex["_id"])
         for o in c.get("options") or []:
             if conditions.evaluate(o.get("conditions"), ctx):
                 return "next", o["key"], f"Took “{o['label']}”: {conditions.saw(o.get('conditions'), ctx)}"
@@ -253,10 +253,7 @@ def _apply(db: Database, ex: dict, node: dict, now: datetime) -> tuple[str, str,
                                      {"$set": {"owner_id": owner}})
         return "next", "", f"Owner: {workflow.selector_label(db, 'user:' + owner) if owner else 'nobody found'}"
     if t == "survey":
-        db.survey_requests.update_one({"_id": key}, {"$setOnInsert": {
-            "account_id": aid, "survey": c.get("survey"), "note": c.get("note"), "status": "awaiting_phase_9",
-            "source": {"execution_id": ex["_id"], "node_id": node["id"]}, "requested_at": now}}, upsert=True)
-        return "next", "", "Survey request recorded; surveys are sent from guide Phase 9"
+        return _survey_step(db, ex, node, c, key, now)
     if t == "milestone":
         from . import success_plans
         return "next", "", success_plans.milestone_from_playbook(
@@ -272,6 +269,38 @@ def _apply(db: Database, ex: dict, node: dict, now: datetime) -> tuple[str, str,
     if t == "completion":
         return "end", c.get("outcome") or "Completed", ""
     return "next", "", ""
+
+
+def _survey_step(db: Database, ex: dict, node: dict, c: dict, key: str, now: datetime) -> tuple[str, str, str]:
+    """Email the survey (once per run and step), then optionally wait up to `wait_days` for a response. A response
+    wakes the step early (`on_survey_response`); the timeout is a queued item, so it survives restarts."""
+    from . import survey_responses, survey_sends
+    w = ex.get("waiting") or {}
+    if w.get("kind") == "survey" and w.get("node_id") == node["id"]:
+        if db.survey_distributions.find_one({"send_id": w.get("send_id"), "responded": True}, {"_id": 1}):
+            r = survey_responses.latest_for_execution(db, ex["_id"])
+            got = f": {r['category']} ({r['score']})" if r and r.get("category") else ""
+            return "next", "", f"Response received{got}"
+        until = as_utc(w["until"])
+        if now >= until:
+            return "next", "", f"No response within {c.get('wait_days')} days"
+        return "wait", "survey", f"{until.isoformat()}|{w.get('send_id')}"
+    send, what = survey_sends.send_for_workflow(
+        db, c, ex["account_id"], {"kind": "playbook", "execution_id": ex["_id"], "node_id": node["id"],
+                                  "template_name": ex["template_name"]}, key, now)
+    wait_days = int(c.get("wait_days") or 0)
+    if send and send.get("invited") and wait_days:
+        return "wait", "survey", f"{(now + timedelta(days=wait_days)).isoformat()}|{send['_id']}"
+    return "next", "", what
+
+
+def on_survey_response(db: Database, execution_id: str, dist: dict, now: datetime) -> None:
+    ex = get(db, execution_id)
+    w = (ex or {}).get("waiting") or {}
+    if not ex or ex["status"] != "running" or w.get("kind") != "survey" or w.get("send_id") != dist.get("send_id"):
+        return
+    _enqueue(db, ex, ex["current"], suffix=f":survey:{dist['_id']}", now=now)
+    drain(db, ex["_id"])
 
 
 @workqueue.handler("playbook.step", "Run a playbook step")
@@ -294,13 +323,17 @@ def _step(db: Database, item: dict, now: datetime) -> None:
         waiting = {"kind": label, "node_id": node["id"]}
         if label == "task":
             waiting["task_id"] = detail
+            note = "Waiting for the task"
+        elif label == "survey":
+            until_text, waiting["send_id"] = detail.split("|", 1)
+            waiting["until"] = datetime.fromisoformat(until_text)
+            note = f"Waiting for a survey response until {until_text[:16].replace('T', ' ')} UTC"
         else:
             waiting["until"] = datetime.fromisoformat(detail)
+            note = f"Waiting until {detail[:16].replace('T', ' ')} UTC"
         res = db.playbook_executions.update_one({**guard, "waiting": None}, {
-            "$set": {"waiting": waiting, "updated_at": now},
-            "$push": {"step_log": _log(node, "waiting", "Waiting for the task" if label == "task"
-                                       else f"Waiting until {detail[:16].replace('T', ' ')} UTC", now)}})
-        if label == "delay":  # the timer is the queued item itself: it survives restarts
+            "$set": {"waiting": waiting, "updated_at": now}, "$push": {"step_log": _log(node, "waiting", note, now)}})
+        if label in ("delay", "survey"):  # the timer is the queued item itself: it survives restarts
             fresh = get(db, ex["_id"]) or ex
             until = as_utc((fresh.get("waiting") or {}).get("until")) or waiting["until"]
             if res.matched_count or (fresh.get("waiting") or {}).get("node_id") == node["id"]:
@@ -342,7 +375,7 @@ def ensure_current(db: Database, ex: dict, now: datetime) -> bool:
         if task is None or task["status"] == "open":
             return False
         suffix = f":task:{w['task_id']}"
-    elif w.get("kind") == "delay":
+    elif w.get("kind") in ("delay", "survey"):
         suffix = ":due"
     else:
         suffix = ""
@@ -354,7 +387,7 @@ def ensure_current(db: Database, ex: dict, now: datetime) -> bool:
         return False  # dead or cancelled: shown as failed, retried by a person
     if done is not None:
         db.work_items.delete_one({"_id": done["_id"], "status": "succeeded"})  # ran, but the step did not move on
-    _enqueue(db, ex, ex["current"], run_after=as_utc(w["until"]) if w.get("kind") == "delay" else None,
+    _enqueue(db, ex, ex["current"], run_after=as_utc(w["until"]) if w.get("kind") in ("delay", "survey") else None,
              suffix=suffix, now=now)
     return True
 

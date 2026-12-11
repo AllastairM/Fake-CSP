@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% import "_surveys.html" as sv with context %}
+{% block title %}Survey response{% endblock %}
+{% block content %}
+<p class="small"><a href="/surveys/results?survey={{ r.survey_id }}">← Results</a></p>
+<div class="page-head">
+  <div><h1>{{ r.survey_name }} <span class="muted">v{{ r.version }}</span></h1>
+    <p class="muted">Received {{ fdt(r.submitted_at) if r.anonymity == 'none' else fdate(r.submitted_at) }} · {{ sv.anon(r.anonymity) }} · {{ {'email': 'Email', 'link': 'Shared link', 'in_app': 'In-app', 'playbook': 'Playbook or automation'}.get(r.channel, r.channel) }}</p></div>
+</div>
+<div class="grid g2">
+<div class="card">
+  <h2>Who</h2>
+  <dl class="kv">
+    <dt>Account</dt><dd>{% if r.account_id %}<a href="/accounts/{{ r.account_id }}?tab=surveys">{{ account_name or r.account_id }}</a>{% else %}Not recorded: this response is fully anonymous.{% endif %}</dd>
+    <dt>Person</dt><dd>{% if contact %}{{ contact }}{% elif r.anonymity != 'none' %}Not recorded{% else %}Hidden for your role{% endif %}</dd>
+    {% if r.execution_id %}<dt>Playbook</dt><dd><a href="/playbooks/executions/{{ r.execution_id }}">The run that sent it</a></dd>{% endif %}
+  </dl>
+  <p class="source">{{ anonymity[r.anonymity] }}</p>
+</div>
+<div class="card">
+  <h2>Score</h2>
+  <p class="big-score">{{ r.score if r.score is not none else '—' }}</p>
+  <p>{{ sv.category(r.category, r.negative) }}{% if r.text_sentiment %} <span class="small muted">Comments read {{ r.text_sentiment }}.</span>{% endif %}</p>
+</div>
+</div>
+<div class="card">
+  <h2>Answers</h2>
+  <dl class="kv">
+    {% for q in v.questions %}<dt>{{ q.text }}</dt><dd>{% set a = r.answers.get(q.key) %}{% if a is none %}<span class="muted">Not answered</span>{% elif a is string %}{{ a }}{% elif a is iterable %}{{ a | join(', ') }}{% else %}{{ a }}{% if q.kind == 'rating' %} <span class="small muted">of {{ q.scale.max }}</span>{% endif %}{% endif %}</dd>{% endfor %}
+  </dl>
+</div>
+{% endblock %}

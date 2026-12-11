@@ -13,9 +13,9 @@ A standalone Customer Success Platform integrated with [Fake-CRM](https://github
 | 4 | Customer 360 and data synchronization | Done |
 | 5 | Configurable health scoring | Done |
 | 6 | Customer intelligence | Done |
-| 7 | Revenue, renewals and expansion | **Awaiting review** |
-| 8 | Playbooks, success plans and automation | Not started |
-| 9 | Surveys and customer feedback | Not started |
+| 7 | Revenue, renewals and expansion | Done |
+| 8 | Playbooks, success plans and automation | Done |
+| 9 | Surveys and customer feedback ([docs/phase-9](docs/phase-9/)) | **Awaiting review** |
 | 10 | Reporting and production readiness | Not started |
 
 ## Product documentation

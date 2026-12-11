@@ -679,9 +679,9 @@
     <h3>CS notes in the period</h3>
     {% if iv.documents %}
     <ul class="plain small">{% for k, d in iv.documents.items() %}<li id="doc-{{ d.ref.id }}">
-      {{ iv.cite[k].label }}: {{ (d.activity or {}).get('subject', 'Activity no longer exists') }}
+      {{ iv.cite[k].label }}: {{ d.title }}
       {% if k in iv.excluded %}<span class="badge warn"><span aria-hidden="true">!</span> {{ iv.excluded[k] }}</span>{% else %}<span class="badge">Used</span>{% endif %}
-      <a href="/accounts/{{ account.id }}?tab=timeline">Timeline</a></li>{% endfor %}</ul>
+      {% if d.link %}<a href="{{ d.link }}">Response</a>{% else %}<a href="/accounts/{{ account.id }}?tab=timeline">Timeline</a>{% endif %}</li>{% endfor %}</ul>
     {% else %}<p class="empty">No CS notes in the period.</p>{% endif %}
     <p class="source">Notes that look like they contain patient, government-ID, contact or payment details are left out of AI processing entirely and listed here.</p>
   </div>
@@ -690,7 +690,7 @@
 {% elif tab == 'playbooks' %}
   {% if pb_denied %}<div class="card"><p class="empty">Your role does not include playbooks.</p></div>{% else %}{% include "_account_playbooks.html" %}{% endif %}
 {% elif tab == 'surveys' %}
-  {{ placeholder('Surveys', 9, 'NPS and CSAT responses and follow-ups for this customer.') }}
+  {% if sv_denied %}<div class="card"><p class="empty">Your role does not include survey results.</p></div>{% else %}{% include "_account_surveys.html" %}{% endif %}
 {% elif tab == 'success-plans' %}
   {% if plan_denied %}<div class="card"><p class="empty">Your role does not include success plans.</p></div>{% else %}{% include "_account_success_plan.html" %}{% endif %}
 {% endif %}

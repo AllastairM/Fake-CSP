@@ -26,6 +26,7 @@ from . import sensitive
 
 SENTIMENTS = ("positive", "neutral", "negative")
 INTERNAL, CS_INTERNAL, COMMERCIAL, CONTACT = "INTERNAL", "CS_INTERNAL", "COMMERCIAL", "CONTACT"
+CUSTOMER_SUBMITTED = "CUSTOMER_SUBMITTED"  # survey free text (SECURITY_AND_DATA_BOUNDARIES section 1)
 REGIONS = ("us-east-1", "eu-west-1")
 
 
@@ -132,10 +133,14 @@ def prepare(account_id: str, region: str, facts: list[Fact], documents: list[Doc
     out_docs: list[dict] = []
     sources = settings.get("sources") or {}
     for d in documents:
-        if not sources.get("activities", True):
+        if d.kind == "survey":  # customer-submitted text: only when CS Ops approve the source, never with identity
+            if not sources.get("surveys", False):
+                excluded.append({"ref": d.ref.key, "reason": "Survey comments are not an approved AI source"})
+                continue
+        elif not sources.get("activities", True):
             excluded.append({"ref": d.ref.key, "reason": "Activity notes are not an approved AI source"})
             continue
-        if d.cls not in allowed:
+        if d.cls not in allowed and not (d.kind == "survey" and d.cls == CUSTOMER_SUBMITTED):
             excluded.append({"ref": d.ref.key, "reason": "Class not approved for AI processing"})
             continue
         found = sensitive.scan(d.text)

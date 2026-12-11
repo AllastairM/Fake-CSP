@@ -7,7 +7,18 @@ from fastapi.responses import RedirectResponse
 
 from ..db import get_db, utcnow
 from ..security import can, require
-from ..services import automations, conditions, events, playbooks, risk_plays, success_plans, workflow, workqueue
+from ..services import (
+    automations,
+    conditions,
+    events,
+    playbooks,
+    risk_plays,
+    success_plans,
+    survey_sends,
+    surveys,
+    workflow,
+    workqueue,
+)
 from ..services.assignments import names
 from .customer_routes import _grant
 from .deps import current_user, flash, form_data, render
@@ -19,7 +30,8 @@ VIEWS = ("rules", "runs", "queue", "events", "settings", "migration")
 def _selectors(db) -> dict:
     return {"owner": [(k, workflow.SELECTORS[k]) for k in workflow.OWNER_SELECTORS if k != "execution_owner"],
             "recipients": [(k, v) for k, v in workflow.SELECTORS.items() if k != "execution_owner"],
-            "people": [(f"user:{p['_id']}", p["name"]) for p in workflow.people(db)]}
+            "people": [(f"user:{p['_id']}", p["name"]) for p in workflow.people(db)],
+            "surveys": surveys.sendable(db), "audiences": survey_sends.audience_options(db)}
 
 
 @router.get("/automation")

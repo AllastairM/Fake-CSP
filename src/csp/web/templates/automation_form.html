@@ -44,8 +44,9 @@
   <div class="form-grid"><div class="field"><label for="{{ p }}in_days">In (days)</label><input id="{{ p }}in_days" name="{{ p }}in_days" type="number" min="1" max="365" value="{{ c.in_days or 7 }}"></div>
   {{ sel_field(p ~ 'owner', c.owner or 'account_csm') }}</div>
 {% elif t == 'request_survey' %}
-  <div class="field"><label for="{{ p }}survey">Survey</label><input id="{{ p }}survey" name="{{ p }}survey" value="{{ c.survey or '' }}" maxlength="80"></div>
-  <p class="small muted">Recorded now; surveys are sent from guide Phase 9.</p>
+  <div class="form-grid"><div class="field"><label for="{{ p }}survey_id">Survey</label><select id="{{ p }}survey_id" name="{{ p }}survey_id"><option value="">Choose a published survey</option>{% for s in sel.surveys %}<option value="{{ s._id }}"{{ ' selected' if c.survey_id == s._id }}>{{ s.name }}</option>{% endfor %}</select></div>
+  <div class="field"><label for="{{ p }}audience">Send to</label><select id="{{ p }}audience" name="{{ p }}audience">{% for k, l in sel.audiences %}<option value="{{ k }}"{{ ' selected' if (c.audience or 'primary') == k }}>{{ l }}</option>{% endfor %}</select></div></div>
+  <p class="small muted">Emails the survey to the account's contacts. Contacts invited in the quiet period are skipped.</p>
 {% endif %}
 {%- endmacro %}
 

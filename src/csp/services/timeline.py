@@ -24,7 +24,8 @@ from .engagement import ACTIVITY_TYPES
 
 KINDS = {"activity": "CS activities", "assignment": "CSM assignment", "lifecycle": "Lifecycle",
          "health": "Health", "renewal": "Renewals", "subscription": "Subscriptions", "contract": "Contracts",
-         "arr": "ARR movements", "onboarding": "Onboarding", "usage": "Usage", "support": "Support"}
+         "arr": "ARR movements", "onboarding": "Onboarding", "usage": "Usage", "support": "Support",
+         "survey": "Surveys"}
 MAX_ENTRIES = 300
 
 
@@ -80,6 +81,17 @@ def build(db: Database, grant: Grant, account: dict, kinds: set[str] | None = No
         if h.get("reason") and h.get("source") != "migration":
             parts.append(f"reason: {h['reason']}")
         add("assignment", "CSP", h["effective_at"], title, "; ".join(parts))
+
+    # surveys (guide Phase 9): sends and attributed responses; never who answered
+    for s in db.survey_sends.find({"account_ids": aid}, {"survey_name": 1, "created_at": 1, "channel": 1}):
+        add("survey", "CSP", s["created_at"], f"Survey sent: {s['survey_name']}",
+            "By a playbook or automation" if s.get("channel") == "playbook" else "", f"/surveys/sends/{s['_id']}")
+    for r in db.survey_responses.find({"account_id": aid}, {"survey_name": 1, "submitted_at": 1, "score": 1,
+                                                            "category": 1, "anonymity": 1, "metric": 1}):
+        got = f"{r['category']} ({r['score']})" if r.get("category") else "comment received"
+        when = r["submitted_at"].date() if r.get("anonymity") != "none" else r["submitted_at"]
+        add("survey", "CSP", when, f"Survey response: {r['survey_name']}, {got}",
+            "The respondent is not recorded." if r.get("anonymity") != "none" else "", f"/surveys/responses/{r['_id']}")
 
     add("lifecycle", "CRM", account.get("customer_since"), "Became a customer")
     add("lifecycle", "CRM", account.get("go_live_date"), "Went live")

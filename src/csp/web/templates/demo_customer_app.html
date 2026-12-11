@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Sample customer app{% endblock %}
+{% block content %}
+<p class="small"><a href="/surveys?view=inapp">← In-app surveys</a></p>
+<div class="page-head">
+  <div><h1>Sample customer app <span class="badge warn">development only</span></h1>
+    <p class="muted">A pretend customer portal, available only with the fake CRM. It does what an approved app does: signs a request to <code>POST /api/inapp/v1/survey</code> with its own key, and embeds the survey it gets back. In production no app is registered until one is approved.</p></div>
+</div>
+<div class="card">
+  <h2>Pretend to be a signed-in customer</h2>
+  <form method="get" action="/demo/customer-app" class="inline">
+    <div class="field"><label for="d-c">Customer contact</label><select id="d-c" name="contact"><option value="">Choose…</option>{% for p in people %}<option value="{{ p.id }}"{{ ' selected' if p.id == contact }}>{{ p.label }} ({{ p.account_id }})</option>{% endfor %}</select></div>
+    <div class="field"><label for="d-x">Screen (context)</label><select id="d-x" name="context">{% for c in contexts %}<option value="{{ c }}"{{ ' selected' if c == context }}>{{ c }}</option>{% endfor %}</select></div>
+    <button class="btn" type="submit">Open the screen</button>
+  </form>
+</div>
+{% if sent %}
+<div class="grid g2">
+<div class="card">
+  <h2>What the app sent</h2>
+  <pre class="small mono">{% for k, v in sent.headers.items() %}{{ k }}: {{ v }}
+{% endfor %}
+{{ sent.body }}</pre>
+  <h3>What the CSP answered ({{ status }})</h3>
+  <pre class="small mono">{{ result | tojson(indent=2) }}</pre>
+</div>
+<div class="card">
+  <h2>The customer's screen</h2>
+  {% if result and result.survey %}
+  <iframe class="demo-frame" src="{{ result.survey.url }}" title="Survey: {{ result.survey.name }}"></iframe>
+  {% else %}
+  <p class="empty">No survey is due for this person here. Either no placement matches this screen, the contact was invited to a survey in the quiet period, or the account is not a current customer.</p>
+  {% endif %}
+</div>
+</div>
+{% endif %}
+{% endblock %}

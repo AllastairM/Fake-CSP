@@ -34,6 +34,10 @@ def _form(**extra):
     return form
 
 
+def _survey_id(db, key):
+    return db.surveys.find_one({"library_key": key})["_id"]
+
+
 def _active(db, user, **extra):
     ops = user("csu_ops1")
     aid = automations.save(db, ops, _form(**extra))
@@ -71,10 +75,11 @@ def test_definition_is_validated(db, user, app):
     assert a["status"] == "draft" and a["run_as"] is None
 
 
-def test_survey_triggers_wait_for_phase_9(db, user, app):
+def test_survey_triggers_are_available_from_phase_9(db, user, app):
     aid = automations.save(db, user("csu_ops1"), _form(trigger="survey.negative"))
-    with pytest.raises(Invalid, match="later guide phase"):
-        automations.activate(db, user("csu_ops1"), aid)
+    automations.activate(db, user("csu_ops1"), aid)
+    assert automations.get(db, aid)["status"] == "active"
+    assert events.TRIGGERS["survey.completed"][2] and events.TRIGGERS["survey.negative"][2]
 
 
 def test_a_matching_event_runs_every_action_once(db, user, app):
@@ -203,7 +208,8 @@ def test_launch_playbook_follow_up_survey_and_record_update(db, user, app):
         "a_type_1": "launch_playbook", "a_1_launch_playbook_template_id": tid, "a_1_launch_playbook_owner": "account_csm",
         "a_type_2": "schedule_follow_up", "a_2_schedule_follow_up_title": "Check usage again",
         "a_2_schedule_follow_up_in_days": "7", "a_2_schedule_follow_up_owner": "account_csm",
-        "a_type_3": "request_survey", "a_3_request_survey_survey": "Adoption pulse",
+        "a_type_3": "request_survey", "a_3_request_survey_survey_id": _survey_id(db, "relationship_nps"),
+        "a_3_request_survey_audience": "all",
         "a_type_4": "update_record", "a_4_update_record_target": "open_tasks_priority", "a_4_update_record_value": "high"})
     automations.activate(db, ops, aid)
     events.emit(db, "usage.declined", ACC, {"kind": "decline"}, "u1")
@@ -211,7 +217,9 @@ def test_launch_playbook_follow_up_survey_and_record_update(db, user, app):
     workqueue.run_due(db, "w")
     ex = db.playbook_executions.find_one({"account_id": ACC, "template_id": tid})
     assert ex and ex["trigger"]["kind"] == "automation" and ex["run_as"] == "csu_ops1"
-    assert db.survey_requests.count_documents({"account_id": ACC, "status": "awaiting_phase_9"}) == 1
+    send = db.survey_sends.find_one({"account_ids": ACC, "source.kind": "automation"})
+    assert send and send["invited"] >= 1 and send["source"]["automation_id"] == aid
+    assert db.survey_messages.count_documents({"send_id": send["_id"]}) == send["invited"]
     run = db.automation_runs.find_one({"automation_id": aid})
     assert [a["status"] for a in run["actions"]] == ["done"] * 4 and run["actions"][3]["result"].endswith("tasks updated")
     assert db.tasks.count_documents({"title": "Check usage again"}) == 0  # not yet

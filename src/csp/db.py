@@ -99,6 +99,23 @@ INDEXES: dict[str, list[tuple[list[tuple[str, int]], dict]]] = {
     "email_outbox": [([("key", 1)], {"unique": True}), ([("status", 1)], {})],
     "survey_requests": [([("account_id", 1)], {}), ([("status", 1)], {})],
     "escalations": [([("account_id", 1), ("status", 1)], {})],
+    # guide Phase 9: surveys and customer feedback
+    "surveys": [([("name", 1)], {"unique": True}), ([("library_key", 1)], {}), ([("status", 1)], {})],
+    "survey_versions": [([("survey_id", 1), ("version", 1)], {"unique": True})],
+    "survey_sends": [([("survey_id", 1), ("created_at", -1)], {}), ([("created_at", -1)], {}),
+                     ([("source_key", 1)], {"unique": True, "sparse": True})],
+    "survey_distributions": [([("survey_id", 1), ("contact_id", 1), ("status", 1)], {}),
+                             ([("contact_id", 1), ("created_at", -1)], {}), ([("account_id", 1), ("created_at", -1)], {}),
+                             ([("send_id", 1)], {}), ([("status", 1), ("expires_at", 1)], {}),
+                             ([("source.execution_id", 1)], {})],
+    "survey_tokens": [([("distribution_id", 1)], {})],
+    "survey_messages": [([("distribution_id", 1)], {}), ([("send_id", 1)], {}), ([("created_at", -1)], {}),
+                        ([("status", 1)], {})],
+    "survey_responses": [([("survey_id", 1), ("submitted_at", -1)], {}), ([("account_id", 1), ("submitted_at", -1)], {}),
+                         ([("execution_id", 1)], {}), ([("submitted_at", -1)], {})],
+    "survey_apps": [([("name", 1)], {"unique": True})],
+    "survey_placements": [([("app_id", 1), ("context", 1)], {})],
+    "survey_api_nonces": [([("expires_at", 1)], {"expireAfterSeconds": 0})],
 }
 
 

@@ -1,0 +1,45 @@
+{% from "_macros.html" import csrf_input with context %}
+{% import "_surveys.html" as sv with context %}
+<div class="grid g4 score-tiles">
+  <div class="stat"><div class="label">NPS (180 days)</div><div class="value">{{ '%+d' % sv_scores.nps if sv_scores.nps else (sv_scores.nps if sv_scores.nps is not none else '—') }}</div></div>
+  <div class="stat"><div class="label">CSAT (180 days)</div><div class="value">{{ '%g%%' % sv_scores.csat if sv_scores.csat is not none else '—' }}</div></div>
+  <div class="stat"><div class="label">CES (180 days)</div><div class="value">{{ sv_scores.ces if sv_scores.ces is not none else '—' }}</div></div>
+  <div class="stat"><div class="label">Responses (180 days)</div><div class="value">{{ sv_scores.n }}</div><div class="sub">{{ sv_scores.negative_90d or 0 }} negative in 90 days</div></div>
+</div>
+<div class="card">
+  <h2>Responses</h2>
+  {% if sv_responses %}
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Received</th><th scope="col">Survey</th><th scope="col">From</th><th scope="col" class="num">Score</th><th scope="col">Category</th></tr></thead>
+    <tbody>{% for r in sv_responses %}<tr>
+      <td class="nowrap"><a href="/surveys/responses/{{ r._id }}">{{ fdt(r.submitted_at) if r.anonymity == 'none' else fdate(r.submitted_at) }}</a></td>
+      <td>{{ r.survey_name }}</td>
+      <td class="small">{% if r.anonymity != 'none' %}{{ sv.anon(r.anonymity) }}{% elif sv_sees_identity %}{{ sv_contacts.get(r.contact_id, r.contact_id) }}{% else %}<span class="muted">Hidden for your role</span>{% endif %}</td>
+      <td class="num">{{ r.score if r.score is not none else '—' }}</td><td>{{ sv.category(r.category, r.negative) }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% else %}<p class="empty">No survey responses from this account.</p>{% endif %}
+  <p class="source">Fully anonymous responses are not linked to any account, so they never appear here.</p>
+</div>
+<div class="card">
+  <h2>Invitations and links</h2>
+  {% if sv_dists %}
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Created</th><th scope="col">Survey</th><th scope="col">How</th><th scope="col">To</th><th scope="col">Status</th><th scope="col">Expires</th><th scope="col"><span class="sr-only">Action</span></th></tr></thead>
+    <tbody>{% for d in sv_dists %}<tr>
+      <td class="small nowrap">{% if d.send_id %}<a href="/surveys/sends/{{ d.send_id }}">{{ fdt(d.created_at) }}</a>{% else %}{{ fdt(d.created_at) }}{% endif %}</td>
+      <td>{{ d.survey_name }} <span class="small muted">v{{ d.version }}</span></td>
+      <td class="small">{{ sv_channels.get(d.channel, d.channel) }}</td>
+      <td class="small">{% if d.audience == 'account' %}Anyone at the account{% elif sv_sees_identity %}{{ sv_contacts.get(d.contact_id, d.contact_id) }}{% else %}<span class="muted">A contact</span>{% endif %}</td>
+      <td>{{ sv.status(d.status) }}{% if d.audience == 'account' %} <span class="small muted">{{ d.response_count }}{{ ' of ' ~ d.max_responses if d.max_responses }} responses</span>{% endif %}</td>
+      <td class="small nowrap">{{ fdate(d.expires_at) }}</td>
+      <td>{% if sv_can_send and d.status in ('pending', 'sent', 'delivered', 'opened') %}<form method="post" action="/surveys/distributions/{{ d._id }}/cancel">{{ csrf_input() }}<input type="hidden" name="back" value="/accounts/{{ account.id }}?tab=surveys"><button class="btn small secondary" type="submit">Cancel</button></form>{% endif %}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% else %}<p class="empty">No surveys have been sent to this account.</p>{% endif %}
+  {% if sv_can_send and sv_sendable %}
+  <form method="get" class="inline" action="/surveys/redirect-send">
+    <div class="field"><label for="sv-pick">Send a survey to this account</label><select id="sv-pick" name="survey">{% for s in sv_sendable %}<option value="{{ s._id }}">{{ s.name }}</option>{% endfor %}</select></div>
+    <input type="hidden" name="account" value="{{ account.id }}">
+    <button class="btn secondary" type="submit">Continue</button>
+  </form>
+  {% endif %}
+</div>

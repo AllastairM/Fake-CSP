@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <title>{{ (v.name if v and state == 'form' else title) or 'Survey' }}</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="public{{ ' embed' if embed }}">
+<main id="main" class="public-main">
+{% if preview %}<div class="flash warning"><strong>Preview{{ ' of version ' ~ v.version if v.version else ' of the draft' }}.</strong> This is what respondents see. Nothing you enter is recorded. <a href="{{ back }}">Back to the survey</a></div>{% endif %}
+{% if state == 'form' %}
+  <h1>{{ v.name }}</h1>
+  {% if v.intro %}<p>{{ v.intro }}</p>{% endif %}
+  {% if v.anonymity == 'anonymous' %}<p class="small muted">This survey is anonymous: we do not record who you are or which organisation you are with.</p>
+  {% elif v.anonymity == 'hide_person' %}<p class="small muted">Your answers are recorded for your organisation, not for you personally.</p>{% endif %}
+  {% if error %}<div class="flash error" role="alert">{{ error }}</div>{% endif %}
+  <form method="post" action="{{ '/s/' ~ token ~ ('?embed=1' if embed else '') if not preview else '#' }}" class="stack public-form">
+    {% for q in v.questions %}
+    {% set a = answers.get(q.key) %}
+    {% if q.kind == 'rating' %}
+    <fieldset class="scale">
+      <legend>{{ q.text }}{% if q.required %} <span class="muted">(required)</span>{% endif %}</legend>
+      <div class="scale-row">{% for i in range(q.scale.min, q.scale.max + 1) %}<label class="scale-opt"><input type="radio" name="a_{{ q.key }}" value="{{ i }}"{{ ' checked' if a and a | string == i | string }}{{ ' required' if q.required }}><span>{{ i }}</span></label>{% endfor %}</div>
+      <div class="scale-ends small muted"><span>{{ q.scale.low }}</span><span>{{ q.scale.high }}</span></div>
+    </fieldset>
+    {% elif q.kind == 'single' %}
+    <fieldset><legend>{{ q.text }}{% if q.required %} <span class="muted">(required)</span>{% endif %}</legend>
+      {% for o in q.options %}<div class="field check"><input id="{{ q.key }}-{{ loop.index }}" type="radio" name="a_{{ q.key }}" value="{{ o }}"{{ ' checked' if a == o }}><label for="{{ q.key }}-{{ loop.index }}">{{ o }}</label></div>{% endfor %}
+    </fieldset>
+    {% elif q.kind == 'multiple' %}
+    {% set chosen = a if a is not string else [a] %}
+    <fieldset><legend>{{ q.text }}{% if q.required %} <span class="muted">(required)</span>{% endif %} <span class="small muted">Choose any</span></legend>
+      {% for o in q.options %}<div class="field check"><input id="{{ q.key }}-{{ loop.index }}" type="checkbox" name="a_{{ q.key }}" value="{{ o }}"{{ ' checked' if chosen and o in chosen }}><label for="{{ q.key }}-{{ loop.index }}">{{ o }}</label></div>{% endfor %}
+    </fieldset>
+    {% else %}
+    <div class="field"><label for="t-{{ q.key }}">{{ q.text }}{% if q.required %} <span class="muted">(required)</span>{% endif %}</label>
+      <textarea id="t-{{ q.key }}" name="a_{{ q.key }}" rows="4" maxlength="2000"{{ ' required' if q.required }}>{{ a or '' }}</textarea></div>
+    {% endif %}
+    {% endfor %}
+    <p class="small muted">Please do not include personal details such as health, payment or identity information.</p>
+    <div class="inline">
+      <button class="btn" type="submit"{{ ' disabled' if preview }}>Send feedback</button>
+    </div>
+  </form>
+  {% if embed and dist and dist.channel == 'in_app' and not preview %}
+  <form method="post" action="/s/{{ token }}/dismiss"><button class="btn link" type="submit">Not now</button></form>
+  {% endif %}
+  {% if expires %}<p class="small muted">Open until {{ expires }}.</p>{% endif %}
+{% else %}
+  <h1>{{ title }}</h1>
+  {% if message %}<p>{{ message }}</p>{% endif %}
+{% endif %}
+</main>
+</body>
+</html>

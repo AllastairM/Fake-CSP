@@ -1,5 +1,29 @@
 # Release notes
 
+## 0.9.0: guide Phase 9, surveys and customer feedback (unreleased)
+
+**New**
+- **Surveys page:** NPS, CSAT, CES, relationship, onboarding, post-support, renewal and custom surveys. Seven starter surveys are installed and published.
+- **Builder** for CS Ops and CS leaders: rating, single-choice, multiple-choice and free-text questions; required answers and ordering; the introduction and thank-you text; expiry and reminders; the email subject and invitation with placeholders. Preview any version. Publishing makes a version that never changes; invitations and responses stay on theirs.
+- **Four ways to send:**
+  - **Email:** by account and contact rule (primary, all or a stakeholder role), with reminders.
+  - **Shareable links:** for one contact, for anyone at an account (capped), or for anyone with a fully anonymous survey. Each link is shown once.
+  - **In-app surveys** through approved customer apps: a signed API and an embed. A sample customer app is included with the fake CRM.
+  - **Playbook steps and automation actions:** a step can wait for the response, and a following condition can act on the score.
+- **Anonymity:** named, person hidden (the account is kept) or fully anonymous (nothing is kept).
+- **Results:** response rate, NPS, CSAT and CES, a 12-month trend, results by account, segment and product, answers by question, negative feedback themes and recent responses. The account has a Surveys tab, and the timeline shows survey activity.
+- **Survey settings:** a quiet period (30 days by default) and the default response limit for account links.
+- **Earlier requests:** survey requests that playbooks and automations recorded before this release wait for CS Ops to send or dismiss them.
+
+**Changed**
+- **Triggers:** `survey.completed` and `survey.negative` are available. Conditions can read `survey.responded`, `survey.score`, `survey.category` and `survey.negative`.
+- **Playbook survey steps and the automation "Send a survey" action** now send a published survey.
+- **Health models** can use survey NPS, CSAT and CES (180 days) and NPS detractors (90 days). The starter model does not.
+- **Customer intelligence:** survey scores are facts. Survey comments go to the AI service only when CS Ops enable that source, which is off by default.
+- **Survey email** stays in the CSP outbox until an email provider is approved. The new settings are `EMAIL_SENDER`, `EMAIL_PROVIDER_APPROVED`, `SMTP_*` and `EMAIL_FROM`.
+- **Pages** cannot be framed (`frame-ancestors 'none'`), except an in-app survey embed by its own app.
+- **No contract change.** The contract stays at 1.3.0.
+
 ## 0.8.0: guide Phase 8, playbooks, success plans and automation (unreleased)
 
 **New**

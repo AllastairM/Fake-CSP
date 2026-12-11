@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% import "_surveys.html" as sv with context %}
+{% block title %}Survey send{% endblock %}
+{% block content %}
+{% set send = d.send %}
+<p class="small"><a href="/surveys?view=sends">← Sends</a></p>
+<div class="page-head">
+  <div><h1>{{ send.survey_name }} <span class="muted">v{{ send.version }}</span></h1>
+    <p class="muted">{{ 'Sent by ' ~ names.get(send.created_by, send.created_by) if send.created_by else 'Sent by ' ~ ((send.source or {}).template_name or 'an automated workflow') }} · {{ fdt(send.created_at) }} · to {{ rule_label(send.rule).lower() }}</p></div>
+  {% if can_cancel and (d.counts.pending + d.counts.sent + d.counts.delivered + d.counts.opened) %}
+  <form method="post" action="/surveys/sends/{{ send._id }}/cancel">{{ csrf_input() }}<button class="btn danger" type="submit">Cancel open invitations</button></form>{% endif %}
+</div>
+<div class="grid g4 status-tiles">
+  <div class="stat"><div class="label">Invited</div><div class="value">{{ d.distributions | length }}</div></div>
+  <div class="stat"><div class="label">Responded</div><div class="value">{{ d.responded }}</div><div class="sub">{{ d.rate | pct if d.rate is not none else '—' }}</div></div>
+  <div class="stat"><div class="label">Opened, not answered</div><div class="value">{{ d.counts.opened }}</div></div>
+  <div class="stat"><div class="label">Skipped</div><div class="value">{{ send.skipped | length }}</div></div>
+</div>
+<div class="card">
+  <h2>Invitations</h2>
+  {% if d.distributions %}
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Account</th><th scope="col">Contact</th><th scope="col">Status</th><th scope="col">Emails</th><th scope="col">Expires</th></tr></thead>
+    <tbody>{% for x in d.distributions %}<tr>
+      <td><a href="/accounts/{{ x.account_id }}?tab=surveys">{{ accounts.get(x.account_id, x.account_id) }}</a></td>
+      <td class="small">{% if x.contact_id in contacts %}{{ contacts[x.contact_id] }}{% else %}<span class="muted">Hidden for your role</span>{% endif %}</td>
+      <td>{{ sv.status(x.status) }}{% if x.responded and x.anonymity != 'none' %} <span class="small muted">(answers are not linked to the person)</span>{% endif %}</td>
+      <td class="small">{% for m in d.messages.get(x._id, []) %}{{ m.kind | capitalize }}: {{ m.status }}{{ ' · ' if not loop.last }}{% endfor %}</td>
+      <td class="small nowrap">{{ fdate(x.expires_at) }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% else %}<p class="empty">Nobody was invited.</p>{% endif %}
+</div>
+{% if send.skipped %}
+<div class="card">
+  <h2>Skipped</h2>
+  <ul class="plain">{% for k in send.skipped %}<li><a href="/accounts/{{ k.account_id }}?tab=surveys">{{ accounts.get(k.account_id, k.account_id) }}</a>{% if k.contact_id in contacts %} · {{ contacts[k.contact_id] }}{% endif %}: {{ k.reason }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+{% endblock %}

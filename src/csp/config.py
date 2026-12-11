@@ -28,6 +28,7 @@ class ConfigError(RuntimeError):
 
 CRM_MODES = {"fake", "http"}
 AI_PROVIDERS = ("local", "off")
+EMAIL_SENDERS = ("outbox", "smtp")
 
 
 @dataclass(frozen=True)
@@ -57,6 +58,14 @@ class Settings:
     public_url: str | None = None  # the CSP's own address, for links the CRM shows back to it
     ai_provider: str = "local"  # guide Phase 6: "local" (built-in, in-process) or "off"; others need approval (OI-06)
     demo_activities: bool = False  # fake CRM only: add synthetic CS notes so intelligence has text to read
+    # guide Phase 9: survey email. "outbox" keeps messages in the CSP; "smtp" needs an approved provider (CSP-D-092)
+    email_sender: str = "outbox"
+    smtp_host: str | None = None
+    smtp_port: int = 587
+    smtp_username: str | None = None
+    smtp_password: str | None = None
+    email_from: str | None = None
+    email_provider_approved: bool = False
 
     @property
     def is_production(self) -> bool:
@@ -100,6 +109,13 @@ def load_settings() -> Settings:
         ai_provider=(os.environ.get("AI_PROVIDER") or "local").lower(),
         demo_activities=os.environ.get("CSP_DEMO_ACTIVITIES", "true" if env != "production" else "false").lower()
         == "true",
+        email_sender=(os.environ.get("EMAIL_SENDER") or "outbox").lower(),
+        smtp_host=os.environ.get("SMTP_HOST") or None,
+        smtp_port=int(os.environ.get("SMTP_PORT") or "587"),
+        smtp_username=os.environ.get("SMTP_USERNAME") or None,
+        smtp_password=os.environ.get("SMTP_PASSWORD") or None,
+        email_from=os.environ.get("EMAIL_FROM") or None,
+        email_provider_approved=os.environ.get("EMAIL_PROVIDER_APPROVED", "false").lower() == "true",
     )
     validate(settings, secret_provided=bool(secret))
     return settings
@@ -128,6 +144,16 @@ def validate(s: Settings, secret_provided: bool = True) -> None:
         raise ConfigError(f"AI_PROVIDER must be one of {', '.join(AI_PROVIDERS)}; other providers need approval (OI-06)")
     if s.fake_crm_csp_owns and s.crm_mode != "fake":
         raise ConfigError("FAKE_CRM_CSP_OWNS only applies to CRM_MODE=fake; the real CRM's flags are set in the CRM")
+    if s.email_sender not in EMAIL_SENDERS:
+        raise ConfigError(f"EMAIL_SENDER must be one of {', '.join(EMAIL_SENDERS)}")
+    if s.email_sender == "smtp":
+        if not s.email_provider_approved:
+            raise ConfigError("EMAIL_SENDER=smtp sends customer email and needs an approved provider "
+                              "(set EMAIL_PROVIDER_APPROVED only after approval; CSP-D-092)")
+        if not (s.smtp_host and s.smtp_username and s.smtp_password and s.email_from):
+            raise ConfigError("EMAIL_SENDER=smtp requires SMTP_HOST, SMTP_USERNAME, SMTP_PASSWORD and EMAIL_FROM")
+        if not (s.public_url or "").startswith("https://") and s.is_production:
+            raise ConfigError("Survey email in production requires an https:// CSP_PUBLIC_URL for its links")
     if s.log_level not in {"DEBUG", "INFO", "WARNING", "ERROR"}:
         raise ConfigError("LOG_LEVEL must be DEBUG, INFO, WARNING or ERROR")
     if s.is_production:

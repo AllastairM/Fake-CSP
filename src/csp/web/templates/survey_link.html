@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Survey link{% endblock %}
+{% block content %}
+<p class="small"><a href="/surveys/{{ s._id }}">← {{ s.name }}</a></p>
+<div class="page-head"><div><h1>Your survey link</h1></div></div>
+<div class="card">
+  <div class="flash warning"><strong>Copy this link now.</strong> It is shown only once: the CSP stores a fingerprint, not the link. If you lose it, cancel it on the account's Surveys tab and create another.</div>
+  <div class="field"><label for="the-link">Link</label><input id="the-link" type="text" class="mono" value="{{ link }}" readonly></div>
+  <dl class="kv">
+    <dt>Survey</dt><dd>{{ s.name }} (version {{ dist.version }})</dd>
+    <dt>For</dt><dd>{{ audiences[dist.audience] }}{% if account_name %} · {{ account_name }}{% endif %}{% if contact %} · {{ contact }}{% endif %}</dd>
+    <dt>Expires</dt><dd>{{ fdt(dist.expires_at) }}</dd>
+    {% if dist.max_responses %}<dt>Response limit</dt><dd>{{ dist.max_responses }}</dd>{% endif %}
+  </dl>
+  <p>{% if dist.account_id %}<a href="/accounts/{{ dist.account_id }}?tab=surveys">Go to the account's surveys</a>{% else %}<a href="/surveys/results?survey={{ s._id }}">See results</a>{% endif %}</p>
+</div>
+{% endblock %}

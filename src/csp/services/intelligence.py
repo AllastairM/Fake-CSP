@@ -24,7 +24,7 @@ from ..integration import cache
 from ..integration.cache import CACHE
 from ..security import CurrentUser, Forbidden, can, require
 from . import Invalid, ai
-from .ai import COMMERCIAL, CS_INTERNAL, INTERNAL, Document, Fact, Ref
+from .ai import COMMERCIAL, CS_INTERNAL, CUSTOMER_SUBMITTED, INTERNAL, Document, Fact, Ref
 from .assignments import may_write
 from .health_signals import collect
 
@@ -51,7 +51,7 @@ DEFAULT_TOPICS: dict[str, dict] = {
         "more seats", "additional licenses", "additional licences", "new team", "another site", "expand",
         "expansion", "upgrade", "roll out to", "new module", "add users"]},
 }
-DEFAULT_SETTINGS = {"enabled": True, "regions_enabled": list(ai.REGIONS), "sources": {"activities": True},
+DEFAULT_SETTINGS = {"enabled": True, "regions_enabled": list(ai.REGIONS), "sources": {"activities": True, "surveys": False},
                     "send_cs_internal": True, "send_commercial_banded": True, "period_days": 90,
                     "topics": DEFAULT_TOPICS, "external_approved": False}
 SOURCE_NAMES = {"crm_accounts": "CRM account", "crm_usage": "CRM usage summary", "crm_support_summaries":
@@ -59,13 +59,14 @@ SOURCE_NAMES = {"crm_accounts": "CRM account", "crm_usage": "CRM usage summary",
                 "crm_onboarding_projects": "CRM onboarding project", "crm_subscriptions": "CRM subscriptions",
                 "health_current": "CSP health score", "health_alerts": "CSP health alerts", "activities":
                 "CSP activities", "contact_relationships": "CSP relationship context",
-                "renewal_assessments": "CSP renewal assessment", "csqls": "CSP CSQLs"}
+                "renewal_assessments": "CSP renewal assessment", "csqls": "CSP CSQLs",
+                "survey_responses": "CSP survey responses"}
 SOURCE_TABS = {"crm_accounts": "overview", "crm_usage": "overview", "crm_support_summaries": "overview",
                "crm_renewals": "revenue", "crm_arr_movements": "revenue", "crm_onboarding_projects": "overview",
                "crm_subscriptions": "products", "health_current": "health", "health_alerts": "health",
                "activities": "timeline", "contact_relationships": "contacts", "renewal_assessments": "revenue",
-               "csqls": "revenue"}
-FUTURE_SOURCES = (("Playbook and success plan history", 8), ("Survey responses", 9))
+               "csqls": "revenue", "survey_responses": "surveys"}
+FUTURE_SOURCES = (("Playbook and success plan history", 8),)
 ACTION_STATES = ("open", "done", "not_relevant")
 
 
@@ -87,7 +88,7 @@ def save_settings(db: Database, user: CurrentUser, form: dict) -> dict:
     new["enabled"] = bool(form.get("enabled"))
     regions = [r for r in form.get("regions_enabled") or [] if r in ai.REGIONS]
     new["regions_enabled"] = regions
-    new["sources"] = {"activities": bool(form.get("source_activities"))}
+    new["sources"] = {"activities": bool(form.get("source_activities")), "surveys": bool(form.get("source_surveys"))}
     new["send_cs_internal"] = bool(form.get("send_cs_internal"))
     new["send_commercial_banded"] = bool(form.get("send_commercial_banded"))
     try:
@@ -267,9 +268,28 @@ def gather(db: Database, account_doc: dict, now: datetime, period_days: int) -> 
         add("weak_relationships", "Weak relationships", sum(1 for r in rels if r.get("relationship_status") == "weak"),
             rref)
 
+    # guide Phase 9: survey scores are verified facts; free-text answers are documents that reach the AI service only
+    # when CS Ops approve survey comments as a source (never with the respondent's identity)
+    from .survey_analytics import account_scores
+    sc = account_scores(db, aid, now)
+    sref = Ref("survey_responses", aid, sc["as_of"])
+    add("survey_responses_180d", "Survey responses (180 days)", sc["n"], sref)
+    if sc["n"]:
+        for key, label in (("nps", "Survey NPS (180 days)"), ("csat", "Survey CSAT, % satisfied (180 days)"),
+                           ("ces", "Survey CES (180 days)")):
+            if sc[key] is not None:
+                add(f"survey_{key}_180d", label, sc[key], sref)
+        add("survey_negative_90d", "Negative survey responses (90 days)", sc["negative_90d"], sref)
+
     docs = [Document(Ref("activities", a["_id"], as_utc(a["occurred_at"])), a["type"],
                      f"{a.get('subject') or ''}. {a.get('body') or ''}".strip(" ."), as_utc(a["occurred_at"]),
                      CS_INTERNAL, "account") for a in acts]
+    since = now - timedelta(days=period_days)
+    for r in db.survey_responses.find({"account_id": aid, "submitted_at": {"$gte": since}}).sort("submitted_at", -1):
+        text = " ".join(v for v in (r.get("answers") or {}).values() if isinstance(v, str))
+        if text:
+            docs.append(Document(Ref("survey_responses", r["_id"], as_utc(r["submitted_at"])), "survey", text,
+                                 as_utc(r["submitted_at"]), CUSTOMER_SUBMITTED, "account"))
     return facts, docs
 
 
@@ -526,10 +546,19 @@ def view(db: Database, grant: Grant, user: CurrentUser, account: dict) -> dict:
                                                    "title": f"Verified fact: {f['display']}"}
         else:
             out["hidden_facts"] += 1
-    acts = {a["_id"]: a for a in db.activities.find({"_id": {"$in": [d["ref"]["id"] for d in run["documents"]]}})}
+    ids = [d["ref"]["id"] for d in run["documents"]]
+    acts = {a["_id"]: a for a in db.activities.find({"_id": {"$in": ids}})}
+    resps = {r["_id"]: r for r in db.survey_responses.find({"_id": {"$in": ids}}, {"survey_name": 1, "category": 1})}
     out["documents"] = {d["ref_key"]: {**d, "activity": acts.get(d["ref"]["id"])} for d in run["documents"]}
     for k, d in out["documents"].items():
-        subject = (d["activity"] or {}).get("subject") or "Activity no longer exists"
+        if d["kind"] == "survey":
+            r = resps.get(d["ref"]["id"]) or {}
+            subject = f"{r.get('survey_name') or 'Survey response'}" + (f" ({r['category']})" if r.get("category") else "")
+            d["link"] = f"/surveys/responses/{d['ref']['id']}"
+        else:
+            subject = (d["activity"] or {}).get("subject") or "Activity no longer exists"
+            d["link"] = None
+        d["title"] = subject
         out["cite"][k] = {"label": f"{d['kind'].capitalize()} {as_utc(d['at']).strftime('%d %b')}",
                           "anchor": f"doc-{d['ref']['id']}", "title": f"CSP {d['kind']}: {subject}"}
     out["excluded"] = {e["ref"]: e["reason"] for e in run.get("excluded") or []}
