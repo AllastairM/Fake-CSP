@@ -32,6 +32,18 @@ for e in db.hierarchy_edges.find({"active": True}).sort("_id", 1):
         if child:
             kids[e["parent_id"]] = kids.get(e["parent_id"], 0) + 1
             picked.append(child)
+# guide Phase 7: two customers for each kind of ARR movement the accounts above lack (expansion, contraction,
+# churn), so revenue reporting has retention to measure in fake mode. Churned customers are included as they are.
+for kind in ("expansion", "contraction", "churn"):
+    taken = 0
+    for m in db.arr_movements.find({"type": kind}).sort([("account_id", 1), ("_id", 1)]):
+        a = db.accounts.find_one({"_id": m["account_id"], "account_type": {"$in": ["Customer", "Former Customer"]}})
+        if taken >= 2 or not a or a["_id"] in {x["_id"] for x in picked} or a.get("org_role") == "Site":
+            continue
+        if db.hierarchy_edges.find_one({"child_id": a["_id"], "active": True}):
+            continue
+        picked.append(a)
+        taken += 1
 ids = {a["_id"] for a in picked}
 parents = {e["child_id"]: e["parent_id"] for e in db.hierarchy_edges.find({"active": True})}
 
@@ -99,11 +111,32 @@ subs = [{"id": s["_id"], "account_id": s["account_id"], "contract_id": s.get("co
 users = [{"id": u["_id"], "email": u["email"], "name": u["name"], "role": u["role"], "department": u.get("department"),
           "manager_id": u.get("manager_id"), "active": bool(u.get("active")), "version": 1, "updated_at": AS_OF,
           "synthetic": True}
-         for u in db.users.find().sort("_id", 1)]
-out = {"_comment": "Synthetic fixture exported from the Fake-CRM seed (SEED_VERSION 4, seed day 2026-12-08). "
-                   "Shapes follow contracts/crm-api/openapi.yaml 1.1.0. Contains no real data.",
-       "as_of": AS_OF, "contract_version": "1.1.0", "accounts": [acct(a) for a in picked],
+         for u in db.users.find({"role": {"$ne": "integration_csp"}}).sort("_id", 1)]  # as the sync API: no service users
+# guide Phase 7: the commercial references revenue reporting needs, for the same accounts
+contracts = [{"id": c["_id"], "account_id": c["account_id"], "name": c.get("name"), "status": c.get("status") or "",
+              "start_date": iso(c.get("start_date")), "end_date": iso(c.get("end_date")),
+              "term_months": c.get("term_months"), "arr_usd": c.get("arr_usd"),
+              "total_value_usd": c.get("total_value_usd"), "currency": c.get("currency"),
+              "auto_renew": c.get("auto_renew"), "version": 1, "updated_at": AS_OF, "redacted_fields": []}
+             for c in db.contracts.find({"account_id": {"$in": sorted(ids)}}).sort("_id", 1)]
+movements = [{"id": m["_id"], "account_id": m["account_id"], "type": m["type"], "arr_usd": m.get("arr_usd"),
+              "currency": m.get("currency"), "amount": m.get("amount"), "fx_rate": m.get("fx_rate"),
+              "fx_date": iso(m.get("fx_date")), "date": iso(m["date"]), "ref_id": m.get("ref_id"),
+              "products": m.get("products"), "version": 1,
+              "updated_at": AS_OF, "redacted_fields": []}
+             for m in db.arr_movements.find({"account_id": {"$in": sorted(ids)}}).sort([("date", 1), ("_id", 1)])]
+opportunities = [{"id": o["_id"], "account_id": o["account_id"], "csql_id": o.get("csql_id"), "name": o["name"],
+                  "stage": o["stage"], "amount_usd": o.get("amount_usd"), "close_date": iso(o.get("close_date")),
+                  "owner_id": o.get("owner_id"), "loss_reason": o.get("loss_reason"), "version": 1,
+                  "updated_at": AS_OF, "redacted_fields": []}
+                 for o in db.opportunities.find({"account_id": {"$in": sorted(ids)}, "opp_type": "Expansion",
+                                                 "csql_id": {"$exists": True, "$ne": None}}).sort("_id", 1)]
+out = {"_comment": "Synthetic fixture exported from the Fake-CRM seed (SEED_VERSION 5, seed day 2026-12-08). "
+                   "Shapes follow contracts/crm-api/openapi.yaml 1.2.0. Guide Phase 7 added contracts, ARR movements "
+                   "(split by product since 1.2.0), CSQL opportunities and six customers with expansion, contraction "
+                   "or churn. Contains no real data.",
+       "as_of": AS_OF, "contract_version": "1.2.0", "accounts": [acct(a) for a in picked],
        "contacts": list(contacts.values()), "renewals": renewals, "subscriptions": subs, "usage": usage,
-       "users": users}
+       "users": users, "contracts": contracts, "arr_movements": movements, "opportunities": opportunities}
 json.dump(out, open(sys.argv[1], "w", encoding="utf-8"), indent=1, sort_keys=False)
 print({k: len(v) for k, v in out.items() if isinstance(v, list)})

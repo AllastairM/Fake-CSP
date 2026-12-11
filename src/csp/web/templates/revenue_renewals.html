@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% import "_revenue.html" as rv with context %}
+{% import "_intel.html" as ix %}
+{% from "_macros.html" import restricted %}
+{% block title %}Renewals{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Revenue</h1>
+    <p class="muted">Open CRM renewals in the next {{ data.horizon_days }} days and any overdue, with the Customer Success assessment of each. The CRM owns the renewal's date, ARR, forecast and outcome; the CSP owns the assessment.</p></div>
+</div>
+{{ rv.tabs(tab, can_settings) }}
+
+{% if data.denied %}
+<div class="card"><p class="empty">The CRM does not let you see renewals.</p></div>
+{% else %}
+{% set c = data.counts %}
+<div class="grid g4 status-tiles">
+  <a class="stat" href="/revenue/renewals?window=Next+30+days"><div class="label">Renewing in 30 days</div><div class="value">{{ c.by_window['Next 30 days'] }}</div><div class="sub">{{ c.overdue }} overdue in the CRM</div></a>
+  <a class="stat" href="/revenue/renewals?assessed=no"><div class="label">Not assessed</div><div class="value">{{ c.total - c.assessed }}</div><div class="sub">{{ c.unassessed_90 }} renew within 90 days</div></a>
+  <a class="stat" href="/revenue/renewals?risk=high"><div class="label">{{ rv.risk('high') }}</div><div class="value">{{ c.by_risk.high }}</div><div class="sub">{% if commercial %}{{ c.arr_by_risk.high | money }} ARR{% else %}ARR hidden by the CRM{% endif %}</div></a>
+  <div class="stat"><div class="label">Reviews overdue</div><div class="value">{{ c.review_overdue }}</div><div class="sub">assessments past their review date</div></div>
+</div>
+{% if commercial %}
+<p class="source">ARR renewing in the horizon: {{ c.arr_total | money }} · high risk {{ c.arr_by_risk.high | money }} · medium {{ c.arr_by_risk.medium | money }} · low {{ c.arr_by_risk.low | money }} · not assessed {{ c.arr_unassessed | money }}. Current ARR from the CRM renewal.</p>
+{% endif %}
+
+<form class="filters" method="get" action="/revenue/renewals" aria-label="Filter renewals">
+  <div class="field"><label for="f-risk">Risk</label><select id="f-risk" name="risk"><option value="">Any</option>{% for r in risks %}<option value="{{ r }}"{% if f.risk == r %} selected{% endif %}>{{ r | capitalize }}</option>{% endfor %}<option value="none"{% if f.risk == 'none' %} selected{% endif %}>Not assessed</option></select></div>
+  <div class="field"><label for="f-window">When</label><select id="f-window" name="window"><option value="">Any</option>{% for w in windows %}<option{% if f.window == w %} selected{% endif %}>{{ w }}</option>{% endfor %}</select></div>
+  <div class="field"><label for="f-owner">Owner</label><select id="f-owner" name="owner"><option value="">Anyone</option>{% for o in owners %}<option value="{{ o._id }}"{% if f.owner == o._id %} selected{% endif %}>{{ o.name }}</option>{% endfor %}</select></div>
+  <div class="field"><label for="f-assessed">Assessed</label><select id="f-assessed" name="assessed"><option value="">Either</option><option value="yes"{% if f.assessed == 'yes' %} selected{% endif %}>Yes</option><option value="no"{% if f.assessed == 'no' %} selected{% endif %}>No</option></select></div>
+  <button class="btn secondary" type="submit">Apply</button>
+  <a class="btn link" href="/revenue/renewals">Clear</a>
+</form>
+
+<div class="card">
+  <h2>Renewals</h2>
+  {% if data.rows %}
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Account</th><th scope="col">Renewal date</th><th scope="col" class="num">Current ARR</th><th scope="col">CRM forecast</th><th scope="col">CS risk</th><th scope="col">Suggested</th><th scope="col">Owner</th><th scope="col">Next action</th><th scope="col">Review</th></tr></thead>
+    <tbody>{% for r in data.rows %}<tr>
+      <td><a href="/accounts/{{ r.account_id }}?tab=revenue#ren-{{ r.id }}">{{ r.name }}</a></td>
+      <td class="nowrap">{{ fdate(r.renewal.renewal_date) }}<div class="small {{ 'bad-text' if r.window == 'Overdue' }}">{{ r.window }}{% if r.days is not none and r.days >= 0 %} · {{ r.days }} days{% endif %}</div></td>
+      <td class="num">{% call restricted(r.renewal, 'current_arr_usd') %}{{ r.renewal.current_arr_usd | money }}{% endcall %}</td>
+      <td>{{ r.renewal.forecast_confidence or '—' }}<div class="small muted">{{ r.renewal.outcome }}</div></td>
+      <td>{{ rv.risk((r.assessment or {}).get('risk')) }}{% if r.assessment %}<div class="small muted">{{ r.assessment.confidence }}% confident</div>{% endif %}</td>
+      <td class="small">{% if r.suggestion %}{{ r.suggestion.risk | capitalize }}{% for why in r.suggestion.reasons %}<div class="muted">{% if why.label == 'ai_interpretation' %}<span title="AI interpretation">✦</span> {% endif %}{{ why.text }}</div>{% endfor %}{% endif %}</td>
+      <td class="small">{{ r.owner_name or '—' }}</td>
+      <td class="small">{{ (r.assessment or {}).get('next_action') or '—' }}</td>
+      <td class="small nowrap">{% if r.assessment %}<span class="{{ 'bad-text' if r.review_overdue }}">{{ fdate(r.assessment.review_date) }}{% if r.review_overdue %} (overdue){% endif %}</span>{% else %}—{% endif %}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% else %}<p class="empty">No renewals match.</p>{% endif %}
+  <p class="source">Suggested risk is worked out by rules from CSP health, the CRM forecast confidence and Customer Intelligence signals ({{ ix.ai_label() }} reasons are marked ✦). Only a person sets the risk. Assess a renewal from the account's Revenue tab.</p>
+</div>
+{% endif %}
+{% endblock %}

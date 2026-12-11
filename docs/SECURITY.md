@@ -65,6 +65,16 @@ Navigation shows a module only when the role may read its object, and the module
 - **Audit:** each run (`intelligence_generated`, with status, classes sent, notes left out, provider, version and region), manual refreshes, feedback (without the comment), corrections (before and after), action status and settings changes. `ai_requests` keeps metadata only, for 30 days.
 - **Insights never write** to the CRM or to verified CSP data, and recommended actions are never carried out automatically.
 
+## Revenue, renewals and expansion (guide Phase 7)
+
+- **Revenue figures** need `revenue` and the CRM grant's COMMERCIAL class and ARR movement scope. Company, segment and CSM figures are shown only to people whose grant covers every account; everyone else sees their own accounts combined (CSP-D-069). Refusals are audited.
+- **Renewal assessments** never copy CRM commercial data: ARR, dates, outcome and forecast are read live through the person's grant (CSP-D-070). Writers follow the record-level rule; a closed CRM renewal is read-only.
+- **CSQLs** need `csql` write (leaders any account, managers their team, CSMs their accounts) and a linked CRM user, who is the originator. Without the COMMERCIAL class, amounts show as "Hidden by CRM".
+- **Screening:** text bound for the CRM (CSQL name, business need, notes, MEDDPIC evidence) and CS text kept in the CSP (assessment strategy, next action, notes; reasons) is refused when it looks like it holds patient, government-id, contact or payment details (CSP-D-076).
+- **Settings and closing periods** need `revenue_settings` write (CS Ops). Each settings save is versioned and audited; each close is audited with who closed it (or "automatic").
+- **Audit:** `renewal_assessed` (changes, without strategy and notes text), `csql_created`, `csql_submitted`, `csql_resent`, `csql_withdrawn`, `csql_opportunity_created`, `csql_returned_to_draft`, `csql_delivery_failed`, `csql_won`, `csql_lost`, `csql_stage_changed`, `expansion_signal_dismissed`, `revenue_settings_changed`, `revenue_period_closed`, `revenue_adjustment_detected`.
+- **The CRM stays the owner** of contracts, renewals, ARR movements and opportunities. The CSP writes only the CSQL expansion opportunity, once, through the outbox.
+
 ## Headers
 
 Every response carries `Content-Security-Policy: default-src 'self'` (no inline script or style), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin` and `X-Request-Id`. Signed-in pages also send `Cache-Control: no-store`. HSTS is added in production, and `X-Robots-Tag: noindex, nofollow` everywhere else.

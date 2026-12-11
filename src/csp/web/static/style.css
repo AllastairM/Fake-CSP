@@ -212,3 +212,13 @@ form.stack { display: grid; gap: 6px; max-width: 420px; margin-top: 6px; }
 form.stack fieldset { border: 0; padding: 0; margin: 0; }
 td.nowrap { white-space: nowrap; }
 textarea.full-width { width: 100%; }
+
+/* guide Phase 7: revenue */
+.good-text { color: var(--good); }
+ul.checklist { list-style: none; padding-left: 0; }
+ul.checklist li { margin: 2px 0; }
+tr.selected td, tr.selected th { background: var(--surface-2); }
+table.bridge th[scope="row"] { font-weight: 500; }
+.nowrap { white-space: nowrap; }
+.renewal-card { border-left: 3px solid var(--border); padding-left: 12px; margin: 12px 0; }
+form.stack.wide { max-width: none; }

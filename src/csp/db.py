@@ -64,6 +64,17 @@ INDEXES: dict[str, list[tuple[list[tuple[str, int]], dict]]] = {
     "intelligence_action_state": [([("account_id", 1), ("key", 1)], {"unique": True})],
     "intelligence_queue": [([("queued_at", 1)], {}), ([("lease_until", 1)], {})],
     "ai_requests": [([("account_id", 1)], {}), ([("processed_at", 1)], {"expireAfterSeconds": 30 * 24 * 3600})],
+    # guide Phase 7: revenue, renewals and expansion
+    "revenue_periods": [([("kind", 1), ("start", 1)], {}), ([("status", 1)], {})],
+    "revenue_snapshots": [([("kind", 1), ("period", 1), ("scope", 1), ("scope_id", 1)], {"unique": True}),
+                          ([("scope", 1), ("scope_id", 1)], {})],
+    "revenue_adjustments": [([("account_id", 1), ("detected_at", -1)], {}), ([("applied_period", 1)], {})],
+    "renewal_assessments": [([("crm_renewal_id", 1)], {"unique": True}), ([("review_date", 1)], {}),
+                            ([("owner_id", 1)], {}), ([("account_id", 1)], {})],
+    "renewal_assessment_history": [([("crm_renewal_id", 1), ("version", -1)], {})],
+    "csqls": [([("account_id", 1)], {}), ([("status", 1)], {}),
+              ([("crm_opportunity_id", 1)], {"unique": True, "sparse": True})],
+    "expansion_signal_states": [([("account_id", 1)], {})],
 }
 
 

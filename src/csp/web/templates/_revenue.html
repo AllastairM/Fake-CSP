@@ -1,0 +1,33 @@
+{# guide Phase 7: shared pieces of the revenue pages #}
+{% macro tabs(tab, can_settings) -%}
+<nav class="tabs" aria-label="Revenue sections">
+  {% if can('revenue') %}<a href="/revenue" class="{{ 'active' if tab == 'overview' }}"{% if tab == 'overview' %} aria-current="page"{% endif %}>ARR and retention</a>{% endif %}
+  {% if can('renewal_assessment') %}<a href="/revenue/renewals" class="{{ 'active' if tab == 'renewals' }}"{% if tab == 'renewals' %} aria-current="page"{% endif %}>Renewals</a>{% endif %}
+  {% if can('csql') %}<a href="/revenue/expansion" class="{{ 'active' if tab == 'expansion' }}"{% if tab == 'expansion' %} aria-current="page"{% endif %}>Expansion and CSQLs</a>{% endif %}
+  {% if can_settings %}<a href="/revenue/settings" class="{{ 'active' if tab == 'settings' }}"{% if tab == 'settings' %} aria-current="page"{% endif %}>Settings and periods</a>{% endif %}
+</nav>
+{%- endmacro %}
+
+{# Period state is never colour alone: icon + words. #}
+{% macro period_state(s) -%}
+{%- if s.frozen -%}<span class="badge good" title="Closed: these figures are frozen and never change"><span aria-hidden="true">✓</span> Closed</span>
+{%- elif s.in_progress -%}<span class="badge warn" title="The period is still running: figures to date, provisional"><span aria-hidden="true">…</span> In progress</span>
+{%- elif s.complete -%}<span class="badge" title="Ended and fully synced, not closed yet"><span aria-hidden="true">●</span> Provisional</span>
+{%- else -%}<span class="badge warn" title="ARR movements have not synced past the end of this period"><span aria-hidden="true">!</span> Provisional, sync incomplete</span>
+{%- endif -%}
+{%- endmacro %}
+
+{% macro risk(r) -%}
+{%- if r == 'high' %}<span class="badge bad"><span aria-hidden="true">✕</span> High</span>
+{%- elif r == 'medium' %}<span class="badge warn"><span aria-hidden="true">!</span> Medium</span>
+{%- elif r == 'low' %}<span class="badge good"><span aria-hidden="true">✓</span> Low</span>
+{%- else %}<span class="muted">Not assessed</span>{% endif %}
+{%- endmacro %}
+
+{% macro csql_status(s) -%}
+{%- set kind = {'won': 'good', 'created': 'good', 'lost': 'bad', 'failed': 'bad', 'submitted': 'warn'}.get(s, '') -%}
+{%- set icon = {'won': '✓', 'created': '→', 'lost': '✕', 'failed': '!', 'submitted': '…', 'draft': '✎', 'withdrawn': '–'}.get(s, '·') -%}
+<span class="badge {{ kind }}"><span aria-hidden="true">{{ icon }}</span> {{ {'created': 'In CRM pipeline', 'submitted': 'Sending to CRM'}.get(s, s | capitalize) }}</span>
+{%- endmacro %}
+
+{% macro signed(v) -%}{% if v is not none and v > 0 %}+{% endif %}{{ v | money }}{%- endmacro %}

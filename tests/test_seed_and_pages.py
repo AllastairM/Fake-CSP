@@ -39,8 +39,8 @@ def test_navigation_shows_only_permitted_modules_and_each_page_renders(client_fo
 
 
 def test_module_page_names_its_phase(client_for):
-    html = client_for("csu_vpcx").get("/revenue").text
-    assert "Revenue" in html and "Arrives in guide Phase 7" in html
+    html = client_for("csu_vpcx").get("/playbooks").text
+    assert "Playbooks" in html and "Arrives in guide Phase 8" in html
 
 
 def test_customer_360_tabs_render(client_for):

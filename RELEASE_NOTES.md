@@ -1,5 +1,24 @@
 # Release notes
 
+## 0.7.0: guide Phase 7, revenue, renewals and expansion (unreleased)
+
+**New**
+- **Revenue page:** starting ARR, new, expansion, contraction, churn, late corrections and ending ARR, with gross and net revenue retention, by month, quarter or year. An ARR bridge, a trend over the periods kept, and figures by segment, by CSM, by product and by account. The account page shows its own ARR by product too. Each period shows whether it is closed, in progress, provisional or waiting for the CRM sync. Rules and eleven worked test cases are in `docs/phase-7/REVENUE_RULES.md`.
+- **Stable history:** periods close automatically a few days after they end, once the CRM's ARR movements have synced past them, and never change after that. A later CRM correction appears as a flagged adjustment in the next open period. Anything the ledger cannot explain is shown, not hidden.
+- **Renewals:** a CS assessment for each CRM renewal (risk, confidence, customer sentiment, strategy, next action, owner, review date, notes), versioned, with a rule-based suggested risk that names its reasons. The renewal dashboard has windows (overdue, next 30 days, 31 to 90 days, later), risk and owner filters, ARR at risk and unassessed renewals. ARR, dates and outcomes are always the CRM's own, read live.
+- **Expansion:** signals from seat utilisation, renewals expecting more ARR and labelled AI expansion signals, each dismissable or turned into a CSQL.
+- **CSQLs:** MEDDPIC with evidence, a qualification checklist, and one click to send the CRM a standard Expansion opportunity, exactly once. Its stage and outcome come back from the CRM.
+- **Revenue settings** for CS Ops: segment field, history kept, grace days and automatic closing, renewal horizon, utilisation threshold and the CSQL qualification rules. CS Ops can also close an ended period early.
+- Customer Intelligence uses the CS renewal risk and CSQLs in progress as verified facts.
+
+**Changed**
+- New permission `revenue_settings` (read: executives, leaders, managers; write: CS Ops).
+- New `revenue` job every 15 minutes.
+- The fake CRM fixture has contracts, ARR movements and opportunities, and six more accounts showing expansion, contraction and churn.
+- Negative money shows as "−$X"; ratios that do not apply show "Not applicable".
+- **Contract 1.2.0:** each CRM ARR movement carries its product split. Needs Fake-CRM 0.2.4, which also fixes its seed ledger, so revenue from the CRM now has nothing unexplained. ARR the CRM did not split shows as "No product recorded" and is flagged.
+
+
 ## 0.6.0: guide Phase 6, customer intelligence (unreleased)
 
 **New**

@@ -69,6 +69,11 @@ def _intelligence_daily(db, crm, worker, now_fn):
     return intelligence.run_daily(db, now_fn)
 
 
+def _revenue(db, crm, worker, now_fn):
+    from ..services import revenue
+    return revenue.run(db, now_fn)
+
+
 def _health_daily(db, crm, worker, now_fn):
     from ..services import health
     return health.run_daily(db, crm, now_fn)
@@ -85,6 +90,7 @@ JOBS: dict[str, tuple[timedelta, Callable, str]] = {
     "health_daily": (timedelta(hours=1), _health_daily, "Daily health recalculation and CRM heartbeat"),
     "intelligence_events": (timedelta(minutes=1), _intelligence_events, "Refresh customer intelligence after changes"),
     "intelligence_daily": (timedelta(hours=1), _intelligence_daily, "Daily customer intelligence refresh"),
+    "revenue": (timedelta(minutes=15), _revenue, "Revenue snapshots, period close and CSQL status"),
 }
 LEASE = timedelta(minutes=30)
 

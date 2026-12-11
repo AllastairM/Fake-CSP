@@ -104,7 +104,7 @@ def test_list_shows_only_the_grant_and_pages(client_for, db):
     assert "Novagen Biosciences" in html and "Quantia Therapeutics" not in html
     leader = client_for("csu_vpcx")
     first = leader.get("/accounts").text
-    assert "page 1 of 2" in first and "33 accounts" in first
+    assert "page 1 of 2" in first and "39 accounts" in first
     assert "page 2 of 2" in leader.get("/accounts?page=2").text
 
 

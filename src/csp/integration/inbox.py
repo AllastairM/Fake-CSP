@@ -95,6 +95,8 @@ def process(db: Database, crm: CrmClient, event: dict) -> str:
     _expire_grants(db, event["type"], obj, rid)
     from ..services.health import on_crm_change  # guide Phase 5: event-driven recalculation
     on_crm_change(db, obj, rid)
+    from ..services.revenue import on_crm_change as on_revenue_change  # guide Phase 7
+    on_revenue_change(db, obj, rid)
     return outcome
 
 

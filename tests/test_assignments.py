@@ -36,14 +36,14 @@ def owned(app_factory):
 def test_import_mirrors_the_crm_with_history_and_version_floor(db):
     crm = FakeCrmClient()
     bootstrap_fake_cache(db, crm)  # syncs, then imports while the CRM owns assignment
-    assert db.csm_assignments.count_documents({}) == 33
+    assert db.csm_assignments.count_documents({}) == 39
     a = db.csm_assignments.find_one({"_id": "acc_00001"})
     assert a["primary_csm_id"] == "csu_csm1" and a["source"] == "migration" and a["assigned_by"] == "migration"
-    assert db.csm_assignment_history.count_documents({"source": "migration"}) == 33
+    assert db.csm_assignment_history.count_documents({"source": "migration"}) == 39
     # CSMs who never signed in are still matched (directory link by email)
     assert db.users.find_one({"_id": "csu_csm3"})["crm_user_id"] == "usr_csm3"
     again = assignments.import_from_crm(db, crm, None, "crm")
-    assert again["unchanged"] == 33 and again["imported"] == again["updated"] == 0
+    assert again["unchanged"] == 39 and again["imported"] == again["updated"] == 0
 
 
 def test_shadow_import_overwrites_with_the_crm_value(db):
@@ -60,7 +60,7 @@ def test_import_after_cutover_never_replaces_csp_decisions(db):
     db.csm_assignments.update_one({"_id": "acc_00001"}, {"$set": {"primary_csm_id": "csu_csm2"}})
     db.csm_assignments.delete_one({"_id": "acc_00004"})
     counts = assignments.import_from_crm(db, crm, None, "csp")
-    assert counts["imported"] == 1 and counts["skipped"] == 32
+    assert counts["imported"] == 1 and counts["skipped"] == 38
     assert db.csm_assignments.find_one({"_id": "acc_00001"})["primary_csm_id"] == "csu_csm2"
 
 

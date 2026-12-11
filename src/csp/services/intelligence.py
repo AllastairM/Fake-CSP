@@ -58,13 +58,14 @@ SOURCE_NAMES = {"crm_accounts": "CRM account", "crm_usage": "CRM usage summary",
                 "CRM support summary", "crm_renewals": "CRM renewal", "crm_arr_movements": "CRM ARR movement",
                 "crm_onboarding_projects": "CRM onboarding project", "crm_subscriptions": "CRM subscriptions",
                 "health_current": "CSP health score", "health_alerts": "CSP health alerts", "activities":
-                "CSP activities", "contact_relationships": "CSP relationship context"}
+                "CSP activities", "contact_relationships": "CSP relationship context",
+                "renewal_assessments": "CSP renewal assessment", "csqls": "CSP CSQLs"}
 SOURCE_TABS = {"crm_accounts": "overview", "crm_usage": "overview", "crm_support_summaries": "overview",
                "crm_renewals": "revenue", "crm_arr_movements": "revenue", "crm_onboarding_projects": "overview",
                "crm_subscriptions": "products", "health_current": "health", "health_alerts": "health",
-               "activities": "timeline", "contact_relationships": "contacts"}
-FUTURE_SOURCES = (("Renewal assessments", 7), ("Expansion activity and CSQLs", 7),
-                  ("Playbook and success plan history", 8), ("Survey responses", 9))
+               "activities": "timeline", "contact_relationships": "contacts", "renewal_assessments": "revenue",
+               "csqls": "revenue"}
+FUTURE_SOURCES = (("Playbook and success plan history", 8), ("Survey responses", 9))
 ACTION_STATES = ("open", "done", "not_relevant")
 
 
@@ -229,6 +230,18 @@ def gather(db: Database, account_doc: dict, now: datetime, period_days: int) -> 
             Ref("crm_arr_movements", m["_id"], as_utc(m.get("synced_at"))), COMMERCIAL, "arr_movement",
             display=f"{(m['record'].get('type') or '').capitalize()} on {m['record'].get('date')}",
             band=m["record"].get("type"))
+    # guide Phase 7: the CS assessment of the next open renewal, and CSQLs in progress
+    open_ids = [d["_id"] for d in db[CACHE["renewal"]].find({"account_id": aid, "deleted": False,
+                                                             "record.outcome": {"$in": ["Open", "Delayed"]}})
+                .sort("record.renewal_date", 1)]
+    assessment = db.renewal_assessments.find_one({"crm_renewal_id": {"$in": open_ids}}) if open_ids else None
+    if assessment:
+        add("renewal_cs_risk", "Renewal risk (CS assessment)", assessment["risk"],
+            Ref("renewal_assessments", assessment["_id"], as_utc(assessment.get("updated_at"))), CS_INTERNAL,
+            "renewal", display=f"{assessment['risk'].capitalize()} ({assessment['confidence']}% confident)")
+    csqls = db.csqls.count_documents({"account_id": aid, "status": {"$in": ["draft", "submitted", "created"]}})
+    if csqls:
+        add("open_csqls", "CSQLs in progress", csqls, Ref("csqls", aid, now))
     projects = sorted(db[CACHE["onboarding_project"]].find({"account_id": aid, "deleted": False}),
                       key=lambda d: d["record"].get("kickoff_date") or "")
     if projects:

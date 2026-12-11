@@ -1,8 +1,8 @@
 openapi: 3.1.0
 info:
   title: Fake-CRM service API for Fake-CSP
-  version: 1.1.0
-  summary: "What the CSP needs from the CRM. Implemented by Fake-CRM at /api/service/v1. 1.1.0 adds object_scopes to the access grant."
+  version: 1.2.0
+  summary: "What the CSP needs from the CRM. Implemented by Fake-CRM at /api/service/v1. 1.1.0 adds object_scopes to the access grant; 1.2.0 adds the product split to ARR movements."
   description: |
     Status: **draft for Phase 1 review.** Fake-CRM implements this in guide Phase 3 through
     its own pull requests. Rules that shapes cannot express are in
@@ -354,7 +354,7 @@ components:
       required: [contract_version, server_time, ownership]
       additionalProperties: false
       properties:
-        contract_version: {type: string, examples: [1.1.0]}
+        contract_version: {type: string, examples: [1.2.0]}
         server_time: {$ref: "#/components/schemas/DateTime"}
         ownership:
           type: object
@@ -604,6 +604,18 @@ components:
         fx_date: {$ref: "#/components/schemas/Date"}
         date: {$ref: "#/components/schemas/DateValue"}
         ref_id: {type: [string, "null"], description: Contract, subscription or opportunity that caused it}
+        products:
+          type: [array, "null"]
+          description: >-
+            Since 1.2.0. How arr_usd splits across products, one line per product; the lines add up to arr_usd.
+            Null when the field is redacted (COMMERCIAL, like arr_usd) or the CRM did not record a split.
+          items:
+            type: object
+            required: [product_id, arr_usd]
+            additionalProperties: false
+            properties:
+              product_id: {type: string, pattern: "^prd_"}
+              arr_usd: {type: number}
         version: {$ref: "#/components/schemas/Version"}
         updated_at: {$ref: "#/components/schemas/DateTime"}
         redacted_fields: {type: array, items: {type: string}}

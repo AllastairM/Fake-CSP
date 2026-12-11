@@ -180,6 +180,17 @@ async def account_detail(request: Request, account_id: str, tab: str = "overview
         ctx["movements"] = customers.records(db, grant, "arr_movement", account_id, sort="record.date")
         ctx["subscriptions"] = customers.records(db, grant, "subscription", account_id, sort="record.end_date")
         ctx["rev_fresh"] = customers.freshness(db, "renewal")
+        from ..services import expansion, renewals, revenue  # guide Phase 7
+        ctx["rev_figures"] = revenue.account_view(db, grant, account_id) if can(user, "revenue") else None
+        ctx["assessments"] = renewals.for_account(db, user, grant, account)
+        ctx["can_assess"] = assignments.may_write(db, user, "renewal_assessment", account)
+        ctx["assess_owners"], ctx["risks"], ctx["sentiments"] = renewals.owners(db), renewals.RISKS, renewals.SENTIMENTS
+        ctx["csqls"] = expansion.visible_csqls(db, user, grant, account_id)
+        ctx["can_csql"] = assignments.may_write(db, user, "csql", account)
+        ctx["signals"] = expansion.signals(db, grant, [account_id]) if can(user, "csql") else []
+        ctx["eligible_csql"] = ((db.crm_accounts.find_one({"_id": account_id}) or {}).get("record") or {}).get(
+            "account_type") == "Customer"
+        ctx["csql_types"] = expansion.TYPES
     elif tab == "timeline":
         kinds = {k for k in kind if k in timeline.KINDS}
         ctx["feed"] = timeline.build(db, grant, account, kinds or None, source.upper() or None,
