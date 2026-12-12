@@ -26,7 +26,7 @@
   - MongoDB Atlas cluster and backup specs for each region.
 - **Data residency:** `CSP_CELL_REGION` makes a deployment one regional cell, which stores and processes only its region's customer data. A daily check alerts on anything out of place.
 - **Monitoring:** `/readyz`, a per-minute operational metrics log line, operational alerts, and CloudWatch alarms for availability, errors, latency, the worker and every queue.
-- **Backup and restore drill** (`scripts/backup_drill.py`) against a real MongoDB, with evidence and the comparison against RPO 1 hour and RTO 2 hours. It has not run yet: MongoDB is not installed on the build machine.
+- **Backup and restore drill** (`scripts/backup_drill.py`) against a real MongoDB, with evidence and the comparison against RPO 1 hour and RTO 2 hours. It has not run yet: MongoDB Server is not installed on the build machine.
 - **Operations runbook:** release, create a cell, rotate secrets, restore, incident responses and pre-launch drills.
 
 **Changed**

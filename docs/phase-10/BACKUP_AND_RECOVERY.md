@@ -40,8 +40,8 @@ and restore plus verification fit within the RTO.
 
 ## Results
 
-**Not run yet.** MongoDB Server and Database Tools are not installed on the build machine (the installer
-waits on a Windows UAC approval). When the drill runs, it writes its evidence to `docs/phase-10/evidence/`
+**Not run yet.** MongoDB Server is not installed on the build machine: its installer stopped because drive C:
+was out of space. The Database Tools are installed. When the drill runs, it writes its evidence to `docs/phase-10/evidence/`
 and the release readiness report quotes it.
 
 ## Not verified

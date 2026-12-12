@@ -22,7 +22,7 @@ Decisions taken with you before building:
 - **Infrastructure as code:** CloudFormation, checked with cfn-lint. This decides OI-07 (CSP-D-103).
 - **AWS:** build the configuration offline and report it as unverified.
 - **Export:** CSV and Excel (.xlsx), using openpyxl (CSP-D-102).
-- **Local MongoDB:** install it for the backup drill and the real-server tests. *The installer is still waiting for your approval in a Windows UAC prompt (section 11).*
+- **Local MongoDB:** install it for the backup drill and the real-server tests. *The Database Tools installed, but the MongoDB Server installer failed: drive C: is full (section 11).*
 
 ## 1. Phase and status
 
@@ -184,7 +184,7 @@ There is no CRM API, contract or webhook change.
 
 | # | Item | Needed before go-live | Owner |
 |---|---|---|---|
-| 1 | **MongoDB local install** waits on a Windows UAC prompt. The backup drill and the local real-server tests cannot run until it is approved | Approve the prompt, then run the drill and `pytest -m "real_mongo or performance"`; evidence goes to `docs/phase-10/evidence/` | You |
+| 1 | **MongoDB Server is not installed locally.** The installer stopped with "Out of disk space": it needs about 2.4 GB, and drive C: had 250 MB free. The Database Tools (mongodump, mongorestore) did install. The backup drill cannot run until a server is available | Free about 3 GB on C:, install MongoDB Server, then run `scripts/backup_drill.py`; evidence goes to `docs/phase-10/evidence/`. The real-MongoDB tests already pass in CI | You |
 | 2 | **AWS is not deployed.** The templates pass cfn-lint, but nothing has been created | An AWS staging account; deploy the registry and both cells; run runbook section 6 | You / platform |
 | 3 | **Atlas is not provisioned**: no PrivateLink, customer-managed key or backups yet | An Atlas project per region, built from `deploy/atlas` | You / platform |
 | 4 | **Production RPO and RTO are not measured** | The first staging point-in-time restore, timed and recorded (runbook 4.3) | Ops |
