@@ -38,7 +38,7 @@
 - **CI** runs cfn-lint, plus a job with a real MongoDB 8.0 server for the `real_mongo` and `performance` tests.
 - **No contract change.** The contract stays at 1.3.0.
 
-**Not verified yet** (see `docs/phase-10/RELEASE_READINESS_REPORT.md`): no AWS deployment, Atlas restore, alarm drill or load test has been run, and neither the local backup drill nor the real-MongoDB tests have run yet.
+**Not verified yet** (see `docs/phase-10/RELEASE_READINESS_REPORT.md`): no AWS deployment, Atlas restore, alarm drill or load test has been run, and the local backup drill has not run yet. The real-MongoDB tests have run in CI (16 passed, 1 skipped).
 
 ## 0.9.0: guide Phase 9, surveys and customer feedback (unreleased)
 

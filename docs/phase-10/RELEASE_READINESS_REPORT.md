@@ -111,7 +111,7 @@ There is no CRM API, contract or webhook change.
 | Package build | `python -m build` check |
 | CloudFormation | `cfn-lint deploy/cloudformation/*.yaml` (also run inside `test_deploy_templates.py`) |
 | Performance on the mock | `pytest -m performance` (25× the synthetic data, about 1,000 accounts) |
-| Real MongoDB | `CSP_TEST_MONGODB_URI=… pytest -m "real_mongo or performance"`: **not run locally** (no server); runs in CI job `real-mongo` |
+| Real MongoDB | `CSP_TEST_MONGODB_URI=… pytest -m "real_mongo or performance"`: not run locally (no server). **Run in CI job `real-mongo`** on PR #19, against a MongoDB 8.0 service |
 | Backup drill | `python scripts/backup_drill.py`: **not run** (no server) |
 | Residency demonstration | Both cells were built from the fake CRM and checked, and the unsplit development database was checked against eu-west-1 |
 | Browser review | Fake mode, as the CS leader and then as a CSM: the dashboard, the Revenue page against the dashboard, a grouped report, saving a shared default view, and that view seen with the CSM's own access |
@@ -128,7 +128,9 @@ There is no CRM API, contract or webhook change.
 | Package build check | OK |
 | `cfn-lint` on the three templates | No errors or warnings |
 | Browser console on the pages reviewed | No errors (including CSP violations) |
-| Real MongoDB tests, backup drill | **Not run.** No local server (section 11, item 1) |
+| Real MongoDB tests (CI job `real-mongo`, MongoDB 8.0, commit 70a8713) | **16 passed, 1 skipped, 0 failed.** That covers the server version and indexes, TTL indexes, validators, unique saved-view names, every report for six roles, saved views and defaults, cache upserts, the residency check queries, worker jobs and readiness, the web app served from the server, and the performance budgets on a real server. The CI log gives only the summary and does not name the skipped test (locally the selection is 16 tests) |
+| PR #19 CI, lint, test and audit job | 661 passed, 14 skipped (the Fake-CRM live tests need the sibling checkout, which CI does not have); ruff, cfn-lint, pip-audit and the build check passed |
+| Backup drill | **Not run.** No local server (section 11, item 1) |
 | `docker build` | **Not run.** Docker is not installed (section 11, item 7) |
 
 **Defects found and fixed during Phase 10 testing:**
@@ -192,7 +194,7 @@ There is no CRM API, contract or webhook change.
 | 8 | **Retention and deletion policy** is still open (DECISIONS) | Decide periods per collection | You / legal |
 | 9 | **Cross-region aggregates** are not designed | Decide whether leaders need a combined US and EU view | You |
 | 10 | **CRM sync region filter** (section 10) | Optional; contract and CRM change | You |
-| 11 | **Real MongoDB in CI** is configured but has never run | Its first CI run on the PR | CI |
+| 11 | ~~Real MongoDB in CI has never run~~ **Closed:** the `real-mongo` job passed on PR #19 (16 passed, 1 skipped) | None | Done |
 
 ## 12. Acceptance criteria status
 
@@ -240,4 +242,4 @@ There is no CRM API, contract or webhook change.
 | Monitoring | **Partly verified.** `/readyz`, the metrics line and alerts are tested. Alarms are linted, not fired | Force alarms in staging |
 | Deployment | **Not verified.** cfn-lint passes; nothing deployed; the image is not built | Staging deploy from CI |
 
-**Phase 10 status: built and awaiting review. Not complete. Not ready for production.** Section 11 is the remaining work. Items 1 and 11 can be closed on this branch; items 2 to 6 need AWS and Atlas staging access, which this project does not have yet.
+**Phase 10 status: built and awaiting review. Not complete. Not ready for production.** Section 11 is the remaining work. Item 11 is closed by the PR's CI run. Item 1 can be closed on this branch once MongoDB is installed; items 2 to 6 need AWS and Atlas staging access, which this project does not have yet.
