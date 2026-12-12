@@ -1,0 +1,959 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Fake-CSP regional cell (guide Phase 10; P1-AD-17). One stack per data region: us-east-1 (US) and
+  eu-west-1 (Ireland). Everything that stores or processes customer data is created in the cell's own region
+  and encrypted with the cell's own KMS key. The MongoDB Atlas cluster is created in the same region from
+  deploy/atlas/ and reached over AWS PrivateLink. Nothing here replicates across regions.
+
+Parameters:
+  CellRegion:
+    Type: String
+    AllowedValues: [us-east-1, eu-west-1]
+    Description: The CRM data region this cell serves. Must equal the region the stack is deployed in.
+  EnvironmentName:
+    Type: String
+    AllowedValues: [staging, production]
+    Default: production
+  ImageUri:
+    Type: String
+    Description: Image in this region's ECR repository (csp-registry.yaml), pinned by digest or immutable tag.
+    AllowedPattern: "^[0-9]{12}\\.dkr\\.ecr\\.(us-east-1|eu-west-1)\\.amazonaws\\.com/fake-csp-(us-east-1|eu-west-1)[@:].+$"
+  CertificateArn:
+    Type: String
+    Description: ACM certificate for the cell's host name, issued in this region.
+  PublicUrl:
+    Type: String
+    Description: The cell's https address (CSP_PUBLIC_URL), for example https://us.csp.example.com
+    AllowedPattern: "^https://.+"
+  CrmBaseUrl:
+    Type: String
+    AllowedPattern: "^https://.+"
+    Description: The CRM service API base address (CRM_BASE_URL).
+  GoogleClientId:
+    Type: String
+    Description: Google OAuth client id (not secret).
+  GoogleAllowedDomain:
+    Type: String
+    Default: ""
+  AlarmEmail:
+    Type: String
+    Description: Address that receives alarm notifications (an on-call list, not a person).
+  AtlasPrivateLinkServiceName:
+    Type: String
+    Default: ""
+    Description: Atlas PrivateLink endpoint service name for this region (from the Atlas project); empty to skip.
+  AtlasAwsAccountArn:
+    Type: String
+    Default: ""
+    Description: Atlas's AWS principal for encryption at rest with this cell's KMS key; empty to skip.
+  AtlasExternalId:
+    Type: String
+    Default: ""
+    NoEcho: true
+  WebDesiredCount:
+    Type: Number
+    Default: 2
+    MinValue: 2
+    MaxValue: 10
+  VpcCidr:
+    Type: String
+    Default: 10.40.0.0/16
+
+Rules:
+  DeployInTheCellRegion:
+    Assertions:
+      - Assert: !Equals [!Ref "AWS::Region", !Ref CellRegion]
+        AssertDescription: >-
+          Customer data must be stored and processed in its own region: deploy this stack in the region named
+          by CellRegion.
+
+Conditions:
+  UseAtlasPrivateLink: !Not [!Equals [!Ref AtlasPrivateLinkServiceName, ""]]
+  UseAtlasKms: !And
+    - !Not [!Equals [!Ref AtlasAwsAccountArn, ""]]
+    - !Not [!Equals [!Ref AtlasExternalId, ""]]
+
+Resources:
+  # ---- encryption -------------------------------------------------------------------------------------------
+  CellKey:
+    Type: AWS::KMS::Key
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Description: !Sub "Fake-CSP ${CellRegion} cell: secrets, logs, alarms and Atlas encryption at rest"
+      EnableKeyRotation: true
+      MultiRegion: false
+      KeyPolicy:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AccountAdministers
+            Effect: Allow
+            Principal:
+              AWS: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:root"
+            Action: "kms:*"
+            Resource: "*"
+          - Sid: CloudWatchLogs
+            Effect: Allow
+            Principal:
+              Service: !Sub "logs.${AWS::Region}.amazonaws.com"
+            Action: [kms:Encrypt*, kms:Decrypt*, kms:ReEncrypt*, kms:GenerateDataKey*, kms:Describe*]
+            Resource: "*"
+            Condition:
+              ArnLike:
+                kms:EncryptionContext:aws:logs:arn: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:*"
+          - Sid: AlarmsPublishToEncryptedTopic
+            Effect: Allow
+            Principal:
+              Service: cloudwatch.amazonaws.com
+            Action: [kms:Decrypt, kms:GenerateDataKey*]
+            Resource: "*"
+      Tags:
+        - Key: data-region
+          Value: !Ref CellRegion
+
+  CellKeyAlias:
+    Type: AWS::KMS::Alias
+    Properties:
+      AliasName: !Sub "alias/fake-csp-${CellRegion}"
+      TargetKeyId: !Ref CellKey
+
+  AtlasEncryptionRole:
+    Type: AWS::IAM::Role
+    Condition: UseAtlasKms
+    Properties:
+      Description: Lets MongoDB Atlas encrypt this cell's cluster with the cell's own KMS key.
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: !Ref AtlasAwsAccountArn
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                sts:ExternalId: !Ref AtlasExternalId
+      Policies:
+        - PolicyName: cell-key
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [kms:Encrypt, kms:Decrypt, kms:GenerateDataKey, kms:DescribeKey]
+                Resource: !GetAtt CellKey.Arn
+
+  # ---- network ----------------------------------------------------------------------------------------------
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: !Ref VpcCidr
+      EnableDnsHostnames: true
+      EnableDnsSupport: true
+      Tags:
+        - Key: Name
+          Value: !Sub "fake-csp-${CellRegion}"
+
+  InternetGateway:
+    Type: AWS::EC2::InternetGateway
+  GatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref Vpc
+      InternetGatewayId: !Ref InternetGateway
+
+  PublicSubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      AvailabilityZone: !Select [0, !GetAZs ""]
+      CidrBlock: !Select [0, !Cidr [!Ref VpcCidr, 6, 12]]
+  PublicSubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      AvailabilityZone: !Select [1, !GetAZs ""]
+      CidrBlock: !Select [1, !Cidr [!Ref VpcCidr, 6, 12]]
+  PrivateSubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      AvailabilityZone: !Select [0, !GetAZs ""]
+      CidrBlock: !Select [2, !Cidr [!Ref VpcCidr, 6, 12]]
+  PrivateSubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      AvailabilityZone: !Select [1, !GetAZs ""]
+      CidrBlock: !Select [3, !Cidr [!Ref VpcCidr, 6, 12]]
+
+  PublicRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+  PublicDefaultRoute:
+    Type: AWS::EC2::Route
+    DependsOn: GatewayAttachment
+    Properties:
+      RouteTableId: !Ref PublicRouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref InternetGateway
+  PublicSubnetARoutes:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PublicSubnetA
+      RouteTableId: !Ref PublicRouteTable
+  PublicSubnetBRoutes:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PublicSubnetB
+      RouteTableId: !Ref PublicRouteTable
+
+  NatAddressA:
+    Type: AWS::EC2::EIP
+    DependsOn: GatewayAttachment
+    Properties:
+      Domain: vpc
+  NatAddressB:
+    Type: AWS::EC2::EIP
+    DependsOn: GatewayAttachment
+    Properties:
+      Domain: vpc
+  NatGatewayA:
+    Type: AWS::EC2::NatGateway
+    Properties:
+      AllocationId: !GetAtt NatAddressA.AllocationId
+      SubnetId: !Ref PublicSubnetA
+  NatGatewayB:
+    Type: AWS::EC2::NatGateway
+    Properties:
+      AllocationId: !GetAtt NatAddressB.AllocationId
+      SubnetId: !Ref PublicSubnetB
+  PrivateRouteTableA:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+  PrivateRouteTableB:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+  PrivateDefaultRouteA:
+    Type: AWS::EC2::Route
+    Properties:
+      RouteTableId: !Ref PrivateRouteTableA
+      DestinationCidrBlock: 0.0.0.0/0
+      NatGatewayId: !Ref NatGatewayA
+  PrivateDefaultRouteB:
+    Type: AWS::EC2::Route
+    Properties:
+      RouteTableId: !Ref PrivateRouteTableB
+      DestinationCidrBlock: 0.0.0.0/0
+      NatGatewayId: !Ref NatGatewayB
+  PrivateSubnetARoutes:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PrivateSubnetA
+      RouteTableId: !Ref PrivateRouteTableA
+  PrivateSubnetBRoutes:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PrivateSubnetB
+      RouteTableId: !Ref PrivateRouteTableB
+
+  VpcFlowLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/fake-csp/${CellRegion}/vpc-flow"
+      RetentionInDays: 90
+      KmsKeyId: !GetAtt CellKey.Arn
+  VpcFlowLogRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: vpc-flow-logs.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: flow-logs
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents, logs:DescribeLogStreams]
+                Resource: !GetAtt VpcFlowLogGroup.Arn
+  VpcFlowLog:
+    Type: AWS::EC2::FlowLog
+    Properties:
+      ResourceId: !Ref Vpc
+      ResourceType: VPC
+      TrafficType: REJECT
+      LogDestinationType: cloud-watch-logs
+      LogGroupName: !Ref VpcFlowLogGroup
+      DeliverLogsPermissionArn: !GetAtt VpcFlowLogRole.Arn
+
+  AlbSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: HTTPS from the internet to the load balancer
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+          Description: HTTPS
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          CidrIp: 0.0.0.0/0
+          Description: Redirected to HTTPS
+  ServiceSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Web tasks accept traffic from the load balancer only; the worker accepts none
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 8000
+          ToPort: 8000
+          SourceSecurityGroupId: !Ref AlbSecurityGroup
+          Description: From the load balancer
+  EndpointSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Condition: UseAtlasPrivateLink
+    Properties:
+      GroupDescription: Atlas PrivateLink endpoint reachable from the CSP tasks only
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 1024
+          ToPort: 65535
+          SourceSecurityGroupId: !Ref ServiceSecurityGroup
+          Description: MongoDB from the CSP tasks
+  AtlasEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Condition: UseAtlasPrivateLink
+    Properties:
+      VpcId: !Ref Vpc
+      VpcEndpointType: Interface
+      ServiceName: !Ref AtlasPrivateLinkServiceName
+      SubnetIds: [!Ref PrivateSubnetA, !Ref PrivateSubnetB]
+      SecurityGroupIds: [!Ref EndpointSecurityGroup]
+
+  # ---- secrets (values are set by the release runbook, never in this template or the repository) -----------
+  AppSecrets:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: !Sub "fake-csp/${CellRegion}/app"
+      Description: >-
+        SECRET_KEY, MONGODB_URI, CRM_SERVICE_KEY, CRM_ASSERTION_PRIVATE_KEY, CRM_EVENT_SECRET,
+        GOOGLE_CLIENT_SECRET, SMTP_PASSWORD for this cell. Rotated per docs/phase-10/RUNBOOK.md.
+      KmsKeyId: !Ref CellKey
+      GenerateSecretString:
+        SecretStringTemplate: '{"MONGODB_URI": "", "CRM_SERVICE_KEY": "", "CRM_ASSERTION_PRIVATE_KEY": "", "CRM_EVENT_SECRET": "", "GOOGLE_CLIENT_SECRET": "", "SMTP_PASSWORD": ""}'
+        GenerateStringKey: SECRET_KEY
+        PasswordLength: 64
+        ExcludePunctuation: true
+
+  # ---- logs -------------------------------------------------------------------------------------------------
+  AppLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/fake-csp/${CellRegion}/app"
+      RetentionInDays: 400
+      KmsKeyId: !GetAtt CellKey.Arn
+
+  # ---- compute ----------------------------------------------------------------------------------------------
+  Cluster:
+    Type: AWS::ECS::Cluster
+    Properties:
+      ClusterName: !Sub "fake-csp-${CellRegion}"
+      ClusterSettings:
+        - Name: containerInsights
+          Value: enabled
+      Tags:
+        - Key: environment
+          Value: !Ref EnvironmentName
+        - Key: data-region
+          Value: !Ref CellRegion
+
+  ExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
+      Policies:
+        - PolicyName: read-cell-secrets
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref AppSecrets
+              - Effect: Allow
+                Action: kms:Decrypt
+                Resource: !GetAtt CellKey.Arn
+  TaskRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Description: The CSP process itself needs no AWS API access beyond writing its logs (done by the agent).
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+
+  WebTask:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: !Sub "fake-csp-${CellRegion}-web"
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
+      Cpu: "512"
+      Memory: "1024"
+      ExecutionRoleArn: !GetAtt ExecutionRole.Arn
+      TaskRoleArn: !GetAtt TaskRole.Arn
+      RuntimePlatform:
+        CpuArchitecture: X86_64
+        OperatingSystemFamily: LINUX
+      ContainerDefinitions:
+        - Name: web
+          Image: !Ref ImageUri
+          Essential: true
+          ReadonlyRootFilesystem: true
+          User: "10001"
+          PortMappings:
+            - ContainerPort: 8000
+          Environment:
+            - {Name: CSP_ENV, Value: production}
+            - {Name: CSP_CELL_REGION, Value: !Ref CellRegion}
+            - {Name: AUTH_MODE, Value: google}
+            - {Name: CRM_MODE, Value: http}
+            - {Name: CRM_BASE_URL, Value: !Ref CrmBaseUrl}
+            - {Name: CSP_PUBLIC_URL, Value: !Ref PublicUrl}
+            - {Name: GOOGLE_CLIENT_ID, Value: !Ref GoogleClientId}
+            - {Name: GOOGLE_ALLOWED_DOMAIN, Value: !Ref GoogleAllowedDomain}
+            - {Name: SEED_ON_START, Value: "false"}
+            - {Name: CSP_ALLOW_SYNTHETIC, Value: "false"}
+            - {Name: CSP_DEMO_ACTIVITIES, Value: "false"}
+            - {Name: EMAIL_SENDER, Value: outbox}
+            - {Name: LOG_LEVEL, Value: INFO}
+          Secrets:
+            - {Name: SECRET_KEY, ValueFrom: !Sub "${AppSecrets}:SECRET_KEY::"}
+            - {Name: MONGODB_URI, ValueFrom: !Sub "${AppSecrets}:MONGODB_URI::"}
+            - {Name: CRM_SERVICE_KEY, ValueFrom: !Sub "${AppSecrets}:CRM_SERVICE_KEY::"}
+            - {Name: CRM_ASSERTION_PRIVATE_KEY, ValueFrom: !Sub "${AppSecrets}:CRM_ASSERTION_PRIVATE_KEY::"}
+            - {Name: CRM_EVENT_SECRET, ValueFrom: !Sub "${AppSecrets}:CRM_EVENT_SECRET::"}
+            - {Name: GOOGLE_CLIENT_SECRET, ValueFrom: !Sub "${AppSecrets}:GOOGLE_CLIENT_SECRET::"}
+            - {Name: SMTP_PASSWORD, ValueFrom: !Sub "${AppSecrets}:SMTP_PASSWORD::"}
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref AppLogGroup
+              awslogs-region: !Ref "AWS::Region"
+              awslogs-stream-prefix: web
+  WorkerTask:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: !Sub "fake-csp-${CellRegion}-worker"
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
+      Cpu: "512"
+      Memory: "1024"
+      ExecutionRoleArn: !GetAtt ExecutionRole.Arn
+      TaskRoleArn: !GetAtt TaskRole.Arn
+      RuntimePlatform:
+        CpuArchitecture: X86_64
+        OperatingSystemFamily: LINUX
+      ContainerDefinitions:
+        - Name: worker
+          Image: !Ref ImageUri
+          Essential: true
+          ReadonlyRootFilesystem: true
+          User: "10001"
+          Command: [python, -m, csp.integration.worker, loop]
+          Environment:
+            - {Name: CSP_ENV, Value: production}
+            - {Name: CSP_CELL_REGION, Value: !Ref CellRegion}
+            - {Name: AUTH_MODE, Value: google}
+            - {Name: CRM_MODE, Value: http}
+            - {Name: CRM_BASE_URL, Value: !Ref CrmBaseUrl}
+            - {Name: CSP_PUBLIC_URL, Value: !Ref PublicUrl}
+            - {Name: GOOGLE_CLIENT_ID, Value: !Ref GoogleClientId}
+            - {Name: GOOGLE_ALLOWED_DOMAIN, Value: !Ref GoogleAllowedDomain}
+            - {Name: SEED_ON_START, Value: "false"}
+            - {Name: CSP_ALLOW_SYNTHETIC, Value: "false"}
+            - {Name: CSP_DEMO_ACTIVITIES, Value: "false"}
+            - {Name: EMAIL_SENDER, Value: outbox}
+            - {Name: LOG_LEVEL, Value: INFO}
+          Secrets:
+            - {Name: SECRET_KEY, ValueFrom: !Sub "${AppSecrets}:SECRET_KEY::"}
+            - {Name: MONGODB_URI, ValueFrom: !Sub "${AppSecrets}:MONGODB_URI::"}
+            - {Name: CRM_SERVICE_KEY, ValueFrom: !Sub "${AppSecrets}:CRM_SERVICE_KEY::"}
+            - {Name: CRM_ASSERTION_PRIVATE_KEY, ValueFrom: !Sub "${AppSecrets}:CRM_ASSERTION_PRIVATE_KEY::"}
+            - {Name: CRM_EVENT_SECRET, ValueFrom: !Sub "${AppSecrets}:CRM_EVENT_SECRET::"}
+            - {Name: GOOGLE_CLIENT_SECRET, ValueFrom: !Sub "${AppSecrets}:GOOGLE_CLIENT_SECRET::"}
+            - {Name: SMTP_PASSWORD, ValueFrom: !Sub "${AppSecrets}:SMTP_PASSWORD::"}
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref AppLogGroup
+              awslogs-region: !Ref "AWS::Region"
+              awslogs-stream-prefix: worker
+
+  LoadBalancer:
+    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    Properties:
+      Type: application
+      Scheme: internet-facing
+      Subnets: [!Ref PublicSubnetA, !Ref PublicSubnetB]
+      SecurityGroups: [!Ref AlbSecurityGroup]
+      LoadBalancerAttributes:
+        - Key: routing.http.drop_invalid_header_fields.enabled
+          Value: "true"
+        - Key: deletion_protection.enabled
+          Value: "true"
+  TargetGroup:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      VpcId: !Ref Vpc
+      TargetType: ip
+      Protocol: HTTP
+      Port: 8000
+      HealthCheckPath: /healthz
+      HealthCheckIntervalSeconds: 15
+      HealthyThresholdCount: 2
+      UnhealthyThresholdCount: 3
+      Matcher:
+        HttpCode: "200"
+      TargetGroupAttributes:
+        - Key: deregistration_delay.timeout_seconds
+          Value: "30"
+  HttpsListener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref LoadBalancer
+      Port: 443
+      Protocol: HTTPS
+      SslPolicy: ELBSecurityPolicy-TLS13-1-2-2021-06
+      Certificates:
+        - CertificateArn: !Ref CertificateArn
+      DefaultActions:
+        - Type: forward
+          TargetGroupArn: !Ref TargetGroup
+  HttpListener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref LoadBalancer
+      Port: 80
+      Protocol: HTTP
+      DefaultActions:
+        - Type: redirect
+          RedirectConfig:
+            Protocol: HTTPS
+            Port: "443"
+            StatusCode: HTTP_301
+
+  WebAcl:
+    Type: AWS::WAFv2::WebACL
+    Properties:
+      Name: !Sub "fake-csp-${CellRegion}"
+      Scope: REGIONAL
+      DefaultAction:
+        Allow: {}
+      VisibilityConfig:
+        SampledRequestsEnabled: true
+        CloudWatchMetricsEnabled: true
+        MetricName: !Sub "fake-csp-${CellRegion}"
+      Rules:
+        - Name: aws-common
+          Priority: 1
+          OverrideAction:
+            None: {}
+          Statement:
+            ManagedRuleGroupStatement:
+              VendorName: AWS
+              Name: AWSManagedRulesCommonRuleSet
+          VisibilityConfig:
+            SampledRequestsEnabled: true
+            CloudWatchMetricsEnabled: true
+            MetricName: aws-common
+        - Name: aws-known-bad-inputs
+          Priority: 2
+          OverrideAction:
+            None: {}
+          Statement:
+            ManagedRuleGroupStatement:
+              VendorName: AWS
+              Name: AWSManagedRulesKnownBadInputsRuleSet
+          VisibilityConfig:
+            SampledRequestsEnabled: true
+            CloudWatchMetricsEnabled: true
+            MetricName: aws-known-bad-inputs
+        - Name: aws-ip-reputation
+          Priority: 3
+          OverrideAction:
+            None: {}
+          Statement:
+            ManagedRuleGroupStatement:
+              VendorName: AWS
+              Name: AWSManagedRulesAmazonIpReputationList
+          VisibilityConfig:
+            SampledRequestsEnabled: true
+            CloudWatchMetricsEnabled: true
+            MetricName: aws-ip-reputation
+        - Name: rate-limit
+          Priority: 4
+          Action:
+            Block: {}
+          Statement:
+            RateBasedStatement:
+              Limit: 2000
+              AggregateKeyType: IP
+          VisibilityConfig:
+            SampledRequestsEnabled: true
+            CloudWatchMetricsEnabled: true
+            MetricName: rate-limit
+  WebAclAssociation:
+    Type: AWS::WAFv2::WebACLAssociation
+    Properties:
+      ResourceArn: !Ref LoadBalancer
+      WebACLArn: !GetAtt WebAcl.Arn
+
+  WebService:
+    Type: AWS::ECS::Service
+    DependsOn: HttpsListener
+    Properties:
+      Cluster: !Ref Cluster
+      LaunchType: FARGATE
+      TaskDefinition: !Ref WebTask
+      DesiredCount: !Ref WebDesiredCount
+      HealthCheckGracePeriodSeconds: 60
+      DeploymentConfiguration:
+        MinimumHealthyPercent: 100
+        MaximumPercent: 200
+        DeploymentCircuitBreaker:
+          Enable: true
+          Rollback: true
+      NetworkConfiguration:
+        AwsvpcConfiguration:
+          AssignPublicIp: DISABLED
+          Subnets: [!Ref PrivateSubnetA, !Ref PrivateSubnetB]
+          SecurityGroups: [!Ref ServiceSecurityGroup]
+      LoadBalancers:
+        - ContainerName: web
+          ContainerPort: 8000
+          TargetGroupArn: !Ref TargetGroup
+  WorkerService:
+    Type: AWS::ECS::Service
+    Properties:
+      Cluster: !Ref Cluster
+      LaunchType: FARGATE
+      TaskDefinition: !Ref WorkerTask
+      DesiredCount: 1
+      DeploymentConfiguration:
+        MinimumHealthyPercent: 0
+        MaximumPercent: 100
+        DeploymentCircuitBreaker:
+          Enable: true
+          Rollback: true
+      NetworkConfiguration:
+        AwsvpcConfiguration:
+          AssignPublicIp: DISABLED
+          Subnets: [!Ref PrivateSubnetA, !Ref PrivateSubnetB]
+          SecurityGroups: [!Ref ServiceSecurityGroup]
+
+  WebScalingTarget:
+    Type: AWS::ApplicationAutoScaling::ScalableTarget
+    Properties:
+      ServiceNamespace: ecs
+      ScalableDimension: ecs:service:DesiredCount
+      ResourceId: !Sub "service/${Cluster}/${WebService.Name}"
+      MinCapacity: !Ref WebDesiredCount
+      MaxCapacity: 10
+  WebScalingPolicy:
+    Type: AWS::ApplicationAutoScaling::ScalingPolicy
+    Properties:
+      PolicyName: cpu-target
+      PolicyType: TargetTrackingScaling
+      ScalingTargetId: !Ref WebScalingTarget
+      TargetTrackingScalingPolicyConfiguration:
+        TargetValue: 60
+        PredefinedMetricSpecification:
+          PredefinedMetricType: ECSServiceAverageCPUUtilization
+
+  # ---- monitoring and alerting (docs/phase-10/MONITORING.md) ------------------------------------------------
+  AlarmTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub "fake-csp-${CellRegion}-alarms"
+      KmsMasterKeyId: !Ref CellKey
+      Subscription:
+        - Protocol: email
+          Endpoint: !Ref AlarmEmail
+
+  OpsMetricFilters:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref AppLogGroup
+      FilterPattern: '{ $.msg = "ops_metrics" }'
+      MetricTransformations:
+        - MetricNamespace: FakeCSP
+          MetricName: DeadWorkItems
+          MetricValue: $.dead_work_items
+          Dimensions:
+            - Key: Cell
+              Value: $.region
+          Unit: Count
+  InboxAgeFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref AppLogGroup
+      FilterPattern: '{ $.msg = "ops_metrics" }'
+      MetricTransformations:
+        - MetricNamespace: FakeCSP
+          MetricName: InboxOldestMinutes
+          MetricValue: $.inbox_oldest_minutes
+          Unit: None
+  DeadLettersFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref AppLogGroup
+      FilterPattern: '{ $.msg = "ops_metrics" }'
+      MetricTransformations:
+        - MetricNamespace: FakeCSP
+          MetricName: DeadLetters
+          MetricValue: $.dead_letters
+          Unit: Count
+  OutboxFailedFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref AppLogGroup
+      FilterPattern: '{ $.msg = "ops_metrics" }'
+      MetricTransformations:
+        - MetricNamespace: FakeCSP
+          MetricName: OutboxFailed
+          MetricValue: $.outbox_failed
+          Unit: Count
+  OpsHeartbeatFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref AppLogGroup
+      FilterPattern: '{ $.msg = "ops_metrics" }'
+      MetricTransformations:
+        - MetricNamespace: FakeCSP
+          MetricName: WorkerHeartbeat
+          MetricValue: "1"
+          DefaultValue: 0
+          Unit: Count
+  OpsAlertFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref AppLogGroup
+      FilterPattern: '{ $.msg = "ops_alert" }'
+      MetricTransformations:
+        - MetricNamespace: FakeCSP
+          MetricName: OpsAlerts
+          MetricValue: "1"
+          DefaultValue: 0
+          Unit: Count
+  ErrorFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref AppLogGroup
+      FilterPattern: '{ $.level = "ERROR" }'
+      MetricTransformations:
+        - MetricNamespace: FakeCSP
+          MetricName: ErrorLogs
+          MetricValue: "1"
+          DefaultValue: 0
+          Unit: Count
+
+  NoHealthyTargetsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: No web task passes /healthz. The cell is down for users.
+      Namespace: AWS/ApplicationELB
+      MetricName: HealthyHostCount
+      Dimensions:
+        - Name: LoadBalancer
+          Value: !GetAtt LoadBalancer.LoadBalancerFullName
+        - Name: TargetGroup
+          Value: !GetAtt TargetGroup.TargetGroupFullName
+      Statistic: Minimum
+      Period: 60
+      EvaluationPeriods: 3
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: breaching
+      AlarmActions: [!Ref AlarmTopic]
+      OKActions: [!Ref AlarmTopic]
+  ServerErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: More than 10 HTTP 5xx responses from the web tasks in 5 minutes.
+      Namespace: AWS/ApplicationELB
+      MetricName: HTTPCode_Target_5XX_Count
+      Dimensions:
+        - Name: LoadBalancer
+          Value: !GetAtt LoadBalancer.LoadBalancerFullName
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 10
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopic]
+  LatencyAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: p95 response time above 1.5 seconds for 15 minutes (docs/phase-10/PERFORMANCE.md).
+      Namespace: AWS/ApplicationELB
+      MetricName: TargetResponseTime
+      Dimensions:
+        - Name: LoadBalancer
+          Value: !GetAtt LoadBalancer.LoadBalancerFullName
+      ExtendedStatistic: p95
+      Period: 300
+      EvaluationPeriods: 3
+      Threshold: 1.5
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopic]
+  WorkerDownAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: The worker has not logged ops_metrics for 10 minutes; jobs, playbooks and sync have stopped.
+      Namespace: FakeCSP
+      MetricName: WorkerHeartbeat
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 2
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: breaching
+      AlarmActions: [!Ref AlarmTopic]
+      OKActions: [!Ref AlarmTopic]
+  DeadWorkAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: A queued job (playbook step, automation, survey email) failed for good.
+      Namespace: FakeCSP
+      MetricName: DeadWorkItems
+      Dimensions:
+        - Name: Cell
+          Value: !Ref CellRegion
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopic]
+  InboxAgeAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: CRM change events have waited more than 30 minutes to be applied.
+      Namespace: FakeCSP
+      MetricName: InboxOldestMinutes
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 30
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopic]
+  DeadLettersAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: CRM change events failed for good (dead letters on Integration health).
+      Namespace: FakeCSP
+      MetricName: DeadLetters
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopic]
+  OutboxFailedAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: A write-back to the CRM (CSM assignment, health summary, CSQL) failed for good.
+      Namespace: FakeCSP
+      MetricName: OutboxFailed
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopic]
+  OpsAlertAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: The CSP raised an operational alert (residency finding, reconcile drift).
+      Namespace: FakeCSP
+      MetricName: OpsAlerts
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopic]
+  ErrorLogsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: More than 20 ERROR log lines in 5 minutes.
+      Namespace: FakeCSP
+      MetricName: ErrorLogs
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 20
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopic]
+  WebCpuAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Web tasks above 85% CPU for 15 minutes even after scaling.
+      Namespace: AWS/ECS
+      MetricName: CPUUtilization
+      Dimensions:
+        - Name: ClusterName
+          Value: !Ref Cluster
+        - Name: ServiceName
+          Value: !GetAtt WebService.Name
+      Statistic: Average
+      Period: 300
+      EvaluationPeriods: 3
+      Threshold: 85
+      ComparisonOperator: GreaterThanThreshold
+      AlarmActions: [!Ref AlarmTopic]
+
+Outputs:
+  LoadBalancerDns:
+    Description: Point the cell's host name (PublicUrl) here.
+    Value: !GetAtt LoadBalancer.DNSName
+  AlarmTopicArn:
+    Value: !Ref AlarmTopic
+  CellKeyArn:
+    Description: Give this key to Atlas for encryption at rest (deploy/atlas/README.md).
+    Value: !GetAtt CellKey.Arn
+  AtlasEncryptionRoleArn:
+    Condition: UseAtlasKms
+    Value: !GetAtt AtlasEncryptionRole.Arn
+  AppSecretsArn:
+    Value: !Ref AppSecrets

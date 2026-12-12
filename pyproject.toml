@@ -1,6 +1,6 @@
 [project]
 name = "fake-csp"
-version = "0.7.0"
+version = "0.10.0"
 description = "Customer Success Platform that connects to Fake-CRM over a versioned HTTP contract (see docs/phase-1)"
 requires-python = ">=3.12"
 
@@ -26,3 +26,7 @@ pythonpath = ["src"]
 testpaths = ["tests"]
 addopts = "-q -p no:cacheprovider"
 filterwarnings = ["ignore::DeprecationWarning"]
+markers = [
+  "real_mongo: needs a real MongoDB server at CSP_TEST_MONGODB_URI (skipped otherwise)",
+  "performance: timed checks against a synthetic portfolio larger than the seed",
+]

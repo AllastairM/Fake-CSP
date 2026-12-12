@@ -85,14 +85,28 @@ Navigation shows a module only when the role may read its object, and the module
 - **Permissions:** `survey_template` (CS Ops and leaders write), `survey_distribution` (leaders any account, managers their team, CSMs their accounts, CS Ops), `survey_response` (all but sales). Refusals are audited.
 - **Audit:** `survey_created`, `survey_details_updated`, `survey_draft_saved`, `survey_published`, `survey_archived`, `survey_restored`, `survey_sent`, `survey_link_created`, `survey_send_cancelled`, `survey_distribution_cancelled`, `survey_response_received` (no answers), `survey_settings_changed`, `survey_request_sent`, `survey_request_dismissed`, `survey_app_registered`, `survey_app_activated`, `survey_app_deactivated`, `survey_placement_created`, `survey_inapp_offered`.
 
+## Reports, saved views and export (guide Phase 10)
+
+- **One scope** for every report, tile and export: the accounts the CRM grant shows, then validated filters. Money columns need the COMMERCIAL class, and each report names its permission object. A refused report is audited (CSP-D-100, docs/phase-10/REPORTING_RULES.md).
+- **Filters** never reach a query unchecked. Ids must match a strict pattern, choices must be known values, dates are capped, and free text is compared for equality only.
+- **Saved views** store filters only and always run with the viewer's grant. Only CS leaders, CS Ops and admins may share one. Shares, deletes and refusals are audited (CSP-D-101).
+- **Export** (CSV and Excel) neutralises spreadsheet formulas. It is sent as an attachment with `no-store` and audited as `report_exported` with the format, rows, filters and whether commercial fields were included (CSP-D-102).
+- **Audit:** `saved_view_created`, `saved_view_deleted`, `default_view_set`, `report_exported`, and `permission_denied` on `report` and `saved_view`.
+
+## Production (guide Phase 10)
+
+- **Regional cells** (CSP-D-104, docs/phase-10/DATA_RESIDENCY.md). Production needs `CSP_CELL_REGION` equal to `AWS_REGION`. A cell stores only its region's customer data, drops other regions' events after verifying them, and alerts on any stray document daily.
+- **AWS** (`deploy/cloudformation`, not yet deployed): private ECS tasks with read-only file systems as an unprivileged user; HTTPS only (TLS 1.2+, HTTP redirected) behind AWS WAF (common, known bad inputs, IP reputation, rate limit); one KMS key per cell for secrets, logs, alarms and Atlas encryption at rest; secrets in Secrets Manager only; Atlas over PrivateLink with an empty IP access list; VPC flow logs of rejected traffic; immutable, scanned images.
+- **Release sweep** (`tests/test_phase10_security.py`): every page for nine users with no server error, every private page needing sign-in, every form POST needing a CSRF token with nothing changed without one, security headers on reports and exports, redirects that stay on the site, odd report keys and injected filters.
+
 ## Headers
 
-Every response carries `Content-Security-Policy: default-src 'self'` (no inline script or style; `frame-ancestors 'none'`, except an in-app survey embed, which names only its app's origin), `X-Frame-Options: DENY` (left out only on that embed), `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin` (`no-referrer` on survey links) and `X-Request-Id`. Signed-in pages also send `Cache-Control: no-store`. HSTS is added in production, and `X-Robots-Tag: noindex, nofollow` everywhere else.
+Every response carries `Content-Security-Policy: default-src 'self'` (no inline script or style; `frame-ancestors 'none'`, except an in-app survey embed, which names only its app's origin), `X-Frame-Options: DENY` (left out only on that embed), `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin` (`no-referrer` on survey links) and `X-Request-Id`. Signed-in pages, the dashboard, exports and `/readyz` also send `Cache-Control: no-store`. HSTS is added in production, and `X-Robots-Tag: noindex, nofollow` everywhere else.
 
 ## Environments
 
-`config.validate()` stops the app from starting in production with dev sign-in, the mock database, a generated secret key, unapproved seed data, the fake CRM, a non-https CRM URL or a missing CRM event secret. HTTP CRM mode in any environment needs `CRM_BASE_URL`, `CRM_SERVICE_KEY` and a usable Ed25519 `CRM_ASSERTION_PRIVATE_KEY`.
+`config.validate()` stops the app from starting in production with dev sign-in, the mock database, a generated secret key, unapproved seed data, the fake CRM, a non-https CRM URL, a missing CRM event secret, or a missing or mismatched cell region (`CSP_CELL_REGION`, `AWS_REGION`). HTTP CRM mode in any environment needs `CRM_BASE_URL`, `CRM_SERVICE_KEY` and a usable Ed25519 `CRM_ASSERTION_PRIVATE_KEY`.
 
 ## Secrets
 
-`SECRET_KEY`, `GOOGLE_CLIENT_SECRET`, `SMTP_PASSWORD`, `CRM_SERVICE_KEY`, `CRM_ASSERTION_PRIVATE_KEY`, `CRM_EVENT_SECRET` and `CRM_EVENT_SECRET_PREVIOUS` come from the host's secret store. None is committed, logged, rendered or audited.
+`SECRET_KEY`, `GOOGLE_CLIENT_SECRET`, `SMTP_PASSWORD`, `CRM_SERVICE_KEY`, `CRM_ASSERTION_PRIVATE_KEY`, `CRM_EVENT_SECRET` and `CRM_EVENT_SECRET_PREVIOUS` come from the host's secret store (AWS Secrets Manager, one secret per cell, in production). None is committed, logged, rendered or audited.

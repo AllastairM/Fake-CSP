@@ -1,5 +1,45 @@
 # Release notes
 
+## 0.10.0: guide Phase 10, reporting and production readiness (unreleased; MVP release candidate)
+
+**New**
+- **Executive dashboard** with every PRD 4 metric:
+  - customer accounts, health mix, At Risk and Critical;
+  - renewals and renewal ARR in a chosen window;
+  - GRR, NRR, expansion, churn and contraction ARR for the period;
+  - ARR at risk, overdue tasks, open playbooks and success plans, NPS and CSAT.
+  Each tile links to the records behind it, and tiles appear only for people allowed to see them.
+- **Filters** on the dashboard and every report: reporting period and dates, account, parent, CSM, CS team, segment, region, data region, product, health model and status, and the renewal window.
+- **Reports page** with 15 reports:
+  - customer portfolio and portfolio by CSM;
+  - health distribution, health by group, health trend and biggest health changes;
+  - ARR, GRR and NRR trend, renewal forecast and ARR at risk;
+  - CS activity, tasks by owner, playbook execution, success plan progress and automation runs;
+  - survey results.
+  Every report covers only the accounts the person can open, and leaves out amounts without commercial access.
+- **Saved views:** save the current filters, open them again, and make one your default for the dashboard or a report. CS leaders and CS Ops can share views. A shared view always shows each person only what their own access allows.
+- **Export** of any report to CSV or Excel, exactly as shown, with formulas neutralised and every export audited.
+- **Production configuration** (`deploy/`), not yet deployed:
+  - a container image;
+  - an AWS CloudFormation stack per regional cell (us-east-1 and eu-west-1): private ECS Fargate web and worker, a load balancer with WAF, one KMS key per cell, Secrets Manager, logs and alarms;
+  - a registry stack and a global uptime stack;
+  - MongoDB Atlas cluster and backup specs for each region.
+- **Data residency:** `CSP_CELL_REGION` makes a deployment one regional cell, which stores and processes only its region's customer data. A daily check alerts on anything out of place.
+- **Monitoring:** `/readyz`, a per-minute operational metrics log line, operational alerts, and CloudWatch alarms for availability, errors, latency, the worker and every queue.
+- **Backup and restore drill** (`scripts/backup_drill.py`) against a real MongoDB, with evidence and the comparison against RPO 1 hour and RTO 2 hours. It has not run yet: MongoDB is not installed on the build machine.
+- **Operations runbook:** release, create a cell, rotate secrets, restore, incident responses and pre-launch drills.
+
+**Changed**
+- **Reports module:** now available to every role with CRM data. It was a placeholder before.
+- **Production start-up:** now refuses to run without `CSP_CELL_REGION`, or when it differs from `AWS_REGION`.
+- **The dashboard** (`/`) is no longer cached by the browser.
+- **Integration health:** sync runs count records that belong to the other cell (`other_region`), and reconcile does not count them as drift.
+- **New dependencies:** `openpyxl` 3.1.5 for Excel export. `cfn-lint` 1.63.0 is a development dependency.
+- **CI** runs cfn-lint, plus a job with a real MongoDB 8.0 server for the `real_mongo` and `performance` tests.
+- **No contract change.** The contract stays at 1.3.0.
+
+**Not verified yet** (see `docs/phase-10/RELEASE_READINESS_REPORT.md`): no AWS deployment, Atlas restore, alarm drill or load test has been run, and neither the local backup drill nor the real-MongoDB tests have run yet.
+
 ## 0.9.0: guide Phase 9, surveys and customer feedback (unreleased)
 
 **New**

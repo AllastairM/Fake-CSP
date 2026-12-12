@@ -128,6 +128,15 @@ Surveys are CSP-owned: no contract change and nothing written to the CRM. Contac
 - **In-app API** (CSP-D-094): `POST /api/inapp/v1/survey`, signed with the app's Ed25519 key over `timestamp + "." + body` in `X-CSP-App`, `X-CSP-Timestamp`, `X-CSP-Signature`. Answers `{"survey": null}` or `{"survey": {"id", "name", "url", "expires_at"}}`; 401 for any authentication failure, 413 over 4 KB, 422 for a malformed body. The `url` is a one-time embed link that only the app's origin may frame.
 - **Public pages:** `GET` and `POST /s/{token}`, `POST /s/{token}/dismiss` (in-app only). No sign-in, no cookie, no referrer, `no-store`.
 
+## Regional cells (guide Phase 10)
+
+With `CSP_CELL_REGION` set, a cell keeps only its region's CRM data (docs/phase-10/DATA_RESIDENCY.md):
+
+- `cache.upsert` returns `other_region` for a record whose account is not in the cell. Sync runs count these, and reconcile reports them without calling them drift.
+- Contacts are stored where they have an account, with links to this cell's accounts only.
+- The receiver verifies an event's signature, then answers `200 {"ignored": "other_region"}` for another region's event without storing it. The CRM should send each event only to its region's cell. Until it does, both cells receive every event and each drops the other's.
+- The contract's sync API has no region filter, so each cell reads all records and discards others in memory (open item).
+
 ## Write-backs (CSP to CRM)
 
 `integration/outbox.py`. A CSP action never calls the CRM inline. It records the intended write in `crm_outbox` with an audit entry (`*_writeback_queued`), and the worker delivers it:
@@ -154,6 +163,10 @@ The CRM also audits each projection (`csm_assignment_projection`, `health_summar
 | `intelligence_events` | 1 minute (customer intelligence after CSP activity, relationship, health or settings changes) |
 | `intelligence_daily` | 1 hour (refreshing intelligence older than 24 hours) |
 | `revenue` | 15 minutes (snapshots, closing periods, CSQL catch-up; sooner after an ARR movement, subscription or account change) |
+| `automation` | 10 seconds (playbook and automation events, steps and retries) |
+| `automation_hourly` | 1 hour (renewal-approaching events, overdue task escalation, survey expiry) |
+| `ops_metrics` | 1 minute (the `ops_metrics` log line for monitoring, guide Phase 10) |
+| `residency` | 24 hours (the regional cell's residency check, guide Phase 10) |
 
 Run it inside the web process with `WORKER_ENABLED=true`, or on its own with `python -m csp.integration.worker loop`. Use `once` to run what is due, or `job <name>` to run one job now.
 

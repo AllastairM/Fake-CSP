@@ -94,6 +94,16 @@ def _automation_hourly(db, crm, worker, now_fn):
             "tasks_escalated": tasks.escalate_overdue(db, cfg["overdue_escalation_days"], now_fn())}
 
 
+def _ops_metrics(db, crm, worker, now_fn):
+    from . import monitoring
+    return monitoring.log_metrics(db, now_fn())
+
+
+def _residency(db, crm, worker, now_fn):
+    from .. import residency
+    return residency.run_check(db, now_fn())
+
+
 def _health_daily(db, crm, worker, now_fn):
     from ..services import health
     return health.run_daily(db, crm, now_fn)
@@ -114,6 +124,8 @@ JOBS: dict[str, tuple[timedelta, Callable, str]] = {
     "automation": (timedelta(seconds=10), _automation, "Playbooks and automations: events, steps and retries"),
     "automation_hourly": (timedelta(hours=1), _automation_hourly,
                           "Renewal-approaching events, overdue task escalation and survey expiry"),
+    "ops_metrics": (timedelta(minutes=1), _ops_metrics, "Operational metrics for monitoring and alarms"),
+    "residency": (timedelta(hours=24), _residency, "Data residency check of this regional cell"),
 }
 LEASE = timedelta(minutes=30)
 
@@ -191,9 +203,11 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     settings = load_settings()
     log.configure(settings.log_level)
+    from .. import residency
     from ..services import intelligence, survey_mail
     intelligence.configure(settings.ai_provider)
     survey_mail.configure(settings)
+    residency.configure(settings)
     db = connect(settings.mongodb_uri, settings.db_name)
     ensure_schema(db, real=not settings.uses_mock_db)
     crm = make_client(settings)

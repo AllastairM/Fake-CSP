@@ -20,7 +20,9 @@ from ..services import Invalid
 from .deps import CSRFError, LoginRequired, csrf_token, flash, form_data, maybe_user, render, safe_back, safe_next
 
 NO_STORE_PREFIXES = ("/accounts", "/assignments", "/products", "/health", "/intelligence", "/revenue", "/playbooks", "/automation",
-                     "/surveys", "/reports", "/admin", "/audit", "/api", "/integration", "/s/", "/demo")
+                     "/surveys", "/reports", "/admin", "/audit", "/api", "/integration", "/s/", "/demo", "/views",
+                     "/tasks", "/success-plans")
+NO_STORE_PATHS = ("/", "/readyz")  # the dashboard shows portfolio data (guide Phase 10)
 TOKEN_PATHS = ("/s/",)  # survey links: the token in the path is a secret and never logged
 logger = log.get_logger("web")
 
@@ -34,7 +36,7 @@ class BadRequest(Exception):
 def create_app(settings: Settings | None = None, crm: CrmClient | None = None) -> FastAPI:
     settings = settings or load_settings()
     log.configure(settings.log_level)
-    app = FastAPI(title="Fake-CSP", version="0.9.0", docs_url="/api/docs", redoc_url=None,
+    app = FastAPI(title="Fake-CSP", version="0.10.0", docs_url="/api/docs", redoc_url=None,
                   openapi_url="/api/openapi.json")
     app.state.settings = settings
     app.state.crm = crm or make_client(settings)
@@ -42,6 +44,8 @@ def create_app(settings: Settings | None = None, crm: CrmClient | None = None) -
     intelligence.configure(settings.ai_provider)
     from ..services import survey_mail
     survey_mail.configure(settings)
+    from .. import residency
+    residency.configure(settings)
     app.add_middleware(SessionMiddleware, secret_key=settings.secret_key, session_cookie="csp_session",
                        max_age=12 * 3600, same_site="lax", https_only=settings.is_production)
     app.mount("/static", StaticFiles(directory=str(Path(__file__).parent / "static")), name="static")
@@ -79,7 +83,7 @@ def create_app(settings: Settings | None = None, crm: CrmClient | None = None) -
             response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
         else:
             response.headers.setdefault("X-Robots-Tag", "noindex, nofollow")  # keep demos out of search engines
-        if request.url.path.startswith(NO_STORE_PREFIXES):
+        if request.url.path.startswith(NO_STORE_PREFIXES) or request.url.path in NO_STORE_PATHS:
             response.headers.setdefault("Cache-Control", "no-store")
         return response
 
@@ -246,6 +250,16 @@ def create_app(settings: Settings | None = None, crm: CrmClient | None = None) -
                 "crm": {"ok": crm.get("ok", False), "mode": crm.get("mode")}}
         return JSONResponse(body, status_code=200 if db_ok else 503)
 
+    @app.get("/readyz")
+    async def readyz():
+        """Readiness for the load balancer and uptime checks (guide Phase 10): database, worker jobs, stuck
+        queues and the residency check. Check names and pass or fail only."""
+        from ..integration import monitoring
+        result = monitoring.readiness(get_db(), utcnow(), worker_expected=settings.worker_expected)
+        body = {"status": "ready" if result["ok"] else "not_ready", "version": app.version,
+                "cell": settings.cell_region, "checks": [{"name": c["name"], "ok": c["ok"]} for c in result["checks"]]}
+        return JSONResponse(body, status_code=200 if result["ok"] else 503)
+
     from . import (
         api,
         automation_routes,
@@ -254,6 +268,7 @@ def create_app(settings: Settings | None = None, crm: CrmClient | None = None) -
         integration_routes,
         intelligence_routes,
         playbook_routes,
+        report_routes,
         revenue_routes,
         routes,
         survey_public,
@@ -266,6 +281,7 @@ def create_app(settings: Settings | None = None, crm: CrmClient | None = None) -
     app.include_router(playbook_routes.router)
     app.include_router(automation_routes.router)
     app.include_router(survey_routes.router)
+    app.include_router(report_routes.router)
     app.include_router(survey_public.router)
     app.include_router(routes.router)
     app.include_router(api.router)
