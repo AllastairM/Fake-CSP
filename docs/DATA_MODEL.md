@@ -134,6 +134,19 @@ Rules: [phase-9/SURVEY_RULES.md](phase-9/SURVEY_RULES.md).
 
 `meta` holds `survey_settings` (quiet period, account link cap) and, with the fake CRM only, `survey_inapp_demo` (the sample app's development key). `intelligence_settings.sources` gained `surveys` (default false).
 
+## Collections built in guide Phase 10 (reporting and production readiness)
+
+Rules: [phase-10/REPORTING_RULES.md](phase-10/REPORTING_RULES.md).
+
+| Collection | Holds | Key fields | Indexes |
+|---|---|---|---|
+| `saved_views` | Saved report and dashboard filters | `_id` (`svw_*`), `owner_id`, `owner_name`, `target` (`dashboard` or a report key), `name`, `filters` (validated filter strings only), `shared`, `created_at`, `updated_at` | `(owner_id, target, name)` unique; `(target, shared)` |
+| `user_preferences` | One document per CSP user | `_id` (the `csu_*` id), `default_views.{target}` (a saved view id) | `_id` |
+
+`meta` holds `residency_check`: the last daily residency check (`region`, `ok`, `counts` by collection, up to 50 finding ids, `at`). `jobs` gained `ops_metrics` (every minute) and `residency` (daily). Sync runs count records of another cell as `other_region`, and reconcile results include `other_region`.
+
+**Data region.** Every account-scoped CSP collection carries the account's `data_region`, except `csm_assignments` and `intelligence_current`, which are keyed by account id (the residency check reads the key). In a regional cell (`CSP_CELL_REGION`), the CRM cache holds only that region's accounts and their records, and contacts keep only their links to those accounts (docs/phase-10/DATA_RESIDENCY.md).
+
 ## Identity
 
 - CSP user ids are `csu_*`. CRM user ids are `usr_*`. `crm_user_id` is set only by `csp.identity` at sign-in, from the verified email; it is never typed in.

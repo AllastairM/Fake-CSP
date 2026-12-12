@@ -1,0 +1,26 @@
+{
+  "_comment": "Fake-CSP eu-west-1 cell cluster (guide Phase 10; P1-AD-17/19). Atlas Admin API v2 cluster body. One cluster per region, never replicated to the other region.",
+  "name": "fake-csp-eu-west-1",
+  "clusterType": "REPLICASET",
+  "mongoDBMajorVersion": "8.0",
+  "backupEnabled": true,
+  "pitEnabled": true,
+  "encryptionAtRestProvider": "AWS",
+  "terminationProtectionEnabled": true,
+  "tags": [{"key": "app", "value": "fake-csp"}, {"key": "data-region", "value": "eu-west-1"}],
+  "replicationSpecs": [
+    {
+      "zoneName": "eu-west-1",
+      "regionConfigs": [
+        {
+          "providerName": "AWS",
+          "regionName": "EU_WEST_1",
+          "priority": 7,
+          "electableSpecs": {"instanceSize": "M30", "nodeCount": 3},
+          "autoScaling": {"compute": {"enabled": true, "scaleDownEnabled": true, "minInstanceSize": "M30", "maxInstanceSize": "M50"},
+                          "diskGB": {"enabled": true}}
+        }
+      ]
+    }
+  ]
+}

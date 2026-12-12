@@ -1,0 +1,11 @@
+[
+  {"ParameterKey": "CellRegion", "ParameterValue": "us-east-1"},
+  {"ParameterKey": "EnvironmentName", "ParameterValue": "production"},
+  {"ParameterKey": "ImageUri", "ParameterValue": "REPLACE_ACCOUNT_ID.dkr.ecr.us-east-1.amazonaws.com/fake-csp-us-east-1:REPLACE_RELEASE_TAG"},
+  {"ParameterKey": "CertificateArn", "ParameterValue": "REPLACE_ACM_CERTIFICATE_ARN_IN_us-east-1"},
+  {"ParameterKey": "PublicUrl", "ParameterValue": "https://REPLACE_CELL_HOST"},
+  {"ParameterKey": "CrmBaseUrl", "ParameterValue": "https://REPLACE_CRM_HOST/api/v1"},
+  {"ParameterKey": "GoogleClientId", "ParameterValue": "REPLACE_GOOGLE_CLIENT_ID"},
+  {"ParameterKey": "AlarmEmail", "ParameterValue": "REPLACE_ONCALL_LIST_ADDRESS"},
+  {"ParameterKey": "VpcCidr", "ParameterValue": "10.40.0.0/16"}
+]

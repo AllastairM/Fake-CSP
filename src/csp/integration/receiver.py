@@ -27,7 +27,7 @@ from datetime import timedelta
 from pymongo.database import Database
 from pymongo.errors import DuplicateKeyError
 
-from .. import log
+from .. import log, residency
 from ..crm_client.contract import event_problems
 from ..db import new_id, utcnow
 
@@ -79,6 +79,9 @@ def receive(db: Database, settings, headers: Mapping[str, str], body: bytes,
                                         "received_at": received, "expires_at": received + REJECTION_TTL})
         logger.warning("crm_event_rejected", extra={"event_id": event_id[:40], "problems": problems[:3]})
         return 422, {"detail": "Event does not match the schema", "errors": problems}
+    if residency.cell() and payload.get("data_region") and payload["data_region"] != residency.cell():
+        logger.info("crm_event_other_region", extra={"event_id": event_id[:40], "region": payload["data_region"]})
+        return 200, {"ignored": "other_region"}  # guide Phase 10: never stored in this cell
     record = payload["record"]
     doc = {"_id": payload["id"], "type": payload["type"], "record": record, "account_id": record.get("account_id"),
            "data_region": payload.get("data_region"), "occurred_at": payload["occurred_at"],

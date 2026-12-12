@@ -1,0 +1,43 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Fake-CSP container registry for one regional cell (guide Phase 10). Deploy once per region before
+  csp-cell.yaml; the release process pushes the image here. Images never leave their region.
+
+Parameters:
+  CellRegion:
+    Type: String
+    AllowedValues: [us-east-1, eu-west-1]
+    Description: The data region this registry serves. Must equal the region the stack is deployed in.
+
+Rules:
+  DeployInTheCellRegion:
+    Assertions:
+      - Assert: !Equals [!Ref "AWS::Region", !Ref CellRegion]
+        AssertDescription: Deploy this stack in the region named by CellRegion.
+
+Resources:
+  Repository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: !Sub "fake-csp-${CellRegion}"
+      ImageTagMutability: IMMUTABLE
+      ImageScanningConfiguration:
+        ScanOnPush: true
+      EncryptionConfiguration:
+        EncryptionType: KMS
+      LifecyclePolicy:
+        LifecyclePolicyText: |
+          {"rules": [{"rulePriority": 1, "description": "Keep the last 30 images",
+            "selection": {"tagStatus": "any", "countType": "imageCountMoreThan", "countNumber": 30},
+            "action": {"type": "expire"}}]}
+      Tags:
+        - Key: app
+          Value: fake-csp
+        - Key: data-region
+          Value: !Ref CellRegion
+
+Outputs:
+  RepositoryUri:
+    Value: !GetAtt Repository.RepositoryUri
+    Export:
+      Name: !Sub "fake-csp-${CellRegion}-repository-uri"

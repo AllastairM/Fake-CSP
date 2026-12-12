@@ -38,9 +38,12 @@ def test_navigation_shows_only_permitted_modules_and_each_page_renders(client_fo
         assert c.get(path).status_code == 200, path
 
 
-def test_module_page_names_its_phase(client_for):
+def test_every_module_is_built(client_for):
+    """Guide Phase 10 completes the MVP: no module is a placeholder any more."""
+    from csp.services.modules import MODULES
+    assert not [m.key for m in MODULES if m.empty]
     html = client_for("csu_vpcx").get("/reports").text
-    assert "Reports" in html and "Arrives in guide Phase 10" in html
+    assert "Reports" in html and "Arrives in guide Phase" not in html
 
 
 def test_customer_360_tabs_render(client_for):

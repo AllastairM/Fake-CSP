@@ -42,8 +42,8 @@ MODULES: tuple[Module, ...] = (
            "Rules, schedules and the durable job queue.", empty=False),
     Module("surveys", "Surveys", "/surveys", "survey_response", 9,
            "NPS, CSAT and CES surveys, distribution and responses.", empty=False),
-    Module("reports", "Reports", "/reports", "revenue", 10,
-           "Saved reports and exports across the portfolio."),
+    Module("reports", "Reports", "/reports", "crm_data", 10,
+           "Portfolio, health, revenue, engagement and survey reports with saved views and export.", empty=False),
 )
 BY_KEY = {m.key: m for m in MODULES}
 
