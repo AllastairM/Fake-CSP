@@ -17,7 +17,8 @@ jobs:
   test:
     name: Lint, test and audit
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # The full suite takes about 12 minutes; 15 left too little room for a slow runner.
+    timeout-minutes: 25
     env:
       CSP_ENV: test
       AUTH_MODE: dev
