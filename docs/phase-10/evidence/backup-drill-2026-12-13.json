@@ -1,0 +1,72 @@
+{
+  "drill": "backup_and_restore",
+  "at": "2026-12-13T18:09:20+00:00",
+  "result": "passed",
+  "environment": {
+    "mongodb_server": "8.0.23",
+    "host_os": "Windows",
+    "python": "3.14.7",
+    "mongodump": "C:\\Program Files\\MongoDB\\Tools\\100\\bin\\mongodump.exe",
+    "data": "synthetic only"
+  },
+  "volume": {
+    "collections": 82,
+    "documents": 57827,
+    "data_bytes": 18994917,
+    "archive_bytes": 1036165,
+    "synthetic_added": {
+      "crm_accounts": 1950,
+      "crm_subscriptions": 3750,
+      "crm_renewals": 1700,
+      "crm_contracts": 1700,
+      "crm_arr_movements": 1150,
+      "crm_usage": 1300,
+      "csm_assignments": 1950,
+      "health_current": 1300,
+      "health_scores": 23400,
+      "activities": 11700,
+      "tasks": 5850
+    },
+    "build_seconds": 4.6
+  },
+  "timings_seconds": {
+    "backup": 0.34,
+    "restore": 2.9,
+    "verify": 4.08,
+    "recovery_total": 6.98
+  },
+  "verification": {
+    "collections_matching": 82,
+    "mismatched": [],
+    "indexes_restored": true,
+    "pages": {
+      "/": 200,
+      "/reports/portfolio": 200,
+      "/accounts": 200,
+      "/health": 200,
+      "/revenue": 200
+    },
+    "default_view_applied": true,
+    "residency_check_runs": true,
+    "readiness_checks": [
+      "database",
+      "inbox_oldest_minutes",
+      "dead_work_items",
+      "dead_letters",
+      "outbox_failed",
+      "residency"
+    ]
+  },
+  "objectives": {
+    "rto_seconds": 7200,
+    "rto_met_locally": true,
+    "rpo_seconds": 3600,
+    "rpo_in_this_drill_seconds": 1.6,
+    "restore_minutes_projected_by_data_size_gb": {
+      "1": 2.7,
+      "10": 27.3,
+      "50": 136.4
+    },
+    "note": "Measured on a local single-node server with mongodump/mongorestore. Production uses Atlas continuous backup and point-in-time restore in each region; its restore time and RPO are not measured here and remain unverified."
+  }
+}

@@ -39,7 +39,7 @@ All tests run with `python -m pytest` against mongomock, the CSP seed and the fa
 | `tests/test_phase10_security.py` | The release sweep over all 145 routes: no server error, no POST form without a CSRF token and no inline style on any page for nine users, every private page needs sign-in, every form POST needs CSRF and changes nothing without it, security headers on reports and exports, view redirects stay on the site, odd report keys are 404, injected filters are harmless |
 | `tests/test_performance.py` | About 1,000 synthetic accounts: dashboard and every report within budget, page p95, full Excel export. On the mock always, and on a real MongoDB with production budgets when `CSP_TEST_MONGODB_URI` is set |
 | `tests/test_real_mongo.py` | Needs `CSP_TEST_MONGODB_URI` (CI's real-MongoDB job; skipped otherwise). Server version, every index and TTL, validators, unique saved-view names, every report for six roles, saved views, idempotent cache upserts, residency queries, every worker job and readiness, and the web app served from the server |
-| `scripts/backup_drill.py` | Not a test file: the backup and restore drill on a real MongoDB (docs/phase-10/BACKUP_AND_RECOVERY.md), with evidence in `docs/phase-10/evidence/`. Not run yet: needs a local MongoDB |
+| `scripts/backup_drill.py` | Not a test file: the backup and restore drill on a real MongoDB (docs/phase-10/BACKUP_AND_RECOVERY.md), with evidence in `docs/phase-10/evidence/`. Needs a local MongoDB; passed on 2026-12-13 |
 
 ## Not covered yet
 

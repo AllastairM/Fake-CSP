@@ -199,7 +199,8 @@ def write(report: dict, out: Path) -> tuple[Path, Path]:
           f"| RTO 2 h met locally | {'yes' if o['rto_met_locally'] else 'NO'} |",
           f"| Collections matching after restore | {report['verification']['collections_matching']} of {v['collections']} |",
           f"| Indexes restored | {'yes' if report['verification']['indexes_restored'] else 'NO'} |",
-          f"| Pages served from the restored database | {report['verification']['pages']} |",
+          "| Pages served from the restored database | "
+          + ", ".join(f"`{p}` {s}" for p, s in report["verification"]["pages"].items()) + " |",
           f"| Default saved view still applied | {'yes' if report['verification']['default_view_applied'] else 'NO'} |",
           "", f"Projected restore minutes at 1 / 10 / 50 GB at this throughput: "
           f"{' / '.join(str(x) for x in o['restore_minutes_projected_by_data_size_gb'].values())}.", "",

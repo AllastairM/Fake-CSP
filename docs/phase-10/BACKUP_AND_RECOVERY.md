@@ -40,9 +40,23 @@ and restore plus verification fit within the RTO.
 
 ## Results
 
-**Not run yet.** MongoDB Server is not installed on the build machine: its installer stopped because drive C:
-was out of space. The Database Tools are installed. When the drill runs, it writes its evidence to `docs/phase-10/evidence/`
-and the release readiness report quotes it.
+**Passed on 2026-12-13** against a local MongoDB 8.0.23 with Database Tools 100.20.1
+([evidence](evidence/backup-drill-2026-12-13.md), [JSON](evidence/backup-drill-2026-12-13.json)).
+
+| Measure | Result |
+|---|---|
+| Volume | 82 collections, 57,827 documents; 19.0 MB of data, a 1.0 MB gzip archive |
+| Backup (mongodump) | 0.34 s |
+| Restore (mongorestore) | 2.9 s |
+| Verification | 4.08 s |
+| Recovery total (restore + verify) | 6.98 s, within the 2-hour RTO |
+| Collections matching after restore | 82 of 82 (counts and content hashes) |
+| Indexes | All restored |
+| Pages from the restored database | `/`, `/reports/portfolio`, `/accounts`, `/health`, `/revenue`: all 200 |
+| Saved default view | Still applied |
+
+An earlier run the same day, while the disk was busy with another copy, also passed (recovery 14.57 s). The
+evidence files keep the later run.
 
 ## Not verified
 
@@ -51,4 +65,7 @@ and the release readiness report quotes it.
   point-in-time restore, so the production RPO and RTO stay unverified until the first quarterly staging
   restore (runbook 4.3) is timed and recorded.
 * **Restore at production volume.** The drill projects restore time by data size from its own throughput.
-  That is an estimate.
+  That is an estimate. At the measured rate it projects 2.7 minutes for 1 GB, 27 minutes for 10 GB and
+  136 minutes for 50 GB, so a mongorestore of a cell larger than about 44 GB would miss the 2-hour RTO. Production
+  restores from Atlas snapshots rather than mongorestore, which is why the staging restore must be timed at
+  realistic volume.

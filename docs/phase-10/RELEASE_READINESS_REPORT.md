@@ -1,7 +1,7 @@
 # Release readiness report: guide Phase 10, reporting and production readiness
 
 Format: implementation guide section 5, followed by the readiness verdict that the Phase 10 gate asks for.
-Date: 2026-12-12.
+Date: 2026-12-12; the backup drill and the local real-MongoDB run were added on 2026-12-13.
 
 | Repository | Branch | From |
 |---|---|---|
@@ -22,7 +22,7 @@ Decisions taken with you before building:
 - **Infrastructure as code:** CloudFormation, checked with cfn-lint. This decides OI-07 (CSP-D-103).
 - **AWS:** build the configuration offline and report it as unverified.
 - **Export:** CSV and Excel (.xlsx), using openpyxl (CSP-D-102).
-- **Local MongoDB:** install it for the backup drill and the real-server tests. *The Database Tools installed, but the MongoDB Server installer failed: drive C: is full (section 11).*
+- **Local MongoDB:** install it for the backup drill and the real-server tests. *Installed on 2026-12-13 (MongoDB 8.0.23, the version CI uses) once space was freed on drive C:. The first attempt had failed for lack of disk space.*
 
 ## 1. Phase and status
 
@@ -38,8 +38,8 @@ Guide Phase 10, reporting and production readiness. **Built, and awaiting review
 | End-to-end integration, security and performance tests | `test_end_to_end.py` (4 flows); `test_phase10_security.py` (a sweep over all 145 routes for nine roles); `test_performance.py` (about 1,000 synthetic accounts); `test_real_mongo.py` (10 tests against a real server; CI job `real-mongo`) |
 | AWS deployment configuration | `deploy/cloudformation/`: the registry, a cell per region and the uptime stack, with parameter files for us-east-1 and eu-west-1. `deploy/atlas/`: the cluster and backup policy per region. `Dockerfile`. cfn-lint runs in CI |
 | US and Ireland data-residency validation | `src/csp/residency.py`. A cell stores only its own region's CRM records and drops other regions' events before storage. A daily check scans every account-scoped collection, and a failure fails readiness and raises an alert. Production refuses to start without a cell (DATA_RESIDENCY.md) |
-| Backup and restore tests | `scripts/backup_drill.py`: dump, drop and restore, then compare counts, content hashes and indexes, then run the app on the restored data. The drill exists and the plan is set (BACKUP_AND_RECOVERY.md). **It has not run**, because MongoDB is not installed yet (section 8) |
-| Recovery objective validation | RPO 1 hour and RTO 2 hours are defined (CSP-D-105), along with how Atlas meets them and the runbook restore procedure. Validation is pending: the local drill has not run, and an Atlas restore needs staging (section 12, part B) |
+| Backup and restore tests | `scripts/backup_drill.py`: dump, drop and restore, then compare counts, content hashes and indexes, then run the app on the restored data. **The drill passed on 2026-12-13** against a local MongoDB 8.0.23: 82 of 82 collections and every index matched, and the app served five pages from the restored data (section 8; BACKUP_AND_RECOVERY.md) |
+| Recovery objective validation | RPO 1 hour and RTO 2 hours are defined (CSP-D-105), along with how Atlas meets them and the runbook restore procedure. The local drill met the RTO (6.98 s to restore and verify about 2,000 synthetic accounts). Production validation is still pending: an Atlas restore needs staging (section 12, part B) |
 | Monitoring and alerting | `/readyz` checks the database, worker jobs, queue limits and residency. The worker logs an `ops_metrics` line every minute, and alerts are raised once per kind. CloudWatch has 7 metric filters and 11 alarms per cell, plus Route 53 uptime checks (MONITORING.md) |
 | Release documentation | `RELEASE_NOTES.md` 0.10.0 and README. `docs/phase-10/`: REPORTING_RULES, DATA_RESIDENCY, MONITORING, BACKUP_AND_RECOVERY, PERFORMANCE, RUNBOOK and this report. Also DECISIONS CSP-D-100 to 107, and updates to DATA_MODEL, SECURITY, INTEGRATION and TEST_PLAN |
 
@@ -111,8 +111,8 @@ There is no CRM API, contract or webhook change.
 | Package build | `python -m build` check |
 | CloudFormation | `cfn-lint deploy/cloudformation/*.yaml` (also run inside `test_deploy_templates.py`) |
 | Performance on the mock | `pytest -m performance` (25× the synthetic data, about 1,000 accounts) |
-| Real MongoDB | `CSP_TEST_MONGODB_URI=… pytest -m "real_mongo or performance"`: not run locally (no server). **Run in CI job `real-mongo`** on PR #19, against a MongoDB 8.0 service |
-| Backup drill | `python scripts/backup_drill.py`: **not run** (no server) |
+| Real MongoDB | `CSP_TEST_MONGODB_URI=… pytest -m "real_mongo or performance"`: run in CI job `real-mongo` on PR #19 against a MongoDB 8.0 service, and locally against MongoDB 8.0.23 on 2026-12-13 |
+| Backup drill | `python scripts/backup_drill.py --uri mongodb://localhost:27017 --factor 50` against a local MongoDB 8.0.23 |
 | Residency demonstration | Both cells were built from the fake CRM and checked, and the unsplit development database was checked against eu-west-1 |
 | Browser review | Fake mode, as the CS leader and then as a CSM: the dashboard, the Revenue page against the dashboard, a grouped report, saving a shared default view, and that view seen with the CSM's own access |
 
@@ -130,7 +130,8 @@ There is no CRM API, contract or webhook change.
 | Browser console on the pages reviewed | No errors (including CSP violations) |
 | Real MongoDB tests (CI job `real-mongo`, MongoDB 8.0, commit 70a8713) | **16 passed, 1 skipped, 0 failed.** That covers the server version and indexes, TTL indexes, validators, unique saved-view names, every report for six roles, saved views and defaults, cache upserts, the residency check queries, worker jobs and readiness, the web app served from the server, and the performance budgets on a real server. The CI log gives only the summary and does not name the skipped test (locally the selection is 16 tests) |
 | PR #19 CI, lint, test and audit job | 661 passed, 14 skipped (the Fake-CRM live tests need the sibling checkout, which CI does not have); ruff, cfn-lint, pip-audit and the build check passed |
-| Backup drill | **Not run.** No local server (section 11, item 1) |
+| Real MongoDB tests, locally (MongoDB 8.0.23, 2026-12-13) | **16 passed, 0 skipped, 0 failed** |
+| Backup drill (2026-12-13) | **Passed.** 82 collections and 57,827 documents (19.0 MB): backup 0.34 s, restore 2.9 s, verification 4.08 s, recovery total 6.98 s against the 2-hour RTO. All collections and indexes matched, the five pages answered 200 and the default view applied. Evidence: `docs/phase-10/evidence/backup-drill-2026-12-13.md` |
 | `docker build` | **Not run.** Docker is not installed (section 11, item 7) |
 
 **Defects found and fixed during Phase 10 testing:**
@@ -184,7 +185,7 @@ There is no CRM API, contract or webhook change.
 
 | # | Item | Needed before go-live | Owner |
 |---|---|---|---|
-| 1 | **MongoDB Server is not installed locally.** The installer stopped with "Out of disk space": it needs about 2.4 GB, and drive C: had 250 MB free. The Database Tools (mongodump, mongorestore) did install. The backup drill cannot run until a server is available | Free about 3 GB on C:, install MongoDB Server, then run `scripts/backup_drill.py`; evidence goes to `docs/phase-10/evidence/`. The real-MongoDB tests already pass in CI | You |
+| 1 | ~~MongoDB Server is not installed locally~~ **Closed:** MongoDB 8.0.23 installed on 2026-12-13; the backup drill passed and the real-MongoDB tests pass locally (16 passed) | None | Done |
 | 2 | **AWS is not deployed.** The templates pass cfn-lint, but nothing has been created | An AWS staging account; deploy the registry and both cells; run runbook section 6 | You / platform |
 | 3 | **Atlas is not provisioned**: no PrivateLink, customer-managed key or backups yet | An Atlas project per region, built from `deploy/atlas` | You / platform |
 | 4 | **Production RPO and RTO are not measured** | The first staging point-in-time restore, timed and recorded (runbook 4.3) | Ops |
@@ -195,6 +196,7 @@ There is no CRM API, contract or webhook change.
 | 9 | **Cross-region aggregates** are not designed | Decide whether leaders need a combined US and EU view | You |
 | 10 | **CRM sync region filter** (section 10) | Optional; contract and CRM change | You |
 | 11 | ~~Real MongoDB in CI has never run~~ **Closed:** the `real-mongo` job passed on PR #19 (16 passed, 1 skipped) | None | Done |
+| 12 | **mongorestore time grows with data size.** At the drill's rate, restore is projected at 27 minutes for 10 GB and 136 minutes for 50 GB, so a dump-based restore of a cell over about 44 GB would miss the RTO | Production restores from Atlas snapshots; time the staging restore (item 4) at realistic volume | Ops |
 
 ## 12. Acceptance criteria status
 
@@ -229,7 +231,7 @@ There is no CRM API, contract or webhook change.
 | API and UI permissions enforced | Met | `test_permission_matrix`, `test_every_private_page_needs_sign_in`, `test_every_form_post_needs_a_csrf_token`, `test_a_csm_sees_only_their_book_and_an_executive_sees_all`, `test_a_shared_view_runs_with_the_viewers_access_not_the_authors` |
 | Restricted fields protected | Met | `test_support_gets_no_commercial_columns_and_is_told_why`, `test_export_leaves_out_commercial_columns_without_the_grant`, `test_audit_redacts_restricted_values`, `test_contacts_and_raw_commercial_values_never_reach_the_ai` |
 | Integration events and important actions auditable | Met | `test_denials_are_audited`, `test_csv_export_matches_the_screen_and_is_audited`, `test_saving_a_view_keeps_only_valid_filters_and_audits`, `test_valid_event_is_stored_once` |
-| **Backups, recovery and regional controls tested before production** | **Partly met.** Regional controls are tested in the application. **Backups and recovery are not tested** | `test_residency.py` (11 tests); the backup drill is written but has not run; no Atlas restore yet |
+| **Backups, recovery and regional controls tested before production** | **Partly met.** Regional controls are tested in the application, and backup and restore pass the local drill. **Production backup and recovery are not tested** | `test_residency.py` (11 tests); backup drill passed 2026-12-13 (`docs/phase-10/evidence/`); no Atlas restore yet |
 
 ### B. Phase 10 production gate: "verified rather than assumed"
 
@@ -237,9 +239,9 @@ There is no CRM API, contract or webhook change.
 |---|---|---|
 | Production security | **Partly verified.** Application controls pass the release sweep, pip-audit and the templates' security tests. The deployed WAF, TLS, KMS and IAM have not been seen working | Staging deploy; runbook section 6 |
 | Regional architecture | **Partly verified.** Cell enforcement and the check are tested locally, and the templates are single-region. No AWS cells exist | Deploy both cells; run the residency check in each |
-| Backup | **Not verified.** The drill and the Atlas policy are written; the drill has not run and no Atlas backup exists | Run the drill locally (needs MongoDB); first Atlas snapshot |
+| Backup | **Partly verified.** The local drill passed: a mongodump backup restores every collection and index, and the app runs on it. The Atlas policy is written, but no Atlas backup exists | First Atlas snapshot and staging restore |
 | Recovery (RPO 1 h, RTO 2 h) | **Not verified** | Timed staging point-in-time restore (runbook 4.3) |
 | Monitoring | **Partly verified.** `/readyz`, the metrics line and alerts are tested. Alarms are linted, not fired | Force alarms in staging |
 | Deployment | **Not verified.** cfn-lint passes; nothing deployed; the image is not built | Staging deploy from CI |
 
-**Phase 10 status: built and awaiting review. Not complete. Not ready for production.** Section 11 is the remaining work. Item 11 is closed by the PR's CI run. Item 1 can be closed on this branch once MongoDB is installed; items 2 to 6 need AWS and Atlas staging access, which this project does not have yet.
+**Phase 10 status: built and awaiting review. Not complete. Not ready for production.** Section 11 is the remaining work. Item 11 is closed by the PR's CI run, and item 1 by the local drill. Items 2 to 6 and 12 need AWS and Atlas staging access, which this project does not have yet.
