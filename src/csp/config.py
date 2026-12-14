@@ -30,6 +30,8 @@ CRM_MODES = {"fake", "http"}
 AI_PROVIDERS = ("local", "off")
 EMAIL_SENDERS = ("outbox", "smtp")
 CELL_REGIONS = ("us-east-1", "eu-west-1")  # guide Phase 10: one regional cell per CRM data region (P1-AD-17)
+# CSP-D-109: AWS regions that may host a staging rehearsal of a cell whose own region is not available.
+REHEARSAL_HOST_REGIONS = ("us-east-2",)
 
 
 @dataclass(frozen=True)
@@ -70,6 +72,8 @@ class Settings:
     # guide Phase 10: the regional cell this deployment serves; empty in development (residency recorded only)
     cell_region: str | None = None
     aws_region: str | None = None  # set by ECS; must equal cell_region
+    # CSP-D-109: staging rehearsal only, synthetic data only. The AWS region hosting the cell instead of cell_region.
+    rehearsal_host_region: str | None = None
     worker_expected: bool = True  # /readyz checks the worker's jobs (False for a web-only demo)
 
     @property
@@ -123,6 +127,7 @@ def load_settings() -> Settings:
         email_provider_approved=os.environ.get("EMAIL_PROVIDER_APPROVED", "false").lower() == "true",
         cell_region=os.environ.get("CSP_CELL_REGION") or None,
         aws_region=os.environ.get("AWS_REGION") or None,
+        rehearsal_host_region=os.environ.get("CSP_REHEARSAL_HOST_REGION") or None,
         worker_expected=os.environ.get("CSP_WORKER_EXPECTED", "true").lower() == "true",
     )
     validate(settings, secret_provided=bool(secret))
@@ -166,7 +171,16 @@ def validate(s: Settings, secret_provided: bool = True) -> None:
         raise ConfigError("LOG_LEVEL must be DEBUG, INFO, WARNING or ERROR")
     if s.cell_region and s.cell_region not in CELL_REGIONS:
         raise ConfigError(f"CSP_CELL_REGION must be one of {', '.join(CELL_REGIONS)}")
-    if s.cell_region and s.aws_region and s.aws_region != s.cell_region:
+    if s.rehearsal_host_region:
+        if s.is_production:
+            raise ConfigError("CSP_REHEARSAL_HOST_REGION is for staging rehearsals with synthetic data; "
+                              "production runs only in its own cell region")
+        if s.rehearsal_host_region not in REHEARSAL_HOST_REGIONS:
+            raise ConfigError(f"CSP_REHEARSAL_HOST_REGION must be one of {', '.join(REHEARSAL_HOST_REGIONS)}")
+        if not s.cell_region:
+            raise ConfigError("CSP_REHEARSAL_HOST_REGION needs CSP_CELL_REGION: it names the cell being rehearsed")
+    host_region = s.rehearsal_host_region or s.cell_region
+    if s.cell_region and s.aws_region and s.aws_region != host_region:
         raise ConfigError(f"This deployment runs in {s.aws_region} but CSP_CELL_REGION is {s.cell_region}: "
                           "customer data must be stored and processed in its own region")
     if s.is_production:
