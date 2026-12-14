@@ -23,19 +23,23 @@ The design preserves V1's CRM boundary, access-grant model, regional controls, a
 |---|---|---|
 | V2-AD-001 | Fake CSP V2 is multi-tenant SaaS | Approved |
 | V2-AD-002 | Each tenant has a separate MongoDB database | Approved |
-| V2-AD-003 | Shared application layer | Accepted interpretation of multi-tenant SaaS; deployment details to be reviewed |
+| V2-AD-003 | Shared application layer | Accepted interpretation of multi-tenant SaaS; deployment settled by CSP-D-111 (one shared deployment per region) |
+| V2-AD-004 | A tenant may have one CSP database per region where residency requires it (tenant-region database topology) | Approved |
+| V2-AD-005 | Each CSP tenant connects to its own separate CRM deployment through an adapter; Fake CRM remains single-company | Approved |
 
 ### Proposed technical decisions — require review
 
+Renumbered from V2-AD-006 in V2 Phase 0 so they no longer reuse the ids of the approved V2-AD-004 and V2-AD-005 (§21).
+
 | ID | Proposal | Rationale |
 |---|---|---|
-| V2-AD-004 | Separate control-plane database for tenant registry, membership and routing metadata | Central routing without mixing tenant business data |
-| V2-AD-005 | Standard tenant databases may share a regional MongoDB cluster | Database isolation without multiplying cluster cost |
-| V2-AD-006 | Server-side TenantContext and database provider perform tenant routing | Prevents arbitrary tenant/database selection |
-| V2-AD-007 | Tenant receives a home region; region changes require controlled migration | Makes residency explicit and auditable |
-| V2-AD-008 | Every request and job requires explicit tenant context | Missing context fails closed |
-| V2-AD-009 | Tenant configuration is stored in that tenant's database | Prevents cross-tenant configuration bleed |
-| V2-AD-010 | Platform support access is separate from tenant membership and uses time-bound grants | Prevents implicit support access |
+| V2-AD-006 | Separate control-plane database for tenant registry, membership and routing metadata | Central routing without mixing tenant business data |
+| V2-AD-007 | Standard tenant databases may share a regional MongoDB cluster | Database isolation without multiplying cluster cost |
+| V2-AD-008 | Server-side TenantContext and database provider perform tenant routing | Prevents arbitrary tenant/database selection |
+| V2-AD-009 | Tenant receives a home region; region changes require controlled migration | Makes residency explicit and auditable |
+| V2-AD-010 | Every request and job requires explicit tenant context | Missing context fails closed |
+| V2-AD-011 | Tenant configuration is stored in that tenant's database | Prevents cross-tenant configuration bleed |
+| V2-AD-012 | Platform support access is separate from tenant membership and uses time-bound grants | Prevents implicit support access |
 
 ## 3. System context
 
@@ -565,15 +569,15 @@ Refactor the existing database module behind a tenant-aware provider rather than
 
 ## 20. Open architecture decisions
 
-1. Regional routing contract: authoritative source for account region, handling of missing/changed region, and the narrowly permitted cross-region aggregate data.
-2. Control-plane deployment: one global control plane or regional control-plane instances with minimal global directory.
-4. MongoDB topology: shared regional Atlas clusters with separate tenant databases (proposed default) or dedicated clusters for selected tenants.
-5. Global identity provider and user directory; tenant-specific CRM identity mappings are required.
-6. Direct publish by tenant administrators or two-person approval for selected configuration types.
-7. Tenant backup/restore objectives: RPO, RTO, retention and restore cadence.
-8. Support access: approval workflow, grant duration, permitted operations and tenant notification.
-9. V1 migration and cutover: first-tenant identity and legacy database retention window.
-10. External AI processing: approved providers, data classifications, regional processing and retention.
+1. Regional routing contract: authoritative source for account region, handling of missing/changed region, and the narrowly permitted cross-region aggregate data. **Partly settled:** the CRM account's `data_region` is the routing key and a missing region fails closed (CSP-D-112). The permitted cross-region aggregates remain open (V2 Phase 0 D-11).
+2. Control-plane deployment: one global control plane or regional control-plane instances with minimal global directory. **Settled:** one global control plane with minimal identity, membership and routing metadata, and one shared application deployment per region (CSP-D-111).
+3. MongoDB topology: shared regional Atlas clusters with separate tenant databases (proposed default) or dedicated clusters for selected tenants.
+4. Global identity provider and user directory; tenant-specific CRM identity mappings are required.
+5. Direct publish by tenant administrators or two-person approval for selected configuration types.
+6. Tenant backup/restore objectives: RPO, RTO, retention and restore cadence.
+7. Support access: approval workflow, grant duration, permitted operations and tenant notification.
+8. V1 migration and cutover: first-tenant identity and legacy database retention window. **Partly settled:** V1 user ids are kept as tenant user ids and V1 `is_admin` becomes tenant administrator (CSP-D-114). The legacy database retention window remains open.
+9. External AI processing: approved providers, data classifications, regional processing and retention.
 
 ## 21. Decision log
 
@@ -584,7 +588,12 @@ Refactor the existing database module behind a tenant-aware provider rather than
 | V2-AD-003 | Shared application layer | Accepted interpretation; deployment details to be reviewed |
 | V2-AD-004 | Tenant may have one CSP database per region where residency requires it (tenant-region database topology) | Approved by product owner |
 | V2-AD-005 | Each CSP tenant connects to its own separate CRM deployment through an adapter; Fake CRM remains single-company | Approved by product owner |
-| V2-AD-006 onward | Technical implementation proposals in this document | Proposed; review required before implementation |
+| V2-AD-006 onward | Technical implementation proposals in §2 | Proposed; review required before implementation |
+| CSP-D-111 | One shared application deployment per region; global control plane with routing metadata only (V2 Phase 0 D-01) | Approved by product owner 2026-12-14 |
+| CSP-D-112 | CRM account `data_region` is the routing key; missing region fails closed (D-02) | Approved by product owner 2026-12-14 |
+| CSP-D-113 | Home region holds tenant-wide data; published configuration copied to each regional database (D-03) | Approved by product owner 2026-12-14 |
+| CSP-D-114 | V1 users become tenant members with their ids kept; `is_admin` becomes tenant administrator (D-04) | Approved by product owner 2026-12-14 |
+| CSP-D-115 | In-repo schema migration runner with a `schema_migrations` record per tenant database (D-05) | Approved by product owner 2026-12-14 |
 
 ## 22. References
 

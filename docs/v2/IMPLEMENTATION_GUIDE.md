@@ -1,0 +1,163 @@
+# Fake CSP V2 – Implementation Guide
+
+| Field | Value |
+|---|---|
+| Version | 2.0 |
+| Status | Development handoff, written at the end of V2 Phase 0 |
+| Date | 2026-12-14 |
+| Product requirements | [V2 PRD](PRD.md) |
+| Architecture | [V2 technical architecture](TECHNICAL_ARCHITECTURE.md) |
+| V1 guide | [../CLAUDE_CODE_IMPLEMENTATION_GUIDE.md](../CLAUDE_CODE_IMPLEMENTATION_GUIDE.md) (V1 phases 0 to 10, closed under CSP-D-110) |
+
+## 1. Purpose
+
+This guide sets the order, rules and acceptance gates for building Fake CSP V2. The V2 PRD says what V2 must do; the
+architecture says how it is shaped; this guide says how the work proceeds. It replaces the V1 guide for V2 work. The
+V1 guide stays as the record of how V1 was built and of the V1 rules that still apply (§3).
+
+## 2. Inputs
+
+Treat these as authoritative, in this order when they disagree:
+
+1. Decisions accepted by the project owner in `docs/DECISIONS.md` (V2 ones start at CSP-D-111) and the approved
+   decisions in architecture §21.
+2. [V2 PRD](PRD.md) and [V2 architecture](TECHNICAL_ARCHITECTURE.md).
+3. V2 Phase 0 outputs in [phase-0/](phase-0/): the [V1 baseline audit](phase-0/V1_BASELINE_AUDIT.md), the
+   [collection inventory](phase-0/V1_COLLECTION_INVENTORY.md), the [migration plan](phase-0/V1_TO_V2_MIGRATION_PLAN.md)
+   and the [design freeze review](phase-0/DESIGN_FREEZE_REVIEW.md).
+4. V1 documents (`docs/PRD.md`, `docs/phase-1/`, `docs/phase-10/`) for the behaviour V2 must preserve (PRD §5.7).
+
+## 3. Rules
+
+V1 guide §2 (technical direction) and §3 (non-negotiable rules) still apply in full: same stack, CRM only through
+approved APIs, synthetic data only, permissions enforced in backend services, configuration over hard-coding, durable
+background work, audit history, feature branches and pull requests, no commit or push without the owner's
+instruction. V2 adds:
+
+1. **Tenant context is mandatory.** Every request, job, webhook, export and cache key carries a server-validated
+   tenant (and, for account data, region). Missing or invalid context fails closed (architecture §6, §7).
+2. **No new global database access.** New code never calls `get_db()` or reads a module-level database or CRM client.
+   Services receive the tenant-region database and CRM connection they work on.
+3. **A tenant is never taken from the client.** A URL, form, header, cookie or payload may hint at a tenant; the
+   server re-validates it against the authenticated membership and the control plane.
+4. **The control plane holds no business data**: identity, membership, routing, secret references, lifecycle and
+   platform audit only (architecture §5.3).
+5. **Account data stays in its region.** Writes to per-account collections go to the database of the account's
+   `data_region` (CSP-D-112). Cross-region figures are aggregates only, and only those approved.
+6. **Configuration has a lifecycle.** Draft, validate, test, publish, immutable version, rollback; no user-authored
+   code, SQL or executable expressions (PRD §5.2).
+7. **V1 behaviour is preserved** unless a change and its migration are approved. The V1 suite stays green at every
+   phase gate.
+8. **Fake-CRM stays single-company.** CRM changes are separate Fake-CRM pull requests, and the contract changes only
+   by pull request with the CRM side stated (V2 PRD §7).
+9. **Production readiness is never assumed.** V1's deferred items (CSP-D-110) stay unverified until shown working;
+   regional evidence that the available AWS project cannot produce (it is us-east-2 only) is reported as unverified.
+
+## 4. Execution protocol
+
+As V1 guide §4: read the applicable requirements, inspect the code and contracts, write a short plan, implement only
+the current phase, run focused and full tests, run ruff and pip-audit, update documentation, report, and **stop at
+the phase gate for approval**. Do not begin the next phase automatically.
+
+## 5. Phases
+
+### Phase 0 – V1 baseline audit and V2 design freeze
+
+**Status: complete** (report: [phase-0/PHASE_0_REPORT.md](phase-0/PHASE_0_REPORT.md)). D-01 to D-05 accepted as
+CSP-D-111 to CSP-D-115. Do not repeat Phase 0; use its outputs as inputs.
+
+### Phase 1 – Tenant control plane and database-per-tenant foundation
+
+Work:
+- Control-plane store: `tenants`, `platform_users`, `tenant_memberships`, `platform_audit`, provisioning and migration
+  job state (architecture §5.3).
+- Tenant database provider and request-scoped tenant context; replace the 130 `get_db()` calls in `web/` (baseline
+  G1). Test fixtures stop setting `csp_db._db`.
+- Schema migration runner and `schema_migrations` per tenant database, step 0 the V1 baseline (CSP-D-115).
+- Per-tenant CRM connections with secret references (G2, G3); per-connection CRM event endpoint (D-12).
+- Session carries the active tenant; tenant switching (architecture §4.3) (G7).
+- Tenant-bound worker jobs (G6); tenant resolution for survey links and the in-app survey API (baseline §4.3).
+- Regional application cell serving the tenant-region databases of its region (CSP-D-111); account-region routing
+  helper (CSP-D-112).
+- Idempotent provisioning (architecture §12) and a development fixture tenant in place of start-up seeding (G9).
+- A second synthetic CRM fixture with overlapping CRM ids, for isolation tests.
+
+Acceptance gate: two tenants run concurrently on one deployment, each with its own database; a user in both tenants
+has different roles in each; tenant switching cannot show the previous tenant's data; id, URL, header and payload
+substitution cannot reach another tenant; jobs, webhooks and retries are tenant-bound; the V1 suite passes in a single
+fixture tenant. **STOP and report.**
+
+### Phase 2 – V1 tenant migration and regression
+
+Work: carry out [the migration plan](phase-0/V1_TO_V2_MIGRATION_PLAN.md) on the synthetic V1 baseline and on
+`scripts/synthetic_volume.py` output; decide D-06, D-07, D-08 and D-10 (design freeze review §3); rehearse rollback.
+
+Acceptance gate: migration is resumable and idempotent; reconciliation (plan §8) passes; V1 survey links, in-app
+apps and CRM idempotency keep working; the V1 regression suite passes against the tenant databases. **STOP and
+report.**
+
+### Phase 3 – Configuration lifecycle foundation
+
+Work: shared draft, validate, test, publish, version, audit and rollback services (architecture §11) for one pilot
+configuration; publish fan-out of immutable versions to each regional database (CSP-D-113); versioned export and
+import packages.
+
+Acceptance gate: the pilot configuration cannot be published while invalid; publishing in one tenant changes no other
+tenant; rollback creates a new activation, not a rewrite; every action is audited. **STOP and report.**
+
+### Phase 4 – Dashboard Builder and metric catalog
+
+Work: canonical metric registry with V1 definitions of ARR, GRR, NRR, churn, contraction and expansion; widget and
+visualisation catalog; personal and shared dashboards; approved cross-region aggregates (D-11).
+
+Acceptance gate: every widget enforces the viewer's access, independent of the dashboard's owner; metrics match the V1
+reports; queries are bounded. **STOP and report.**
+
+### Phase 5 – Customer Intelligence Prompt Studio
+
+Work: prompt versions within platform guardrails, source allowlists, output schemas, test cases and preview; the V1
+local provider stays the fallback until an external provider is approved (OI-06).
+
+Acceptance gate: permissions, approved sources, data classes and regional policy apply to every AI request; prompt
+injection in source content is treated as data; failures are safe and observable. **STOP and report.**
+
+### Phase 6 – Survey Studio
+
+Work: question library, branching and skip logic, branding, distribution triggers, previews, on top of V1's immutable
+survey versions; survey email sender model (D-09).
+
+Acceptance gate: published versions are immutable and every response keeps the version shown; branching graphs are
+validated; anonymous responses cannot be re-identified; distribution is idempotent. **STOP and report.**
+
+### Phase 7 – Health Score Studio
+
+Work: builder over V1 health models, controlled signal catalog, simulation against the active model, segment and
+lifecycle scoping, publish and rollback.
+
+Acceptance gate: simulations are deterministic; historical scores keep their model version; no arbitrary code or
+queries in rules. **STOP and report.**
+
+### Phase 8 – Tenant administration and hardening
+
+Work: tenant lifecycle (suspend, restore, export, deprovision), platform support grants, per-tenant backup and
+restore, monitoring dimensions, security sweep (architecture §15, §19), performance with many small and a few large
+tenants.
+
+Acceptance gate: PRD §11 passes in full, with production security, regional, backup, recovery, monitoring and
+performance evidence verified rather than assumed. Items that need eu-west-1 or an Atlas project are reported as
+unverified unless such an environment is provided. **STOP and produce a release readiness report.**
+
+## 6. Phase completion report
+
+As V1 guide §5 (twelve sections, from phase name and status to acceptance criteria status), plus:
+
+- tenant-isolation tests run and their result;
+- schema migration steps added, and whether they ran in every tenant database;
+- residency implications per region.
+
+Do not mark a phase complete while a required criterion has failed or is unverified.
+
+## 7. Definition of done
+
+As V1 guide §6, plus: tenant context enforced at every entry point the feature adds, cross-tenant tests for it, and a
+schema migration step for any change to stored shapes.
