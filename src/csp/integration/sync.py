@@ -85,7 +85,8 @@ def sync_object(db: Database, crm: CrmClient, obj: str, worker: str = "worker", 
         wm = _parse(cp.get("watermark"))
         since, cursor = (_iso(wm - OVERLAP) if wm else None), None
     run_id = _start_run(db, "sync", obj, now, resumed_from_cursor=resumed, updated_since=since)
-    totals = {"pages": 0, "items": 0, "inserted": 0, "updated": 0, "stale": 0, "deleted": 0, "errors": 0}
+    totals = {"pages": 0, "items": 0, "inserted": 0, "updated": 0, "stale": 0, "deleted": 0, "errors": 0,
+              "other_region": 0}  # guide Phase 10: records a regional cell does not store
     restarted = False
     acting = integration()
     try:
@@ -111,7 +112,7 @@ def sync_object(db: Database, crm: CrmClient, obj: str, worker: str = "worker", 
                                                "at": now_fn(), "expires_at": now_fn() + ERROR_TTL})
                     continue
                 totals[outcome] += 1
-                if item.get("deleted") and outcome != "stale":
+                if item.get("deleted") and outcome not in ("stale", "other_region"):
                     totals["deleted"] += 1
             cursor = page.get("next_cursor")
             if cursor is None:
@@ -172,17 +173,21 @@ def reconcile_object(db: Database, crm: CrmClient, obj: str, worker: str = "work
         cached = {d["_id"]: d["version"] for d in db[cache.CACHE[obj]].find({"deleted": False}, {"version": 1})}
         missing = [i for i, v in crm_versions.items() if cached.get(i, -1) < v]
         extra = [i for i in cached if i not in crm_versions]
-        repaired = 0
+        repaired = other_region = 0
         for start in range(0, len(missing), 100):
             page = crm.sync_page(acting, obj, ids=missing[start:start + 100])
             for item in page["items"]:
-                if cache.upsert(db, obj, item, "reconcile") != "stale":
+                outcome = cache.upsert(db, obj, item, "reconcile")
+                if outcome == "other_region":
+                    other_region += 1  # belongs to another regional cell: not drift
+                elif outcome != "stale":
                     repaired += 1
         for rid in extra:
             cache.mark_deleted(db, obj, rid, source="reconcile")
-        drift = len(missing) + len(extra)
-        pct = round(100.0 * drift / max(len(crm_versions), 1), 2)
-        result = {"crm_records": len(crm_versions), "cached_records": len(cached), "missing_or_older": len(missing),
+        drift = len(missing) - other_region + len(extra)
+        pct = round(100.0 * drift / max(len(crm_versions) - other_region, 1), 2)
+        result = {"crm_records": len(crm_versions), "cached_records": len(cached), "other_region": other_region,
+                  "missing_or_older": len(missing) - other_region,
                   "extra_in_cache": len(extra), "repaired": repaired + len(extra), "drift_pct": pct}
         if pct > DRIFT_ALERT_PCT:
             db.integration_alerts.insert_one({"_id": new_id("alr"), "at": now_fn(), "kind": "reconcile_drift",

@@ -83,3 +83,12 @@ def client_for(app_factory):
             assert r.status_code == 303, r.text[:500]
         return c
     return _login
+
+
+@pytest.fixture(autouse=True)
+def _no_cell():
+    """Guide Phase 10: tests run outside a regional cell unless they choose one (csp.residency.set_cell)."""
+    from csp import residency
+    residency.set_cell(None)
+    yield
+    residency.set_cell(None)

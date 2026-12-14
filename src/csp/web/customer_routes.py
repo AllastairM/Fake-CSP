@@ -87,8 +87,16 @@ async def home(request: Request):
         elif not customers.cache_ready(db):
             summary = {"error": "CRM data has not been synced into the CSP yet."}
         else:
+            from ..services import reports, saved_views
+            f, view = saved_views.filters_for(db, user, "dashboard", request.query_params)
             summary = customers.portfolio(db, grant)
             summary["fresh"] = customers.freshness(db, "account")
+            summary["m"] = reports.dashboard(db, user, grant, f)
+            extra = {"f": f, "view": view, "options": reports.filter_options(db, grant),
+                     "views": saved_views.visible(db, user, "dashboard"), "fparams": reports.to_params(f),
+                     "qs": urlencode(reports.to_params(f)), "can_save": can(user, "saved_view", "write"),
+                     "may_share": saved_views.may_share(user)}
+            return render(request, "home.html", user, summary=summary, upcoming=upcoming, **extra)
     return render(request, "home.html", user, summary=summary, upcoming=upcoming)
 
 

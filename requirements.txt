@@ -14,3 +14,6 @@ cryptography==51.0.1
 jsonschema==4.26.0
 PyYAML==6.0.4
 tzdata==2026.6  # IANA time zones for zoneinfo; Windows has no system database
+# Guide Phase 10: Excel export of reports
+openpyxl==3.1.5
+et-xmlfile==2.0.0

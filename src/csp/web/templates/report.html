@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% from "_reports.html" import filter_bar, result_table, bar_chart, views_panel with context %}
+{% block title %}{{ rep.title }}{% endblock %}
+{% block content %}
+<p class="small"><a href="/reports">← Reports</a></p>
+<div class="page-head">
+  <div><h1>{{ rep.title }}</h1><p class="muted">{{ rep.summary }}</p></div>
+  {% if result %}
+  <div class="actions">
+    {% for fmt in formats %}<a class="btn secondary" href="/reports/{{ rep.key }}/export?format={{ fmt }}&amp;{{ qs }}" download>Export {{ 'CSV' if fmt == 'csv' else 'Excel' }}</a>{% endfor %}
+  </div>
+  {% endif %}
+</div>
+
+{{ filter_bar('/reports/' ~ rep.key, f, options, rep.uses) }}
+
+{% if denied %}
+  <div class="flash warning" role="status">{{ denied }}</div>
+{% else %}
+  <p class="source">{{ result.scope_count }} customer account{{ '' if result.scope_count == 1 else 's' }} in scope{% if 'dates' in rep.uses %} · {{ fdate(f.start) }} to {{ fdate(f.end) }}{% endif %}.</p>
+  {% for n in result.notes %}<p class="small muted">{{ n }}</p>{% endfor %}
+  {% if result.chart %}<section class="card">{{ bar_chart(result.chart, 'Health status' if not result.chart.money else 'Ending ARR') }}</section>{% endif %}
+  <section class="card">{{ result_table(result, qs, rep.key) }}</section>
+{% endif %}
+
+{{ views_panel(rep.key, views, fparams, can_save, may_share, view) }}
+{% endblock %}

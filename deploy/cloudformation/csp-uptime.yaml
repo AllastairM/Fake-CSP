@@ -1,0 +1,100 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Fake-CSP uptime checks (guide Phase 10; PRD 15.4 24/7 availability). Deploy once, in us-east-1: Route 53
+  health checks are global and their CloudWatch metrics exist only in us-east-1. Each check calls a cell's
+  /readyz from several AWS locations; the response holds check names and pass or fail only, no customer data.
+
+Parameters:
+  UsCellHost:
+    Type: String
+    Description: Host name of the us-east-1 cell, for example us.csp.example.com
+  EuCellHost:
+    Type: String
+    Description: Host name of the eu-west-1 cell, for example eu.csp.example.com
+  AlarmEmail:
+    Type: String
+    Description: Address that receives alarm notifications (an on-call list, not a person).
+
+Rules:
+  DeployInUsEast1:
+    Assertions:
+      - Assert: !Equals [!Ref "AWS::Region", us-east-1]
+        AssertDescription: Route 53 health check metrics are only published in us-east-1.
+
+Resources:
+  UptimeTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: fake-csp-uptime-alarms
+      KmsMasterKeyId: alias/aws/sns
+      Subscription:
+        - Protocol: email
+          Endpoint: !Ref AlarmEmail
+
+  UsCellCheck:
+    Type: AWS::Route53::HealthCheck
+    Properties:
+      HealthCheckConfig:
+        Type: HTTPS
+        FullyQualifiedDomainName: !Ref UsCellHost
+        ResourcePath: /readyz
+        Port: 443
+        RequestInterval: 30
+        FailureThreshold: 3
+        EnableSNI: true
+      HealthCheckTags:
+        - Key: Name
+          Value: fake-csp-us-east-1-readyz
+  EuCellCheck:
+    Type: AWS::Route53::HealthCheck
+    Properties:
+      HealthCheckConfig:
+        Type: HTTPS
+        FullyQualifiedDomainName: !Ref EuCellHost
+        ResourcePath: /readyz
+        Port: 443
+        RequestInterval: 30
+        FailureThreshold: 3
+        EnableSNI: true
+      HealthCheckTags:
+        - Key: Name
+          Value: fake-csp-eu-west-1-readyz
+
+  UsCellDownAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: The us-east-1 cell's /readyz has failed for 3 minutes (database, worker or stuck queue).
+      Namespace: AWS/Route53
+      MetricName: HealthCheckStatus
+      Dimensions:
+        - Name: HealthCheckId
+          Value: !Ref UsCellCheck
+      Statistic: Minimum
+      Period: 60
+      EvaluationPeriods: 3
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: breaching
+      AlarmActions: [!Ref UptimeTopic]
+      OKActions: [!Ref UptimeTopic]
+  EuCellDownAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: The eu-west-1 cell's /readyz has failed for 3 minutes (database, worker or stuck queue).
+      Namespace: AWS/Route53
+      MetricName: HealthCheckStatus
+      Dimensions:
+        - Name: HealthCheckId
+          Value: !Ref EuCellCheck
+      Statistic: Minimum
+      Period: 60
+      EvaluationPeriods: 3
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: breaching
+      AlarmActions: [!Ref UptimeTopic]
+      OKActions: [!Ref UptimeTopic]
+
+Outputs:
+  UptimeTopicArn:
+    Value: !Ref UptimeTopic

@@ -1,0 +1,129 @@
+"""Guide Phase 10: the CSP against a real MongoDB server instead of the in-memory mock.
+
+mongomock does not enforce everything a server does (validators, TTL indexes, operator corner cases). These
+tests run the same flows on a real server. They need CSP_TEST_MONGODB_URI (CI starts a MongoDB service for
+them; locally, see docs/phase-10/BACKUP_AND_RECOVERY.md) and skip without it. Each test uses its own
+database and drops it afterwards.
+"""
+from __future__ import annotations
+
+import os
+import uuid
+from datetime import timedelta
+
+import pymongo
+import pytest
+from pymongo.errors import DuplicateKeyError, WriteError
+
+import csp.db as csp_db
+from csp import residency, seed
+from csp.access import grant_for
+from csp.crm_client import make_client
+from csp.db import utcnow
+from csp.integration import cache, monitoring, worker
+from csp.security import CurrentUser, can
+from csp.services import reports, saved_views
+
+from .conftest import csrf_of, make_settings
+
+URI = os.environ.get("CSP_TEST_MONGODB_URI")
+pytestmark = [pytest.mark.real_mongo,
+              pytest.mark.skipif(not URI, reason="CSP_TEST_MONGODB_URI is not set (no real MongoDB server)")]
+
+
+@pytest.fixture
+def rdb():
+    client = pymongo.MongoClient(URI, tz_aware=True, serverSelectionTimeoutMS=3000)
+    db = client[f"csp_test_{uuid.uuid4().hex[:10]}"]
+    csp_db.ensure_schema(db, real=True)
+    seed.run(db, force=True)
+    csp_db._db = db
+    from csp.web.app import bootstrap_fake_cache
+    bootstrap_fake_cache(db, make_client(make_settings()))
+    yield db
+    client.drop_database(db.name)
+
+
+def test_server_version_and_indexes(rdb):
+    major = int(rdb.client.server_info()["version"].split(".")[0])
+    assert major >= 7
+    for coll, specs in csp_db.INDEXES.items():
+        names = {tuple(ix["key"].items()) for ix in rdb[coll].list_indexes()}
+        for keys, _ in specs:
+            assert tuple(keys) in names, (coll, keys)
+
+
+def test_ttl_indexes_exist_on_the_server(rdb):
+    ttl = {ix["name"] for ix in rdb.survey_api_nonces.list_indexes() if "expireAfterSeconds" in ix}
+    assert ttl
+
+
+def test_validators_reject_bad_documents(rdb):
+    if not csp_db.VALIDATORS:
+        pytest.skip("no validators defined")
+    coll = next(iter(csp_db.VALIDATORS))
+    with pytest.raises(WriteError):
+        rdb[coll].insert_one({"_id": "bad", "this": "document breaks the validator"})
+
+
+def test_unique_saved_view_names_are_enforced_by_the_server(rdb):
+    doc = {"owner_id": "csu_csm1", "target": "dashboard", "name": "Mine"}
+    rdb.saved_views.insert_one({"_id": "v1", **doc})
+    with pytest.raises(DuplicateKeyError):
+        rdb.saved_views.insert_one({"_id": "v2", **doc})
+
+
+def test_every_report_runs_on_the_server_for_every_role(rdb):
+    crm = make_client(make_settings())
+    f = reports.parse_filters({})
+    for uid in ("csu_ceo", "csu_vpcx", "csu_csm1", "csu_ops1", "csu_sup1", "csu_ae1"):
+        user = CurrentUser.from_doc(rdb.users.find_one({"_id": uid}))
+        grant = grant_for(rdb, crm, user)
+        reports.dashboard(rdb, user, grant, f)
+        for rep in reports.REPORTS:
+            if can(user, rep.permission):
+                try:
+                    reports.run(rdb, user, grant, rep.key, f)
+                except reports.ReportDenied:
+                    pass
+
+
+def test_saved_views_and_defaults_on_the_server(rdb):
+    user = CurrentUser.from_doc(rdb.users.find_one({"_id": "csu_csm1"}))
+    v = saved_views.save(rdb, user, "dashboard", "EU", {"data_region": "eu-west-1"}, make_default=True)
+    f, view = saved_views.filters_for(rdb, user, "dashboard", {})
+    assert view["_id"] == v["_id"] and f["data_region"] == "eu-west-1"
+
+
+def test_cache_upsert_is_idempotent_and_ignores_older_versions(rdb):
+    acc = rdb.crm_accounts.find_one()
+    item = {"id": acc["_id"], "version": acc["version"] + 1, "updated_at": None, "deleted": False,
+            "record": {**acc["record"], "website": "https://example.test"}}
+    assert cache.upsert(rdb, "account", item, "event") == "updated"
+    assert cache.upsert(rdb, "account", item, "event") == "stale"
+    assert cache.upsert(rdb, "account", {**item, "version": acc["version"]}, "event") == "stale"
+
+
+def test_residency_check_queries_work_on_the_server(rdb):
+    result = residency.check(rdb, "eu-west-1")
+    assert not result["ok"] and result["counts"]["crm_accounts"] > 0  # the dev database holds both regions
+
+
+def test_worker_jobs_and_readiness_on_the_server(rdb):
+    crm = make_client(make_settings())
+    for name in worker.JOBS:
+        job = worker.run_job(rdb, crm, name, force=True)
+        assert job["last_status"] == "succeeded", (name, job.get("last_error"))
+    assert monitoring.readiness(rdb, utcnow())["ok"]
+    assert not monitoring.readiness(rdb, utcnow() + timedelta(days=2))["ok"]
+
+
+def test_the_web_app_serves_from_the_server(rdb, app_factory):
+    from fastapi.testclient import TestClient
+    app = app_factory(sync_cache=False)
+    csp_db._db = rdb
+    c = TestClient(app)
+    c.post("/auth/dev", data={"csrf_token": csrf_of(c), "user_id": "csu_ceo"})
+    for path in ("/", "/reports", "/reports/portfolio", "/accounts", "/health", "/revenue", "/surveys"):
+        assert c.get(path).status_code == 200, path
+    assert c.get("/reports/portfolio/export?format=xlsx").status_code == 200

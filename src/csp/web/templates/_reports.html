@@ -1,0 +1,131 @@
+{# Guide Phase 10: shared pieces of the reports and the dashboard. No inline styles (the CSP blocks them). #}
+{% from "_macros.html" import csrf_input with context %}
+
+{% macro status_badge(s) -%}
+{%- set kind = {'Healthy': 'good', 'Monitor': 'warn', 'At Risk': 'bad', 'Critical': 'bad'}.get(s, '') -%}
+{%- set icon = {'good': '✓', 'warn': '!', 'bad': '✕'}.get(kind, '·') -%}
+<span class="badge {{ kind }}"><span aria-hidden="true">{{ icon }}</span> {{ s or 'Not scored' }}</span>
+{%- endmacro %}
+
+{% macro value(v, kind) -%}
+{%- if v is none or v == '' -%}<span class="muted">—</span>
+{%- elif kind == 'money' -%}{{ v | money }}
+{%- elif kind == 'pct' -%}{{ v | pct }}
+{%- elif kind == 'num' -%}{{ v }}
+{%- elif kind == 'signed' -%}{{ '+' if v > 0 }}{{ v }}
+{%- elif kind == 'date' -%}{{ fdate(v) }}
+{%- elif kind == 'status' -%}{{ status_badge(v) }}
+{%- else -%}{{ v }}{%- endif -%}
+{%- endmacro %}
+
+{# The PRD 4 filter bar. `uses` limits the extra groups to what the page reads. #}
+{% macro filter_bar(action, f, options, uses, extra_hidden={}) -%}
+<form class="filters" method="get" action="{{ action }}" aria-label="Filters">
+  {% for k, v in extra_hidden.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+  {% if 'dates' in uses %}
+  <div class="field"><label for="f-start">From</label><input type="date" id="f-start" name="start" value="{{ f.start.isoformat() }}"></div>
+  <div class="field"><label for="f-end">To</label><input type="date" id="f-end" name="end" value="{{ f.end.isoformat() }}"></div>
+  {% endif %}
+  {% if 'period' in uses %}
+  <div class="field"><label for="f-kind">Reporting period</label>
+    <select id="f-kind" name="kind">{% for k in options.kinds %}<option value="{{ k }}"{% if f.kind == k %} selected{% endif %}>{{ k | capitalize }}</option>{% endfor %}</select></div>
+  {% endif %}
+  {% if 'renewal' in uses %}
+  <div class="field"><label for="f-renewal">Renewals due within</label>
+    <select id="f-renewal" name="renewal_days">{% for d in options.renewal_days %}<option value="{{ d }}"{% if f.renewal_days == d %} selected{% endif %}>{{ d }} days</option>{% endfor %}</select></div>
+  {% endif %}
+  {% if 'group' in uses %}
+  <div class="field"><label for="f-group">Group by</label>
+    <select id="f-group" name="group_by">{% for k, label in options.groups %}<option value="{{ k }}"{% if f.group_by == k %} selected{% endif %}>{{ options.segment_label if k == 'segment' else label }}</option>{% endfor %}</select></div>
+  {% endif %}
+  <div class="field"><label for="f-account">Account</label>
+    <select id="f-account" name="account"><option value="">Any</option>{% for id, name in options.accounts %}<option value="{{ id }}"{% if f.account == id %} selected{% endif %}>{{ name }}</option>{% endfor %}</select></div>
+  <div class="field"><label for="f-parent">Parent account</label>
+    <select id="f-parent" name="parent"><option value="">Any</option>{% for id, name in options.parents %}<option value="{{ id }}"{% if f.parent == id %} selected{% endif %}>{{ name }}</option>{% endfor %}</select></div>
+  <div class="field"><label for="f-csm">CSM</label>
+    <select id="f-csm" name="csm"><option value="">Any</option>{% for id, name in options.csms %}<option value="{{ id }}"{% if f.csm == id %} selected{% endif %}>{{ name }}</option>{% endfor %}</select></div>
+  <div class="field"><label for="f-team">CS team</label>
+    <select id="f-team" name="team"><option value="">Any</option>{% for id, name in options.teams %}<option value="{{ id }}"{% if f.team == id %} selected{% endif %}>{{ name }}</option>{% endfor %}</select></div>
+  <div class="field"><label for="f-segment">{{ options.segment_label }}</label>
+    <select id="f-segment" name="segment"><option value="">Any</option>{% for v in options.segments %}<option value="{{ v }}"{% if f.segment == v %} selected{% endif %}>{{ v }}</option>{% endfor %}</select></div>
+  <div class="field"><label for="f-region">Region</label>
+    <select id="f-region" name="region"><option value="">Any</option>{% for v in options.regions %}<option value="{{ v }}"{% if f.region == v %} selected{% endif %}>{{ v }}</option>{% endfor %}</select></div>
+  <div class="field"><label for="f-dregion">Data region</label>
+    <select id="f-dregion" name="data_region"><option value="">Any</option>{% for v in options.data_regions %}<option value="{{ v }}"{% if f.data_region == v %} selected{% endif %}>{{ v }}</option>{% endfor %}</select></div>
+  <div class="field"><label for="f-product">Product</label>
+    <select id="f-product" name="product"><option value="">Any</option>{% for id, name in options.products %}<option value="{{ id }}"{% if f.product == id %} selected{% endif %}>{{ name }}</option>{% endfor %}</select></div>
+  <div class="field"><label for="f-model">Health model</label>
+    <select id="f-model" name="health_model"><option value="">Any</option>{% for id, name in options.models %}<option value="{{ id }}"{% if f.health_model == id %} selected{% endif %}>{{ name }}</option>{% endfor %}</select></div>
+  <div class="field"><label for="f-status">Health status</label>
+    <select id="f-status" name="health_status"><option value="">Any</option>{% for v in options.statuses %}<option value="{{ v }}"{% if f.health_status == v %} selected{% endif %}>{{ v }}</option>{% endfor %}</select></div>
+  <button class="btn secondary" type="submit">Apply</button>
+  <a class="btn link" href="{{ action }}?clear=1">Clear</a>
+</form>
+{%- endmacro %}
+
+{# Horizontal bars as SVG attributes (no style attribute), each with its number in words beside it. #}
+{% macro bar_chart(chart, label) -%}
+{% if chart and chart['items'] %}
+{% set top = chart['items'] | map(attribute='value') | max %}
+<table class="rules-table chart-table">
+  <caption class="sr-only">{{ label }}</caption>
+  <thead><tr><th scope="col">{{ label }}</th><th scope="col" class="num">Value</th><th scope="col"><span class="sr-only">Bar</span></th></tr></thead>
+  <tbody>{% for it in chart['items'] %}{% set w = ((100 * it.value / top) | round(0) | int) if top else 0 %}
+  <tr><th scope="row">{{ it.label }}</th><td class="num">{{ it.value | money if chart.money else it.value }}</td>
+    <td><span class="hbar"><svg viewBox="0 0 100 10" width="200" height="10" aria-hidden="true" focusable="false"><rect x="0" y="0" width="100" height="10" rx="3" class="track"/><rect x="0" y="0" width="{{ w }}" height="10" rx="3" class="fill"/></svg></span></td></tr>
+  {% endfor %}</tbody>
+</table>
+{% endif %}
+{%- endmacro %}
+
+{% macro result_table(result, base_qs, key) -%}
+<div class="table-wrap"><table>
+  <caption class="sr-only">{{ result.title }}</caption>
+  <thead><tr>{% for c in result.columns %}<th scope="col"{% if c.kind in ('int', 'num', 'money', 'pct', 'signed') %} class="num"{% endif %}>{{ c.label }}</th>{% endfor %}</tr></thead>
+  <tbody>
+  {% for r in result.rows %}
+    <tr>{% for c in result.columns %}
+      {% set v = r.get(c.key) %}
+      <td{% if c.kind in ('int', 'num', 'money', 'pct', 'signed') %} class="num"{% endif %}>
+      {%- if c.kind == 'account' and r.account_id -%}<a href="/accounts/{{ r.account_id }}">{{ v }}</a>
+      {%- elif loop.first and r.filter -%}<a href="/reports/portfolio?{{ base_qs }}{% for fk, fv in r.filter.items() %}&amp;{{ fk }}={{ fv | urlencode }}{% endfor %}">{{ v }}</a>
+      {%- else -%}{{ value(v, c.kind) }}{%- endif -%}</td>
+    {% endfor %}</tr>
+  {% else %}
+    <tr><td colspan="{{ result.columns | length or 1 }}" class="empty">Nothing in scope for these filters.</td></tr>
+  {% endfor %}
+  </tbody>
+  {% if result.total and result.rows %}
+  <tfoot><tr>{% for c in result.columns %}<td{% if c.kind in ('int', 'num', 'money', 'pct', 'signed') %} class="num"{% endif %}><strong>{% if result.total.get(c.key) is not none %}{{ value(result.total.get(c.key), c.kind if c.kind not in ('account', 'status') else 'text') }}{% endif %}</strong></td>{% endfor %}</tr></tfoot>
+  {% endif %}
+</table></div>
+{%- endmacro %}
+
+{# Saved views for one page: open, set default, delete, save the current filters. #}
+{% macro views_panel(target, views, f_params, can_save, may_share, current=None) -%}
+<details class="card views"{% if current %} open{% endif %}>
+  <summary><h2 class="inline">Saved views</h2>{% if current %} <span class="badge info">Showing “{{ current.name }}”</span>{% endif %}</summary>
+  {% if views %}
+  <ul class="plain">
+    {% for v in views %}
+    <li><a href="{{ '/' if target == 'dashboard' else '/reports/' ~ target }}?view={{ v._id }}">{{ v.name }}</a>
+      {% if v.shared %}<span class="badge">Shared</span>{% endif %}{% if v.is_default %}<span class="badge good"><span aria-hidden="true">★</span> Your default</span>{% endif %}
+      {% if not v.mine %}<span class="small muted">by {{ v.owner_name }}</span>{% endif %}
+      <form method="post" action="/views/default" class="inline">{{ csrf_input() }}<input type="hidden" name="target" value="{{ target }}"><input type="hidden" name="view_id" value="{{ '' if v.is_default else v._id }}"><button class="btn link small" type="submit">{{ 'Clear default' if v.is_default else 'Make default' }}</button></form>
+      {% if v.can_edit %}<form method="post" action="/views/{{ v._id }}/delete" class="inline">{{ csrf_input() }}<button class="btn link small" type="submit">Delete</button></form>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}<p class="small muted">No saved views yet.</p>{% endif %}
+  {% if can_save %}
+  <form method="post" action="/views" class="filters">
+    {{ csrf_input() }}<input type="hidden" name="target" value="{{ target }}">
+    {% for k, v in f_params.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+    <div class="field"><label for="v-name-{{ target }}">Save these filters as</label><input type="text" id="v-name-{{ target }}" name="name" maxlength="80" required></div>
+    <div class="field check"><input type="checkbox" id="v-def-{{ target }}" name="default" value="1"><label for="v-def-{{ target }}">Make it my default</label></div>
+    {% if may_share %}<div class="field check"><input type="checkbox" id="v-share-{{ target }}" name="shared" value="1"><label for="v-share-{{ target }}">Share with everyone (they see only what their own access allows)</label></div>{% endif %}
+    <button class="btn secondary" type="submit">Save view</button>
+  </form>
+  {% endif %}
+</details>
+{%- endmacro %}

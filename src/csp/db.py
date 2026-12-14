@@ -116,6 +116,8 @@ INDEXES: dict[str, list[tuple[list[tuple[str, int]], dict]]] = {
     "survey_apps": [([("name", 1)], {"unique": True})],
     "survey_placements": [([("app_id", 1), ("context", 1)], {})],
     "survey_api_nonces": [([("expires_at", 1)], {"expireAfterSeconds": 0})],
+    # guide Phase 10: reports
+    "saved_views": [([("owner_id", 1), ("target", 1), ("name", 1)], {"unique": True}), ([("target", 1), ("shared", 1)], {})],
 }
 
 

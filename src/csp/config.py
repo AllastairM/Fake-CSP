@@ -29,6 +29,7 @@ class ConfigError(RuntimeError):
 CRM_MODES = {"fake", "http"}
 AI_PROVIDERS = ("local", "off")
 EMAIL_SENDERS = ("outbox", "smtp")
+CELL_REGIONS = ("us-east-1", "eu-west-1")  # guide Phase 10: one regional cell per CRM data region (P1-AD-17)
 
 
 @dataclass(frozen=True)
@@ -66,6 +67,10 @@ class Settings:
     smtp_password: str | None = None
     email_from: str | None = None
     email_provider_approved: bool = False
+    # guide Phase 10: the regional cell this deployment serves; empty in development (residency recorded only)
+    cell_region: str | None = None
+    aws_region: str | None = None  # set by ECS; must equal cell_region
+    worker_expected: bool = True  # /readyz checks the worker's jobs (False for a web-only demo)
 
     @property
     def is_production(self) -> bool:
@@ -116,6 +121,9 @@ def load_settings() -> Settings:
         smtp_password=os.environ.get("SMTP_PASSWORD") or None,
         email_from=os.environ.get("EMAIL_FROM") or None,
         email_provider_approved=os.environ.get("EMAIL_PROVIDER_APPROVED", "false").lower() == "true",
+        cell_region=os.environ.get("CSP_CELL_REGION") or None,
+        aws_region=os.environ.get("AWS_REGION") or None,
+        worker_expected=os.environ.get("CSP_WORKER_EXPECTED", "true").lower() == "true",
     )
     validate(settings, secret_provided=bool(secret))
     return settings
@@ -156,7 +164,14 @@ def validate(s: Settings, secret_provided: bool = True) -> None:
             raise ConfigError("Survey email in production requires an https:// CSP_PUBLIC_URL for its links")
     if s.log_level not in {"DEBUG", "INFO", "WARNING", "ERROR"}:
         raise ConfigError("LOG_LEVEL must be DEBUG, INFO, WARNING or ERROR")
+    if s.cell_region and s.cell_region not in CELL_REGIONS:
+        raise ConfigError(f"CSP_CELL_REGION must be one of {', '.join(CELL_REGIONS)}")
+    if s.cell_region and s.aws_region and s.aws_region != s.cell_region:
+        raise ConfigError(f"This deployment runs in {s.aws_region} but CSP_CELL_REGION is {s.cell_region}: "
+                          "customer data must be stored and processed in its own region")
     if s.is_production:
+        if not s.cell_region:
+            raise ConfigError("Production requires CSP_CELL_REGION (us-east-1 or eu-west-1): one cell per data region")
         if s.auth_mode != "google":
             raise ConfigError("Production requires Google authentication; dev sign-in is disabled")
         if not s.mongodb_uri:

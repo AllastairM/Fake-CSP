@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Reports{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Reports</h1>
+    <p class="muted">Portfolio, health, revenue, engagement and survey reports. Every report shows only the accounts and fields the CRM lets you see, and can be filtered, saved as a view and exported to CSV or Excel.</p></div>
+</div>
+
+<div class="grid g2">
+{% for cat, items in categories %}
+  <section class="card">
+    <h2>{{ cat }}</h2>
+    <ul class="plain">
+      {% for r in items %}<li><a href="/reports/{{ r.key }}"><strong>{{ r.title }}</strong></a><br><span class="small muted">{{ r.summary }}</span></li>{% endfor %}
+    </ul>
+  </section>
+{% endfor %}
+</div>
+
+{% if views %}
+<section class="card">
+  <h2>Your saved views</h2>
+  <ul class="plain">
+    {% for v in views %}<li><a href="/reports/{{ v.target }}?view={{ v._id }}">{{ v.name }}</a> <span class="small muted">· {{ titles[v.target] }}</span>{% if v.shared %} <span class="badge">Shared</span>{% endif %}{% if v.is_default %} <span class="badge good"><span aria-hidden="true">★</span> Default</span>{% endif %}</li>{% endfor %}
+  </ul>
+</section>
+{% endif %}
+{% endblock %}

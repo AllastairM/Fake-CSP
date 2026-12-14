@@ -1,45 +1,71 @@
 {% extends "base.html" %}
-{% from "_macros.html" import health, freshness with context %}
+{% from "_macros.html" import freshness with context %}
+{% from "_reports.html" import filter_bar, status_badge, views_panel with context %}
 {% block title %}Dashboard{% endblock %}
 {% block content %}
 <div class="page-head">
   <div><h1>Welcome, {{ user.name.split(' ')[0] }}</h1>
-    <p class="muted">Your portfolio as the CRM lets you see it.</p>
+    <p class="muted">Your portfolio as the CRM lets you see it. Every figure links to the records behind it.</p>
     {% if summary.fresh %}{{ freshness(summary.fresh, 'Accounts') }}{% endif %}</div>
 </div>
 
 {% if summary.error %}
   <div class="flash warning" role="status">{{ summary.error }}</div>
 {% else %}
-  {% set s = summary.statuses %}
+  {% set m = summary.m %}
+  {% set s = m.statuses %}
+  {{ filter_bar('/', f, options, ('period', 'renewal', 'dates')) }}
+  {% if view %}<p class="small">Showing your saved view <strong>{{ view.name }}</strong>. <a href="/?clear=1">Show everything</a></p>{% endif %}
+
+  <h2>Portfolio</h2>
   <div class="grid g4">
-    <div class="stat"><div class="label">Accounts you can see</div><div class="value">{{ summary.total }}</div><div class="sub"><a href="/accounts">View customers</a></div></div>
-    <div class="stat"><div class="label"><span aria-hidden="true">✕</span> At Risk or Critical</div><div class="value">{{ s.get('At Risk', 0) + s.get('Critical', 0) }}</div><div class="sub">{{ s.get('Critical', 0) }} Critical · {{ s.get('Monitor', 0) }} Monitor · {{ s.get('Healthy', 0) }} Healthy{% if can('health') %} · <a href="/health">Health</a>{% endif %}</div></div>
+    <div class="stat"><div class="label">Customer accounts</div><div class="value">{{ m.accounts }}</div><div class="sub"><a href="/reports/portfolio?{{ qs }}">Customer portfolio</a> · {{ summary.total }} accounts you can see · <a href="/accounts">View customers</a></div></div>
+    <div class="stat"><div class="label"><span aria-hidden="true">✕</span> At Risk or Critical</div><div class="value">{{ m.risky }}</div><div class="sub"><a href="/accounts?health=At+Risk">{{ s.get('At Risk', 0) }} At Risk</a> · <a href="/accounts?health=Critical">{{ s.get('Critical', 0) }} Critical</a></div></div>
+    <div class="stat"><div class="label">Health mix</div><div class="value">{{ s.get('Healthy', 0) }} <span class="small">Healthy</span> · {{ s.get('Monitor', 0) }} <span class="small">Monitor</span></div><div class="sub">{{ s.get('Not scored', 0) }} not scored · <a href="/reports/health_distribution?{{ qs }}">Health distribution</a></div></div>
     <div class="stat"><div class="label">Unassigned customers</div><div class="value">{{ summary.unassigned }}</div><div class="sub">of {{ summary.customers }} customers{% if summary.unassigned %} · <a href="/accounts?unassigned=1&amp;type=Customer">View</a>{% endif %}</div></div>
-    <div class="stat"><div class="label">Renewals in 90 days</div><div class="value">{{ summary.renewals_90d if summary.renewals_90d is not none else '—' }}</div><div class="sub">{% if summary.renewals_90d is none %}The CRM does not show you renewals{% else %}Open renewals{% endif %}</div></div>
+  </div>
+
+  <h2>Renewals and revenue</h2>
+  <div class="grid g4">
+    <div class="stat"><div class="label">Renewals in {{ m.renewal_days }} days</div>
+      {% if m.renewals is none %}<div class="value">—</div><div class="sub">The CRM does not show you renewals</div>
+      {% else %}<div class="value">{{ m.renewals.count }}</div><div class="sub">Open renewals{% if m.renewals.arr is not none %} · {{ m.renewals.arr | money }} renewal ARR{% endif %}{% if can('revenue') %} · <a href="/reports/renewal_forecast?{{ qs }}">Forecast</a>{% endif %}</div>{% endif %}</div>
+    {% if m.revenue and m.revenue.figures %}{% set r = m.revenue.figures %}
+    <div class="stat"><div class="label">GRR · NRR, {{ m.revenue.label }}</div><div class="value">{{ r.grr | pct }} · {{ r.nrr | pct }}</div><div class="sub"><a href="/reports/revenue_trend?{{ qs }}">ARR, GRR and NRR</a></div></div>
+    <div class="stat"><div class="label">Expansion ARR, {{ m.revenue.label }}</div><div class="value">{{ r.expansion_arr | money }}</div><div class="sub">New {{ r.new_arr | money }}</div></div>
+    <div class="stat"><div class="label">Churn and contraction ARR</div><div class="value">{{ (r.churn_arr + r.contraction_arr) | money }}</div><div class="sub">Churn {{ r.churn_arr | money }} · contraction {{ r.contraction_arr | money }}</div></div>
+    {% elif can('revenue') %}
+    <div class="stat"><div class="label">Revenue</div><div class="value">—</div><div class="sub">{% if not m.commercial %}The CRM does not give you commercial figures{% else %}No revenue period computed yet{% endif %}</div></div>
+    {% endif %}
+    {% if m.arr_at_risk is defined %}
+    <div class="stat"><div class="label">ARR at risk</div><div class="value">{{ m.arr_at_risk | money }}</div><div class="sub">At Risk, Critical or high-risk renewal · <a href="/reports/arr_at_risk?{{ qs }}">Accounts</a></div></div>
+    {% endif %}
+  </div>
+
+  <h2>Work and feedback</h2>
+  <div class="grid g4">
+    {% if m.overdue_tasks is defined %}<div class="stat"><div class="label">Overdue tasks</div><div class="value">{{ m.overdue_tasks }}</div><div class="sub"><a href="/reports/tasks?{{ qs }}">Tasks by owner</a></div></div>{% endif %}
+    {% if m.open_playbooks is defined %}<div class="stat"><div class="label">Open playbooks</div><div class="value">{{ m.open_playbooks }}</div><div class="sub"><a href="/reports/playbooks?{{ qs }}">Playbook execution</a></div></div>{% endif %}
+    {% if m.open_plans is defined %}<div class="stat"><div class="label">Open success plans</div><div class="value">{{ m.open_plans }}</div><div class="sub"><a href="/reports/success_plans?{{ qs }}">Success plan progress</a></div></div>{% endif %}
+    {% if m.surveys is defined %}<div class="stat"><div class="label">NPS · CSAT</div><div class="value">{{ m.surveys.nps.display if m.surveys.nps else '—' }} · {{ m.surveys.csat.display if m.surveys.csat else '—' }}</div><div class="sub">{{ fdate(f.start) }} to {{ fdate(f.end) }} · <a href="/reports/surveys?{{ qs }}">Survey results</a></div></div>{% endif %}
   </div>
   <p class="source">Health is computed by the CSP's health models on the scale Healthy, Monitor, At Risk, Critical. Top-level customer accounts are scored; sites are not.</p>
 
   <div class="card">
     <h2>At Risk and Critical customers</h2>
-    {% if summary.at_risk %}
+    {% if m.at_risk %}
     <div class="table-wrap"><table>
-      <thead><tr><th scope="col">Customer</th><th scope="col">Health</th><th scope="col">Lifecycle</th><th scope="col">Industry</th></tr></thead>
+      <thead><tr><th scope="col">Customer</th><th scope="col">Health</th><th scope="col" class="num">Score</th><th scope="col">CSM</th><th scope="col">Lifecycle</th></tr></thead>
       <tbody>
-      {% for a in summary.at_risk %}
-        <tr><td><a href="/accounts/{{ a.id }}">{{ a.display_name }}</a></td><td>{{ health(a.csp_health) }}</td>
-            <td>{{ a.lifecycle_stage or '—' }}</td><td>{{ a.industry or '—' }}</td></tr>
+      {% for a in m.at_risk %}
+        <tr><td><a href="/accounts/{{ a.id }}">{{ a.name }}</a></td><td>{{ status_badge(a.status) }}</td><td class="num">{{ a.score if a.score is not none else '—' }}</td>
+            <td>{{ a.csm_name or '—' }}</td><td>{{ a.lifecycle or '—' }}</td></tr>
       {% endfor %}
       </tbody>
     </table></div>
     {% else %}<p class="empty">No At Risk or Critical customers in your portfolio.</p>{% endif %}
   </div>
-{% endif %}
 
-<h2>Coming next</h2>
-<div class="roadmap">
-  {% for m in upcoming if can(m.permission) %}
-  <div class="item"><span class="badge info">Phase {{ m.phase }}</span><h3>{{ m.title }}</h3><p class="small muted">{{ m.summary }}</p></div>
-  {% endfor %}
-</div>
+  {{ views_panel('dashboard', views, fparams, can_save, may_share, view) }}
+{% endif %}
 {% endblock %}

@@ -8,7 +8,7 @@ from .conftest import TEST_SIGNING_KEY, make_settings
 PROD_OK = dict(env="production", auth_mode="google", google_client_id="id", google_client_secret="secret",
                mongodb_uri="mongodb://db.example:27017", seed_on_start=False, allow_synthetic=False, crm_mode="http",
                crm_base_url="https://crm.example/api/service/v1", crm_service_key="key", crm_assertion_key=TEST_SIGNING_KEY,
-               crm_event_secret="evt")
+               crm_event_secret="evt", cell_region="us-east-1")
 
 
 def test_valid_production_settings_pass():
@@ -23,6 +23,7 @@ def test_valid_production_settings_pass():
     ({"crm_base_url": "http://crm.example"}, "https://"),
     ({"crm_event_secret": None}, "CRM_EVENT_SECRET"),
     ({"demo_activities": True}, "CSP_DEMO_ACTIVITIES"),
+    ({"cell_region": None}, "CSP_CELL_REGION"),
     ({"ai_provider": "openai"}, "OI-06"),
 ])
 def test_production_refuses_unsafe_settings(override, message):

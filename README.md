@@ -15,8 +15,8 @@ A standalone Customer Success Platform integrated with [Fake-CRM](https://github
 | 6 | Customer intelligence | Done |
 | 7 | Revenue, renewals and expansion | Done |
 | 8 | Playbooks, success plans and automation | Done |
-| 9 | Surveys and customer feedback ([docs/phase-9](docs/phase-9/)) | **Awaiting review** |
-| 10 | Reporting and production readiness | Not started |
+| 9 | Surveys and customer feedback ([docs/phase-9](docs/phase-9/)) | Done |
+| 10 | Reporting and production readiness ([docs/phase-10](docs/phase-10/), [deploy](deploy/)) | **Awaiting review**: see the [release readiness report](docs/phase-10/RELEASE_READINESS_REPORT.md) |
 
 ## Product documentation
 
@@ -28,6 +28,7 @@ A standalone Customer Success Platform integrated with [Fake-CRM](https://github
 - [Phase 2 completion report](docs/phase-2/PHASE_2_COMPLETION_REPORT.md)
 - [Phase 3 completion report](docs/phase-3/PHASE_3_COMPLETION_REPORT.md)
 - [Phase 4 completion report](docs/phase-4/PHASE_4_COMPLETION_REPORT.md)
+- [Phase 10 release readiness report](docs/phase-10/RELEASE_READINESS_REPORT.md)
 
 The PRD defines product scope and requirements. The implementation guide defines the phased development sequence and acceptance gates.
 
@@ -88,6 +89,8 @@ Good users to try:
 - `src/csp/security.py` holds CSP roles and the permission matrix from [ROLE_MAPPING.md](docs/phase-1/ROLE_MAPPING.md). The CRM decides which CRM records a user can see.
 - `src/csp/services/` holds page logic and the module registry; `src/csp/web/` holds routes, templates and static files.
 - `src/csp/log.py` writes JSON log lines carrying the request id, which also goes on every audit entry and the `X-Request-Id` response header.
+- `src/csp/services/reports.py`, `saved_views.py` and `exporting.py` are the Phase 10 dashboard, reports, saved views and export ([REPORTING_RULES.md](docs/phase-10/REPORTING_RULES.md)). `src/csp/residency.py` keeps a regional cell to its own data, and `src/csp/integration/monitoring.py` feeds `/readyz` and the alarms.
+- `deploy/` holds the production configuration: a `Dockerfile`, AWS CloudFormation for each regional cell (us-east-1 and eu-west-1), and the MongoDB Atlas cluster specs. It has not been deployed yet ([RUNBOOK.md](docs/phase-10/RUNBOOK.md)).
 
 ## Checks
 
@@ -95,9 +98,10 @@ Good users to try:
 .venv\Scripts\python -m ruff check src tests scripts
 .venv\Scripts\python -m pytest
 .venv\Scripts\python -m pip_audit -r requirements.txt
+.venv\Scripts\cfn-lint deploy\cloudformation\*.yaml
 ```
 
-CI runs the same checks on every pull request.
+CI runs the same checks on every pull request, plus the real-MongoDB and performance tests against a MongoDB service. To run those locally, start a MongoDB server and set `CSP_TEST_MONGODB_URI=mongodb://localhost:27017`. The backup and restore drill is `scripts/backup_drill.py` ([BACKUP_AND_RECOVERY.md](docs/phase-10/BACKUP_AND_RECOVERY.md)).
 
 ## Docs
 
@@ -107,3 +111,4 @@ CI runs the same checks on every pull request.
 - [docs/SECURITY.md](docs/SECURITY.md): roles, the CRM boundary, audit, environments
 - [docs/INTEGRATION.md](docs/INTEGRATION.md): CRM client, events, sync, write-backs, jobs and the Integration health page
 - [docs/TEST_PLAN.md](docs/TEST_PLAN.md): what the tests cover
+- [docs/phase-10/](docs/phase-10/): reporting rules, data residency, monitoring, backup and recovery, performance, the operations runbook and the release readiness report
