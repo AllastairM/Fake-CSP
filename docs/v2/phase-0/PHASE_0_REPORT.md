@@ -7,7 +7,7 @@ Date: 2026-12-14.
 |---|---|---|
 | Fake-CSP | `docs/v2-phase-0-baseline-audit` | `main` at d560aad (PR #23, the V2 PRD and architecture drafts) |
 
-Nothing is committed or pushed. There is no code change, no Fake-CRM change and no contract change.
+Committed on this branch and proposed to `main` by pull request. There is no code change, no Fake-CRM change and no contract change.
 
 ## 1. Phase name and status
 
