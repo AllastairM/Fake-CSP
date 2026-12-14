@@ -82,7 +82,7 @@ Platform roles are separate from tenant roles. A platform administrator is not i
 
 - Shared application deployment serving multiple tenants.
 - Tenant registry and lifecycle management.
-- Separate MongoDB database per tenant.
+- Separate MongoDB database per tenant-region pair where a tenant has data residency requirements in multiple regions; a tenant with data in one region has one tenant database.
 - Tenant membership, tenant-specific roles and active-tenant selection.
 - Secure tenant switching.
 - Tenant-scoped configuration, integrations, audit history and operational settings.
@@ -233,7 +233,7 @@ Fake CRM remains the source of truth for accounts, contacts, hierarchy, products
 - Preserve the rule that CRM decides which records and fields a user may see.
 - Associate and validate each CRM connection against its tenant.
 
-**Open product decision:** V1 Fake CRM is a single-company CRM, not a multi-tenant CRM. V2 must decide whether each CSP tenant connects to a separate CRM deployment implementing the existing contract, or whether a future CRM service provides tenant-aware connections. This PRD does not assume Fake CRM itself becomes multi-tenant.
+**Approved connectivity direction:** each CSP tenant has its own CRM connection configuration and connects through a CRM adapter to a separate CRM deployment implementing the existing service contract (or a compatible CRM service). Fake CRM V1 remains single-company; making Fake CRM itself multi-tenant is not part of this V2 scope. A future shared tenant-aware CRM service would require a separate architecture decision.
 
 ## 8. Security, privacy and UX requirements
 
@@ -318,7 +318,7 @@ This sequence is proposed and may change after the Phase 0 audit. Broad feature 
 ## 12. Open product decisions
 
 1. CRM connection model: separate CRM deployment per tenant or future tenant-aware shared CRM service.
-2. Regional placement: one home region per tenant, or multiple region-specific data partitions for mixed-residency accounts.
+2. Regional placement implementation details: tenant-region database routing, account-to-region mapping, and the permitted metadata/control-plane footprint.
 3. Configuration approval: direct publish by tenant admins or second approver for selected types.
 4. Team-level configuration: required at launch or tenant-wide configuration only.
 5. AI providers: approved providers, regions and data classifications.
