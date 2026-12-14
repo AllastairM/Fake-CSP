@@ -11,6 +11,10 @@ Nothing is committed or pushed yet. There is **no Fake-CRM change** and **no con
 
 ## Verdict
 
+> **2026-12-14: accepted by the project owner.** The owner accepted the build as finished with the production
+> criteria below deferred (CSP-D-110). Phase 10 is closed on that basis. The deferred criteria are still
+> **unverified**, section 11 still lists them as open, and the verdict on production readiness below is unchanged.
+
 **The MVP is functionally complete in development. It is not ready for production.**
 
 * Every PRD section 17 functional criterion is met and covered by automated tests (section 12, part A).
@@ -26,7 +30,7 @@ Decisions taken with you before building:
 
 ## 1. Phase and status
 
-Guide Phase 10, reporting and production readiness. **Built, and awaiting review. Not complete:** the production criteria are unverified (section 12, part B).
+Guide Phase 10, reporting and production readiness. **Closed by the project owner on 2026-12-14 with the production criteria deferred (CSP-D-110).** Those criteria remain unverified (section 12, part B).
 
 ## 2. Requirements addressed
 
@@ -244,4 +248,4 @@ There is no CRM API, contract or webhook change.
 | Monitoring | **Partly verified.** `/readyz`, the metrics line and alerts are tested. Alarms are linted, not fired | Force alarms in staging |
 | Deployment | **Partly verified.** The image builds from the Dockerfile, and the registry and cell templates deployed cleanly in a us-east-2 rehearsal: services, load balancer, WAF, KMS, logs, metric filters and alarms all came up (CSP-D-109). Not yet deployed in a cell's own region, and not from CI | Deploy both cells in their regions from CI |
 
-**Phase 10 status: built and awaiting review. Not complete. Not ready for production.** Section 11 is the remaining work. Item 11 is closed by the PR's CI run, and item 1 by the local drill. Items 2 to 6 and 12 need AWS and Atlas staging access, which this project does not have yet.
+**Phase 10 status: closed by the project owner on 2026-12-14 with the production criteria deferred (CSP-D-110). Not ready for production.** Section 11 is the deferred work. Item 11 is closed by the PR's CI run, and item 1 by the local drill. Items 2 to 6 and 12 need AWS and Atlas staging access, which this project does not have yet.
