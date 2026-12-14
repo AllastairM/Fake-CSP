@@ -186,7 +186,7 @@ There is no CRM API, contract or webhook change.
 | # | Item | Needed before go-live | Owner |
 |---|---|---|---|
 | 1 | ~~MongoDB Server is not installed locally~~ **Closed:** MongoDB 8.0.23 installed on 2026-12-13; the backup drill passed and the real-MongoDB tests pass locally (16 passed) | None | Done |
-| 2 | **AWS is not deployed.** The templates pass cfn-lint, but nothing has been created | An AWS staging account; deploy the registry and both cells; run runbook section 6 | You / platform |
+| 2 | **AWS is deployed only as a rehearsal.** On 2026-12-14 the registry and the us-east-1 cell were deployed in us-east-2 with synthetic data and came up healthy (`evidence/rehearsal-us-east-2-2026-12-14.md`, CSP-D-109). No cell runs in its own region yet, because the AWS project allows only us-east-2 | An AWS account with us-east-1 and eu-west-1; deploy the registry and both cells; run runbook section 6 | You / platform |
 | 3 | **Atlas is not provisioned**: no PrivateLink, customer-managed key or backups yet | An Atlas project per region, built from `deploy/atlas` | You / platform |
 | 4 | **Production RPO and RTO are not measured** | The first staging point-in-time restore, timed and recorded (runbook 4.3) | Ops |
 | 5 | **Alarms have not been seen firing** | Force each alarm in staging (runbook section 6) | Ops |
@@ -242,6 +242,6 @@ There is no CRM API, contract or webhook change.
 | Backup | **Partly verified.** The local drill passed: a mongodump backup restores every collection and index, and the app runs on it. The Atlas policy is written, but no Atlas backup exists | First Atlas snapshot and staging restore |
 | Recovery (RPO 1 h, RTO 2 h) | **Not verified** | Timed staging point-in-time restore (runbook 4.3) |
 | Monitoring | **Partly verified.** `/readyz`, the metrics line and alerts are tested. Alarms are linted, not fired | Force alarms in staging |
-| Deployment | **Not verified.** cfn-lint passes; nothing deployed; the image is not built | Staging deploy from CI |
+| Deployment | **Partly verified.** The image builds from the Dockerfile, and the registry and cell templates deployed cleanly in a us-east-2 rehearsal: services, load balancer, WAF, KMS, logs, metric filters and alarms all came up (CSP-D-109). Not yet deployed in a cell's own region, and not from CI | Deploy both cells in their regions from CI |
 
 **Phase 10 status: built and awaiting review. Not complete. Not ready for production.** Section 11 is the remaining work. Item 11 is closed by the PR's CI run, and item 1 by the local drill. Items 2 to 6 and 12 need AWS and Atlas staging access, which this project does not have yet.

@@ -8,12 +8,25 @@ Parameters:
     Type: String
     AllowedValues: [us-east-1, eu-west-1]
     Description: The data region this registry serves. Must equal the region the stack is deployed in.
+  RehearsalHostRegion:
+    Type: String
+    Default: ""
+    AllowedValues: ["", us-east-2]
+    Description: >-
+      Staging rehearsal only (CSP-D-109): the AWS region hosting this cell's registry when CellRegion is not
+      available to the AWS account. Leave empty for every real deployment.
 
 Rules:
   DeployInTheCellRegion:
+    RuleCondition: !Equals [!Ref RehearsalHostRegion, ""]
     Assertions:
       - Assert: !Equals [!Ref "AWS::Region", !Ref CellRegion]
         AssertDescription: Deploy this stack in the region named by CellRegion.
+  DeployARehearsalInItsHostRegion:
+    RuleCondition: !Not [!Equals [!Ref RehearsalHostRegion, ""]]
+    Assertions:
+      - Assert: !Equals [!Ref "AWS::Region", !Ref RehearsalHostRegion]
+        AssertDescription: Deploy a rehearsal in the region named by RehearsalHostRegion.
 
 Resources:
   Repository:

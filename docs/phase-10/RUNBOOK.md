@@ -43,6 +43,22 @@ collections and indexes), so the previous version runs on the newer data.
    * the residency job shows OK;
    * a test alarm reaches the on-call list.
 
+### 2.2 Rehearse a cell in us-east-2 (staging only, CSP-D-109)
+
+For an AWS account that cannot use the cell's region. Synthetic data only; nothing from a real CRM.
+
+1. **Registry:** deploy `csp-registry.yaml` in us-east-2 with `CellRegion=<cell>` and
+   `RehearsalHostRegion=us-east-2`. Build the image and push it there.
+2. **Certificate:** import a self-signed certificate into ACM in us-east-2 (no domain is needed; browsers warn).
+3. **Cell stack:** deploy `csp-cell.yaml` in us-east-2 with `parameters/rehearsal-us-east-2.json`, replacing
+   every `REPLACE_` value. `RehearsalAllowedCidr` is your own address (`/32`): a rehearsal has dev sign-in.
+   No secrets need filling, no Atlas and no uptime stack (that one needs us-east-1).
+4. **Check:** `https://<LoadBalancerDns>/healthz` answers 200 with `"database": {"kind": "mongodb"}`, `/readyz`
+   answers 200 once the worker has run, sign-in shows the synthetic users, and the app log group has web,
+   worker and mongo streams.
+5. **Remove it when done:** delete the cell stack, then empty the registry and delete its stack. The cell key is
+   kept by design: schedule its deletion in KMS. The log groups are removed with the stack.
+
 ### 2.3 Update a cell
 
 Update the stack with the same parameter file and the new `ImageUri`. Review the change set before you apply it:

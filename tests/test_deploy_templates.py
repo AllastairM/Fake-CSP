@@ -89,21 +89,61 @@ def test_logs_secrets_and_alarms_use_the_cell_key():
     assert t["Resources"]["AlarmTopic"]["Properties"]["KmsMasterKeyId"] == {"!Ref": "CellKey"}
 
 
+_NO_VALUE = {"!Ref": "AWS::NoValue"}
+
+
+def _resolve(value, rehearsal: bool):
+    """Resolve the template's `Rehearsal` condition (CSP-D-109) the way CloudFormation would."""
+    if isinstance(value, dict) and set(value) == {"!If"} and value["!If"][0] == "Rehearsal":
+        return _resolve(value["!If"][1 if rehearsal else 2], rehearsal)
+    if isinstance(value, dict):
+        resolved = {k: _resolve(v, rehearsal) for k, v in value.items()}
+        return {k: v for k, v in resolved.items() if v != _NO_VALUE}
+    if isinstance(value, list):
+        return [r for r in (_resolve(v, rehearsal) for v in value) if r != _NO_VALUE]
+    return value
+
+
+def _app_containers(t: dict, rehearsal: bool) -> dict:
+    tasks = {k: v for k, v in _resources(t, "AWS::ECS::TaskDefinition").items() if v.get("Condition") != "Rehearsal"}
+    return {k: _resolve(v["Properties"]["ContainerDefinitions"][0], rehearsal) for k, v in tasks.items()}
+
+
 def test_tasks_are_private_read_only_and_get_secrets_from_secrets_manager():
     t = _template("csp-cell.yaml")
     for svc in _resources(t, "AWS::ECS::Service").values():
         net = svc["Properties"]["NetworkConfiguration"]["AwsvpcConfiguration"]
         assert net["AssignPublicIp"] == "DISABLED"
-    for name, task in _resources(t, "AWS::ECS::TaskDefinition").items():
-        c = task["Properties"]["ContainerDefinitions"][0]
+    containers = _app_containers(t, rehearsal=False)
+    assert set(containers) == {"WebTask", "WorkerTask"}
+    for name, c in containers.items():
         assert c["ReadonlyRootFilesystem"] is True and c["User"] == "10001", name
         env = {e["Name"]: e["Value"] for e in c["Environment"]}
         assert env["CSP_ENV"] == "production" and env["CSP_CELL_REGION"] == {"!Ref": "CellRegion"}
         assert env["AUTH_MODE"] == "google" and env["CRM_MODE"] == "http" and env["SEED_ON_START"] == "false"
+        assert "CSP_REHEARSAL_HOST_REGION" not in env and "DockerLabels" not in c, name
         secrets = {s["Name"] for s in c["Secrets"]}
         assert {"SECRET_KEY", "MONGODB_URI", "CRM_SERVICE_KEY", "CRM_ASSERTION_PRIVATE_KEY", "CRM_EVENT_SECRET",
                 "GOOGLE_CLIENT_SECRET"} <= secrets, name
         assert not secrets & set(env), name
+
+
+def test_a_rehearsal_is_staging_synthetic_and_closed_to_the_internet():
+    t = _template("csp-cell.yaml")
+    assert t["Parameters"]["RehearsalHostRegion"]["AllowedValues"] == ["", "us-east-2"]
+    asserts = [a["Assert"] for a in t["Rules"]["ARehearsalIsStagingAndClosed"]["Assertions"]]
+    assert {"!Equals": [{"!Ref": "EnvironmentName"}, "staging"]} in asserts
+    assert {"!Not": [{"!Equals": [{"!Ref": "RehearsalAllowedCidr"}, "0.0.0.0/0"]}]} in asserts
+    for name, c in _app_containers(t, rehearsal=True).items():
+        env = {e["Name"]: e["Value"] for e in c["Environment"]}
+        assert env["CSP_ENV"] == "staging" and env["AUTH_MODE"] == "dev" and env["CRM_MODE"] == "fake", name
+        assert env["CSP_REHEARSAL_HOST_REGION"] == {"!Ref": "RehearsalHostRegion"}, name
+        assert "MONGODB_URI" not in {s["Name"] for s in c["Secrets"]}, name
+    alb = _resolve(t["Resources"]["AlbSecurityGroup"]["Properties"]["SecurityGroupIngress"], rehearsal=True)
+    assert all(r["CidrIp"] == {"!Ref": "RehearsalAllowedCidr"} for r in alb)
+    for name, res in t["Resources"].items():
+        if name.startswith("Mongo") or name == "RehearsalNamespace":
+            assert res.get("Condition") == "Rehearsal", name
 
 
 def test_load_balancer_is_https_only_behind_waf():
@@ -147,7 +187,8 @@ def test_metric_filters_read_fields_the_app_logs():
 def test_parameter_files_match_their_region_and_hold_no_secret(region):
     params = {p["ParameterKey"]: p["ParameterValue"]
               for p in json.loads((CFN / "parameters" / f"{region}.json").read_text(encoding="utf-8"))}
-    assert params["CellRegion"] == region
+    assert params["CellRegion"] == region and params["EnvironmentName"] == "production"
+    assert "RehearsalHostRegion" not in params
     assert f".dkr.ecr.{region}." in params["ImageUri"] and f"fake-csp-{region}" in params["ImageUri"]
     template_params = _template("csp-cell.yaml")["Parameters"]
     assert set(params) <= set(template_params)

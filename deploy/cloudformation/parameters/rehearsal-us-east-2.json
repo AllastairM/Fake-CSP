@@ -1,0 +1,13 @@
+[
+  {"ParameterKey": "CellRegion", "ParameterValue": "us-east-1"},
+  {"ParameterKey": "RehearsalHostRegion", "ParameterValue": "us-east-2"},
+  {"ParameterKey": "RehearsalAllowedCidr", "ParameterValue": "REPLACE_YOUR_ADDRESS/32"},
+  {"ParameterKey": "EnvironmentName", "ParameterValue": "staging"},
+  {"ParameterKey": "ImageUri", "ParameterValue": "REPLACE_ACCOUNT_ID.dkr.ecr.us-east-2.amazonaws.com/fake-csp-us-east-1:REPLACE_RELEASE_TAG"},
+  {"ParameterKey": "CertificateArn", "ParameterValue": "REPLACE_SELF_SIGNED_ACM_CERTIFICATE_ARN_IN_us-east-2"},
+  {"ParameterKey": "PublicUrl", "ParameterValue": "https://rehearsal.csp.example.com"},
+  {"ParameterKey": "CrmBaseUrl", "ParameterValue": "https://crm.example.com/api/v1"},
+  {"ParameterKey": "GoogleClientId", "ParameterValue": "unused-in-a-rehearsal"},
+  {"ParameterKey": "AlarmEmail", "ParameterValue": "alarms@example.com"},
+  {"ParameterKey": "VpcCidr", "ParameterValue": "10.40.0.0/16"}
+]

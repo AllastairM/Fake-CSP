@@ -182,6 +182,24 @@ def test_config_refuses_a_wrong_cell(kw, message):
         validate(make_settings(**kw))
 
 
+def test_a_staging_rehearsal_may_host_a_cell_in_another_aws_region():
+    validate(make_settings(cell_region="us-east-1", aws_region="us-east-2", rehearsal_host_region="us-east-2"))
+
+
+@pytest.mark.parametrize("kw, message", [
+    ({"cell_region": "us-east-1", "aws_region": "us-east-2", "rehearsal_host_region": "ap-south-1"},
+     "CSP_REHEARSAL_HOST_REGION must be one of"),
+    ({"aws_region": "us-east-2", "rehearsal_host_region": "us-east-2"}, "needs CSP_CELL_REGION"),
+    ({"cell_region": "us-east-1", "aws_region": "eu-west-1", "rehearsal_host_region": "us-east-2"},
+     "must be stored and processed in its own region"),
+    ({"env": "production", "cell_region": "us-east-1", "aws_region": "us-east-2", "rehearsal_host_region": "us-east-2"},
+     "production runs only in its own cell region"),
+])
+def test_a_rehearsal_host_region_is_refused_outside_a_staging_rehearsal(kw, message):
+    with pytest.raises(ConfigError, match=message):
+        validate(make_settings(**kw))
+
+
 def test_production_requires_a_cell():
     s = make_settings(env="production", auth_mode="google", google_client_id="x", google_client_secret="y",
                       mongodb_uri="mongodb://db", seed_on_start=False, allow_synthetic=False, crm_mode="http",
