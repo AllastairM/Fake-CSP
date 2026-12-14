@@ -96,12 +96,64 @@ def test_without_a_cell_everything_is_stored_and_the_check_says_so(db):
     assert residency.check(db)["note"].startswith("No cell region")
 
 
+def _item(rid: str, version: int, record: dict) -> dict:
+    return {"id": rid, "version": version, "updated_at": None, "deleted": False, "record": record}
+
+
 def test_a_cell_refuses_records_of_unknown_accounts_until_the_account_syncs():
     db, _ = _cell_db("eu-west-1")
-    item = {"id": "sub_new", "version": 1, "updated_at": None, "deleted": False,
-            "record": {"id": "sub_new", "account_id": "acc_unknown"}}
-    assert cache.upsert(db, "subscription", item, "event") == "other_region"
+    item = _item("sub_new", 1, {"id": "sub_new", "account_id": "acc_unknown"})
+    assert cache.upsert(db, "subscription", item, "event") == "account_unknown"
     assert db.crm_subscriptions.count_documents({"_id": "sub_new"}) == 0
+
+
+def test_a_cell_tells_another_regions_account_from_one_not_synced_yet():
+    db, _ = _cell_db("eu-west-1")
+    us = db.residency_foreign_accounts.find_one({"region": "us-east-1"})
+    assert us, "the account sync records the other region's account ids"
+    assert set(db.residency_foreign_accounts.find_one({}, {"_id": 0}).keys()) == {"region"}  # no record content
+    item = _item("sub_us", 1, {"id": "sub_us", "account_id": us["_id"]})
+    assert cache.upsert(db, "subscription", item, "event") == "other_region"
+
+
+def test_an_account_that_moves_region_leaves_the_cell_and_the_check_shows_what_is_left():
+    db, _ = _cell_db("eu-west-1")
+    acc = db.crm_accounts.find_one({"record.data_region": "eu-west-1", "deleted": False})
+    sub = db.crm_subscriptions.find_one({"account_id": acc["_id"], "deleted": False})
+    assert sub, "the seed gives the account a subscription"
+    moved = _item(acc["_id"], acc["version"] + 1, {**acc["record"], "data_region": "us-east-1"})
+    assert cache.upsert(db, "account", moved, "event") == "other_region"
+    gone = db.crm_accounts.find_one({"_id": acc["_id"]})
+    assert gone["deleted"] is True and gone["record"] is None  # no stale copy of the moved account
+    assert db.residency_foreign_accounts.find_one({"_id": acc["_id"]})["region"] == "us-east-1"
+    result = residency.check(db)
+    assert not result["ok"] and "crm_accounts" not in result["counts"]  # the tombstone is not a finding
+    assert result["counts"].get("crm_subscriptions")  # records still cached for the moved account are
+    later = _item(sub["_id"], sub["version"] + 1, {**sub["record"]})
+    assert cache.upsert(db, "subscription", later, "sync") == "other_region"
+    assert db.crm_subscriptions.find_one({"_id": sub["_id"]})["deleted"] is True
+
+
+def test_a_contact_that_loses_its_last_link_to_the_cell_leaves_it():
+    db, _ = _cell_db("eu-west-1")
+    contact = db.crm_contacts.find_one({"deleted": False})
+    us = db.residency_foreign_accounts.find_one({"region": "us-east-1"})
+    record = {**contact["record"], "accounts": [{"account_id": us["_id"]}]}
+    assert cache.upsert(db, "contact", _item(contact["_id"], contact["version"] + 1, record), "event") \
+        == "other_region"
+    assert db.crm_contacts.find_one({"_id": contact["_id"]})["record"] is None
+
+
+def test_reconcile_counts_records_of_a_missing_account_as_drift():
+    from csp.integration import sync
+    db, crm = _cell_db("eu-west-1")
+    acc = db.crm_subscriptions.find_one({"deleted": False})["account_id"]
+    db.crm_accounts.delete_one({"_id": acc})  # the account's sync failed
+    db.crm_subscriptions.delete_many({"account_id": acc})
+    run = sync.reconcile_object(db, crm, "subscription")
+    result = run["reconcile"]
+    assert result["account_unknown"] > 0 and result["drift_pct"] > 0
+    assert db.integration_alerts.find_one({"kind": "reconcile_drift", "object": "subscription"})
 
 
 def test_events_about_another_region_are_dropped_before_storage():

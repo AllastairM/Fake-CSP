@@ -40,7 +40,8 @@ def get(db: Database, obj: str, record_id: str) -> dict | None:
 
 def upsert(db: Database, obj: str, item: dict, source: str) -> str:
     """Store a sync item ({id, version, updated_at, deleted, record}) if newer.
-    Returns "inserted", "updated" or "stale"."""
+    Returns "inserted", "updated" or "stale"; in a regional cell also "other_region" or "account_unknown"
+    when the record is not stored (residency.decide)."""
     coll = db[CACHE[obj]]
     deleted = bool(item.get("deleted"))
     record = None if deleted else scrub(item.get("record") or {})
@@ -50,9 +51,17 @@ def upsert(db: Database, obj: str, item: dict, source: str) -> str:
     if deleted:
         prior = coll.find_one({"_id": item["id"]}, {"account_id": 1})
         doc["account_id"] = (prior or {}).get("account_id") or doc["account_id"]
-    elif not residency.allows(db, obj, record, doc["account_id"]):
-        return "other_region"  # guide Phase 10: a regional cell stores only its own region's records
     else:
+        if obj == "account":
+            residency.note_account(db, item["id"], (record or {}).get("data_region"))
+        decision = residency.decide(db, obj, record, doc["account_id"])
+        if decision != residency.STORE:
+            # guide Phase 10: a regional cell stores only its own region's records. A copy cached while the
+            # record still belonged here (its account has since moved region) becomes a tombstone.
+            if decision == residency.OTHER_REGION:
+                coll.update_one({"_id": item["id"], "deleted": False, "version": {"$lt": doc["version"]}},
+                                {"$set": {**doc, "deleted": True, "record": None}})
+            return decision
         doc["record"] = residency.minimise(db, obj, record)
     before = coll.find_one({"_id": item["id"]}) if obj in WATCHED else None
     res = coll.update_one({"_id": item["id"], "version": {"$lt": doc["version"]}}, {"$set": doc})

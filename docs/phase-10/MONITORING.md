@@ -8,7 +8,7 @@ cell's SNS topic. Subscribe an on-call list to it, not a person.
 | Signal | What it says | Used by |
 |---|---|---|
 | `GET /healthz` | The process is up and the database answers | Load balancer target health; container health check |
-| `GET /readyz` | Ready to serve **and** process: database, every worker job finished within 3 of its intervals (at least 5 minutes), no dead work items, dead letters or failed write-backs, CRM events waiting under 30 minutes, residency check passing. 503 otherwise. Check names and pass or fail only | Route 53 uptime checks (`csp-uptime.yaml`) |
+| `GET /readyz` | Ready to serve **and** process: database, every worker job succeeded within 3 of its intervals (at least 5 minutes; a job that runs but fails every time counts as stale), no dead work items, dead letters or failed write-backs, CRM events waiting under 30 minutes, residency check passing. 503 otherwise. Check names and pass or fail only | Route 53 uptime checks (`csp-uptime.yaml`) |
 | `ops_metrics` log line, every minute | `inbox_backlog`, `inbox_oldest_minutes`, `dead_letters`, `outbox_failed`, `work_queued`, `dead_work_items`, `open_alerts`, `survey_bounces_24h`, `region`. Counts only | CloudWatch metric filters |
 | `ops_alert` log line (ERROR) | An operational alert was raised (residency finding, reconcile drift) | Metric filter and alarm |
 | Integration health page | Jobs, queues, dead letters, alerts, cache counts | CS Ops, daily |

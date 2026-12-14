@@ -3,8 +3,9 @@
 Production runs one **regional cell** per CRM data region: `us-east-1` (US) and `eu-west-1` (Ireland). A cell
 is configured with `CSP_CELL_REGION` and then:
 
-* stores only CRM records whose account is in its region (`allows`, called by the sync cache), so other
-  regions' customer data never lands in its database;
+* stores only CRM records whose account is in its region (`decide`, called by the sync cache), so other
+  regions' customer data never lands in its database; a cached record that stops belonging to the region
+  (its account moved) is replaced by a tombstone;
 * drops CRM events about other regions after checking their signature, before they are stored;
 * refuses to start when `AWS_REGION` (set by ECS) differs from the cell region;
 * checks itself (`check`): every account-scoped document in the cell must carry the cell's region. The worker
@@ -60,20 +61,51 @@ def account_region(db: Database, obj: str, record: dict | None, account_id: str 
 
 
 def _cell_accounts(db: Database, ids: list[str]) -> set[str]:
-    return {a["_id"] for a in db.crm_accounts.find({"_id": {"$in": ids}, "record.data_region": _cell}, {"_id": 1})}
+    return {a["_id"] for a in db.crm_accounts.find({"_id": {"$in": ids}, "record.data_region": _cell,
+                                                    "deleted": False}, {"_id": 1})}
+
+
+def _foreign_accounts(db: Database, ids: list[str]) -> set[str]:
+    return {a["_id"] for a in db.residency_foreign_accounts.find({"_id": {"$in": ids}}, {"_id": 1})}
+
+
+def note_account(db: Database, account_id: str, region: str | None) -> None:
+    """Remember which accounts belong to another region (id and region code only, no record content), so a
+    record of such an account can be told apart from one whose account has not synced yet (CSP-D-108)."""
+    if not _cell:
+        return
+    if region == _cell:
+        db.residency_foreign_accounts.delete_one({"_id": account_id})
+    else:
+        db.residency_foreign_accounts.update_one({"_id": account_id}, {"$set": {"region": region}}, upsert=True)
+
+
+STORE, OTHER_REGION, ACCOUNT_UNKNOWN = "store", "other_region", "account_unknown"
+
+
+def decide(db: Database, obj: str, record: dict | None, account_id: str | None) -> str:
+    """Whether this cell stores a CRM record: STORE, OTHER_REGION (its account is in another region) or
+    ACCOUNT_UNKNOWN (its account has not synced into this cell yet; not stored, and counted as drift by the
+    reconcile so a failed account sync cannot hide its records). Without a cell, everything is stored.
+    A contact belongs to every region where it has an account (see `minimise`)."""
+    if not _cell or obj in ("product", "user"):
+        return STORE
+    if obj == "contact":
+        ids = [link.get("account_id") for link in (record or {}).get("accounts") or [] if link.get("account_id")]
+        if _cell_accounts(db, ids):
+            return STORE
+        return OTHER_REGION if ids and set(ids) <= _foreign_accounts(db, ids) else ACCOUNT_UNKNOWN
+    region = account_region(db, obj, record, account_id)
+    if region == _cell:
+        return STORE
+    if obj == "account" or region or (account_id and _foreign_accounts(db, [account_id])):
+        return OTHER_REGION
+    return ACCOUNT_UNKNOWN
 
 
 def allows(db: Database, obj: str, record: dict | None, account_id: str | None) -> bool:
-    """True when this cell may store the record. Without a cell, everything is allowed.
-    Account-scoped records whose account is unknown to the cell are refused: the account belongs to another
-    region or has not synced yet; the next full sync stores it once its account is here.
-    A contact belongs to every region where it has an account (see `minimise`)."""
-    if not _cell or obj in ("product", "user"):
-        return True
-    if obj == "contact":
-        ids = [link.get("account_id") for link in (record or {}).get("accounts") or [] if link.get("account_id")]
-        return bool(_cell_accounts(db, ids))
-    return account_region(db, obj, record, account_id) == _cell
+    """True when this cell may store the record (see `decide`)."""
+    return decide(db, obj, record, account_id) == STORE
 
 
 def minimise(db: Database, obj: str, record: dict | None) -> dict | None:
@@ -101,8 +133,8 @@ def check(db: Database, region: str | None = None, limit: int = 50) -> dict:
     for obj, coll in CACHE.items():
         if obj in ("product", "user"):
             continue  # catalog and directory data are global (P1-AD-17)
-        if obj == "account":
-            queries[coll] = {"record.data_region": {"$ne": region}}
+        if obj == "account":  # tombstones carry no record, so only live accounts are checked
+            queries[coll] = {"deleted": False, "record.data_region": {"$ne": region}}
         elif obj == "contact":
             queries[coll] = {"deleted": False, "record.accounts": {"$elemMatch": {"account_id": {"$nin": here}}}}
         else:

@@ -162,10 +162,13 @@ def run_job(db: Database, crm: CrmClient, name: str, worker: str | None = None, 
         logger.exception("job_failed", extra={"event": name})
         status, error = "failed", type(exc).__name__
     finished = now_fn()
-    return db.jobs.find_one_and_update({"_id": name, "lease_owner": worker}, {"$set": {
-        "lease_owner": None, "lease_expires_at": None, "last_status": status, "last_error": error,
-        "last_result": {str(k): str(v) for k, v in (result or {}).items()}, "last_finished_at": finished,
-        "next_run_at": finished + interval}}, return_document=ReturnDocument.AFTER)
+    done = {"lease_owner": None, "lease_expires_at": None, "last_status": status, "last_error": error,
+            "last_result": {str(k): str(v) for k, v in (result or {}).items()}, "last_finished_at": finished,
+            "next_run_at": finished + interval}
+    if status == "succeeded":
+        done["last_succeeded_at"] = finished  # readiness looks at this (integration/monitoring.stale_jobs)
+    return db.jobs.find_one_and_update({"_id": name, "lease_owner": worker}, {"$set": done},
+                                       return_document=ReturnDocument.AFTER)
 
 
 def run_due(db: Database, crm: CrmClient, worker: str | None = None, now_fn=utcnow) -> list[str]:
