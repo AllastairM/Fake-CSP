@@ -317,8 +317,8 @@ This sequence is proposed and may change after the Phase 0 audit. Broad feature 
 
 ## 12. Open product decisions
 
-1. CRM connection model: separate CRM deployment per tenant or future tenant-aware shared CRM service.
-2. Regional placement implementation details: tenant-region database routing, account-to-region mapping, and the permitted metadata/control-plane footprint.
+1. ~~CRM connection model~~ **Decided:** a separate CRM deployment per tenant through an adapter (V2-AD-005, §7). A future tenant-aware shared CRM service would need its own architecture decision.
+2. Regional placement implementation details. **Partly decided:** one database per tenant-region (V2-AD-004); one shared application deployment per region with a global control plane holding identity, membership and routing metadata only (CSP-D-111); the CRM account's `data_region` is the routing key and a missing region fails closed (CSP-D-112); tenant-wide data in the home region with published configuration copied to each region (CSP-D-113). Still open: the permitted cross-region aggregates.
 3. Configuration approval: direct publish by tenant admins or second approver for selected types.
 4. Team-level configuration: required at launch or tenant-wide configuration only.
 5. AI providers: approved providers, regions and data classifications.
