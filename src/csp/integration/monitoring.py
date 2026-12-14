@@ -52,13 +52,24 @@ def metrics(db: Database, now: datetime) -> dict:
     }
 
 
+def last_success(job: dict | None) -> datetime | None:
+    """When the job last succeeded. A run that raised still finishes, so finishing is not enough. Job
+    documents written before `last_succeeded_at` existed count their last run only if it succeeded."""
+    job = job or {}
+    if job.get("last_succeeded_at"):
+        return job["last_succeeded_at"]
+    return job.get("last_finished_at") if job.get("last_status") == "succeeded" else None
+
+
 def stale_jobs(db: Database, now: datetime) -> list[str]:
+    """Jobs that have not succeeded within STALE_FACTOR of their interval (at least 5 minutes): stopped, or
+    failing on every run. One failed run between successes does not count."""
     from .worker import JOBS
     out = []
     for name, (interval, _, _) in JOBS.items():
-        job = db.jobs.find_one({"_id": name}, {"last_finished_at": 1, "last_status": 1})
+        job = db.jobs.find_one({"_id": name}, {"last_finished_at": 1, "last_status": 1, "last_succeeded_at": 1})
         limit = max(interval * STALE_FACTOR, timedelta(minutes=5))
-        last = (job or {}).get("last_finished_at")
+        last = last_success(job)
         if last is None or now - as_utc(last) > limit:
             out.append(name)
     return out

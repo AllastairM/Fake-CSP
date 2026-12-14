@@ -50,6 +50,25 @@ def test_stale_jobs_and_stuck_queues_fail_readiness(db):
     assert not [c for c in r["checks"] if c["name"] == "inbox_oldest_minutes"][0]["ok"]
 
 
+def test_a_job_that_fails_every_run_fails_readiness_but_one_failure_does_not(db, monkeypatch):
+    now = utcnow()
+    _all_jobs_ran(db, now)
+
+    def broken(*_):
+        raise RuntimeError("synthetic failure")
+
+    interval, _, about = JOBS["residency"]
+    monkeypatch.setitem(JOBS, "residency", (interval, broken, about))
+    db.jobs.update_one({"_id": "residency"}, {"$set": {"last_succeeded_at": now - timedelta(days=4)}})
+    job = worker.run_job(db, None, "residency", force=True, now_fn=lambda: now)
+    assert job["last_status"] == "failed"  # it still "finished", just now
+    assert abs(job["last_finished_at"] - now) < timedelta(seconds=1)
+    r = monitoring.readiness(db, now)
+    assert not r["ok"] and [c for c in r["checks"] if c["name"] == "worker_jobs"][0]["detail"] == "residency"
+    db.jobs.update_one({"_id": "residency"}, {"$set": {"last_succeeded_at": now - timedelta(days=1)}})
+    assert monitoring.readiness(db, now)["ok"]  # one failure since a recent success is not stale
+
+
 def test_a_failed_residency_check_fails_readiness(db):
     now = utcnow()
     _all_jobs_ran(db, now)
