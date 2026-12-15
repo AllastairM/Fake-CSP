@@ -1,8 +1,8 @@
 openapi: 3.1.0
 info:
   title: Fake-CRM service API for Fake-CSP
-  version: 1.3.0
-  summary: "What the CSP needs from the CRM. Implemented by Fake-CRM at /api/service/v1. 1.1.0 adds object_scopes to the access grant; 1.2.0 adds the product split to ARR movements; 1.3.0 documents the migration-only success plan and risk play records and adds objective evidence and risk play updates to them."
+  version: 1.4.0
+  summary: "What the CSP needs from the CRM. Implemented by Fake-CRM at /api/service/v1. 1.1.0 adds object_scopes to the access grant; 1.2.0 adds the product split to ARR movements; 1.3.0 documents the migration-only success plan and risk play records and adds objective evidence and risk play updates to them; 1.4.0 adds the optional region filter to batch sync."
   description: |
     Status: **draft for Phase 1 review.** Fake-CRM implements this in guide Phase 3 through
     its own pull requests. Rules that shapes cannot express are in
@@ -184,6 +184,7 @@ paths:
         - $ref: "#/components/parameters/Cursor"
         - {name: ids, in: query, schema: {type: string}, description: Comma-separated ids (up to 100), for reconciliation fetches}
         - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 500, default: 200}}
+        - $ref: "#/components/parameters/SyncRegion"
         - $ref: "#/components/parameters/RequestId"
       responses:
         "200": {description: One page, content: {application/json: {schema: {$ref: "#/components/schemas/SyncPage"}}}}
@@ -199,6 +200,7 @@ paths:
         - $ref: "#/components/parameters/SyncObject"
         - $ref: "#/components/parameters/Cursor"
         - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 5000, default: 1000}}
+        - $ref: "#/components/parameters/SyncRegion"
         - $ref: "#/components/parameters/RequestId"
       responses:
         "200": {description: One page of ids, content: {application/json: {schema: {$ref: "#/components/schemas/SyncIdsPage"}}}}
@@ -308,6 +310,21 @@ components:
       in: path
       required: true
       schema: {$ref: "#/components/schemas/SyncObjectName"}
+    SyncRegion:
+      name: region
+      in: query
+      schema: {$ref: "#/components/schemas/DataRegion"}
+      description: >-
+        Since 1.4.0. Only the records that belong to this data region, so a regional cell never receives another
+        region's records. Omitted: every region, as before. An account belongs to its `data_region`; usage summaries
+        go with their account; hierarchy edges are sent to the region of either account; contacts are sent to every
+        region where they have an account, with `accounts` trimmed to that region's accounts (contacts with no
+        account are not sent to any region); every other account-bound object goes with its account. Products and
+        users are the same for every region and are not filtered. Batch pages also include accounts that have left
+        the region (with their new `data_region`), so the region can drop its copy; the id list does not. Tombstones
+        are not filtered (ids only). A record that leaves a region without changing (a contact whose last link there
+        is removed, or the records of an account that moves) is corrected by reconciliation against the region's id
+        list. Unknown values are rejected with 400 `invalid_parameter`; a cursor is bound to its region.
   responses:
     Error:
       description: Error

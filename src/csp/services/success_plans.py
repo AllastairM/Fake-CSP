@@ -20,6 +20,7 @@ from datetime import date, datetime
 
 from pymongo.database import Database
 
+from .. import residency
 from ..access import Grant
 from ..audit import audit, diff
 from ..crm_client import CrmClient, integration
@@ -269,7 +270,7 @@ def import_from_crm(db: Database, crm: CrmClient, user: CurrentUser | None) -> d
     acting, cursor, out = integration(getattr(user, "id", None)), None, {"imported": 0, "updated": 0, "kept": 0}
     now = utcnow()
     while True:
-        page = crm.sync_page(acting, "success_plan", cursor=cursor, limit=200)
+        page = crm.sync_page(acting, "success_plan", cursor=cursor, limit=200, region=residency.cell())
         for item in page["items"]:
             if item.get("deleted") or not item.get("record"):
                 continue

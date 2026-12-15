@@ -234,10 +234,10 @@ def test_expired_cursor_restarts_the_pass(db, monkeypatch):
     monkeypatch.setattr(sync, "PAGE_SIZE", 5)
 
     class Expired(FakeCrmClient):
-        def sync_page(self, acting, obj, updated_since=None, cursor=None, ids=None, limit=200):
+        def sync_page(self, acting, obj, updated_since=None, cursor=None, ids=None, limit=200, region=None):
             if cursor == "10":
                 raise CrmCursorExpired("old cursor")
-            return super().sync_page(acting, obj, updated_since, cursor, ids, limit)
+            return super().sync_page(acting, obj, updated_since, cursor, ids, limit, region)
 
     db.sync_checkpoints.insert_one({"_id": "account", "watermark": None, "cursor": "10", "pass_since": None,
                                     "lease_owner": None, "lease_expires_at": None})
@@ -427,7 +427,7 @@ def _client(handler, **kw):
                          http=httpx.Client(transport=httpx.MockTransport(handler)), sleep=lambda s: None, **kw)
 
 
-META = {"contract_version": "1.3.0", "server_time": "2026-12-09T10:00:00Z",
+META = {"contract_version": "1.4.0", "server_time": "2026-12-09T10:00:00Z",
         "ownership": {"csm_assignment": "crm", "health": "crm", "success_plans": "crm", "risk_plays": "crm"}}
 
 
@@ -482,7 +482,7 @@ def test_retries_honour_retry_after_then_succeed():
 
     c = HttpCrmClient("https://crm.example/api/service/v1", "k", TEST_SIGNING_KEY,
                       http=httpx.Client(transport=httpx.MockTransport(handler)), sleep=sleeps.append)
-    assert c.get_meta()["contract_version"] == "1.3.0"
+    assert c.get_meta()["contract_version"] == "1.4.0"
     assert sleeps == [2.0, 1.0] and len({r.headers["x-csp-assertion"] for r in calls}) == 3
 
 

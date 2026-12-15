@@ -142,3 +142,77 @@ def test_only_three_writes_and_each_needs_an_idempotency_key():
     assert len(writes) == 3
     for _m, _p, op in writes:
         assert "#/components/parameters/IdempotencyKey" in [x.get("$ref") for x in op.get("parameters", [])]
+
+
+# ---- contract 1.4.0: the batch sync region filter (CSP-D-125) -------------------------------------------------
+
+def test_both_sync_routes_take_an_optional_region_of_the_data_regions():
+    param = OPENAPI["components"]["parameters"]["SyncRegion"]
+    assert param["in"] == "query" and param["name"] == "region" and not param.get("required")
+    assert param["schema"] == {"$ref": "#/components/schemas/DataRegion"}
+    for path in ("/sync/{object}", "/sync/{object}/ids"):
+        refs = [p.get("$ref") for p in OPENAPI["paths"][path]["get"]["parameters"]]
+        assert "#/components/parameters/SyncRegion" in refs, path
+    from csp.crm_client.fake import SYNC_REGIONS
+    assert set(SYNC_REGIONS) == set(SCHEMAS["DataRegion"]["enum"])
+
+
+@pytest.mark.parametrize("region", ["us-east-1", "eu-west-1"])
+def test_fake_region_filtered_sync_matches_the_contract_and_holds_only_that_region(region):
+    fake = FakeCrmClient()
+    here = {a["id"] for a in fake._data["accounts"] if a["data_region"] == region}
+    assert here and len(here) < len(fake._data["accounts"])
+    for obj in ("account", "hierarchy_edge", "contact", "product", "contract", "subscription", "renewal",
+                "arr_movement", "opportunity", "usage_summary", "user"):
+        page = fake.sync_page(integration(), obj, limit=1000, region=region)
+        assert_valid("SyncPage", page)
+        ids = fake.sync_ids(integration(), obj, region=region)
+        assert_valid("SyncIdsPage", ids)
+        assert {i["id"] for i in ids["items"]} == {i["id"] for i in page["items"]}, obj
+        everything = fake.sync_page(integration(), obj, limit=1000)["items"]
+        for item in page["items"]:
+            rec = item["record"]
+            if obj == "account":
+                assert rec["data_region"] == region
+            elif obj == "hierarchy_edge":
+                assert {rec["parent_id"], rec["child_id"]} & here
+            elif obj == "contact":
+                assert rec["accounts"] and {link["account_id"] for link in rec["accounts"]} <= here
+            elif obj in ("product", "user"):
+                pass
+            else:
+                assert rec["account_id"] in here, obj
+        if obj in ("product", "user"):  # the same for every region
+            assert len(page["items"]) == len(everything)
+
+
+def test_fake_refuses_an_unknown_region_and_a_cursor_of_another_region():
+    from csp.crm_client import CrmRejected
+    fake = FakeCrmClient()
+    with pytest.raises(CrmRejected) as bad:
+        fake.sync_page(integration(), "account", region="ap-south-1")
+    assert bad.value.code == "invalid_parameter"
+    with pytest.raises(CrmRejected) as bad:
+        fake.sync_ids(integration(), "account", region="local")
+    assert bad.value.code == "invalid_parameter"
+    eu = fake.sync_page(integration(), "account", limit=2, region="eu-west-1")["next_cursor"]
+    assert eu
+    for other in ("us-east-1", None):
+        with pytest.raises(CrmRejected) as bad:
+            fake.sync_page(integration(), "account", cursor=eu, limit=2, region=other)
+        assert bad.value.code == "cursor_invalid"
+    unfiltered = fake.sync_page(integration(), "account", limit=2)["next_cursor"]
+    with pytest.raises(CrmRejected):
+        fake.sync_page(integration(), "account", cursor=unfiltered, limit=2, region="eu-west-1")
+
+
+def test_fake_pages_send_an_account_to_the_region_it_left_but_its_id_list_does_not():
+    fake = FakeCrmClient()
+    acc = next(a for a in fake._data["accounts"] if a["data_region"] == "eu-west-1")
+    fake.move_account(acc["id"], "us-east-1")
+    eu_page = {i["id"]: i for i in fake.sync_page(integration(), "account", limit=1000, region="eu-west-1")["items"]}
+    assert eu_page[acc["id"]]["record"]["data_region"] == "us-east-1"  # sent once more, with its new region
+    eu_ids = {i["id"] for i in fake.sync_ids(integration(), "account", region="eu-west-1")["items"]}
+    assert acc["id"] not in eu_ids
+    us_ids = {i["id"] for i in fake.sync_ids(integration(), "account", region="us-east-1")["items"]}
+    assert acc["id"] in us_ids

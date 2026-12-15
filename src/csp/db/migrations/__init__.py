@@ -52,10 +52,18 @@ def _config_lifecycle(db: Database) -> None:
     config_schema(db)
 
 
+def _sync_checkpoint_region(db: Database) -> None:
+    """Contract 1.4.0 (CSP-D-125): a sync checkpoint records the region its cursor and watermark were made for.
+    Every checkpoint written before then was made for every region (`region: None`): `csp.integration.sync`
+    keeps such a watermark in a regional cell and drops such a cursor, which the CRM would refuse there."""
+    db.sync_checkpoints.update_many({"region": {"$exists": False}}, {"$set": {"region": None}})
+
+
 STEPS: list[Step] = [
     Step(1, "v1_baseline", _v1_baseline),
     Step(2, "schema_migrations_index", _migrations_index),
     Step(3, "config_lifecycle", _config_lifecycle),
+    Step(4, "sync_checkpoint_region", _sync_checkpoint_region),
 ]
 
 LATEST = STEPS[-1].number

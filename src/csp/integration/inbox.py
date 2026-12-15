@@ -18,7 +18,7 @@ from datetime import datetime, timedelta
 from pymongo import ReturnDocument
 from pymongo.database import Database
 
-from .. import access, log
+from .. import access, log, residency
 from ..audit import audit
 from ..crm_client import CrmClient, CrmError, CrmUnavailable, integration
 from ..db import utcnow
@@ -74,7 +74,7 @@ def process(db: Database, crm: CrmClient, event: dict) -> str:
     if cached and cached["version"] >= version and event["type"] not in REFRESH_ALWAYS:
         return "ignored_stale"
     acting = integration()
-    page = crm.sync_page(acting, obj, ids=[rid])
+    page = crm.sync_page(acting, obj, ids=[rid], region=residency.cell())  # contract 1.4.0: this cell's region
     items = [i for i in page["items"] if i["id"] == rid]
     if not items:  # the CRM no longer has it
         cache.mark_deleted(db, obj, rid, version)

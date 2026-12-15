@@ -15,6 +15,7 @@ from datetime import date, datetime, timedelta
 
 from pymongo.database import Database
 
+from .. import residency
 from ..audit import audit
 from ..crm_client import CrmClient, integration
 from ..db import new_id, utcnow
@@ -44,7 +45,7 @@ def import_from_crm(db: Database, crm: CrmClient, user: CurrentUser | None) -> d
     out = {"imported": 0, "already": 0, "open": 0}
     now = utcnow()
     while True:
-        page = crm.sync_page(acting, "risk_play", cursor=cursor, limit=200)
+        page = crm.sync_page(acting, "risk_play", cursor=cursor, limit=200, region=residency.cell())
         for item in page["items"]:
             rec = item.get("record")
             if item.get("deleted") or not rec:

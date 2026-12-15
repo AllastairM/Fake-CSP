@@ -59,8 +59,13 @@ def upsert(db: Database, obj: str, item: dict, source: str) -> str:
             # guide Phase 10: a regional cell stores only its own region's records. A copy cached while the
             # record still belonged here (its account has since moved region) becomes a tombstone.
             if decision == residency.OTHER_REGION:
-                coll.update_one({"_id": item["id"], "deleted": False, "version": {"$lt": doc["version"]}},
-                                {"$set": {**doc, "deleted": True, "record": None}})
+                left = coll.update_one({"_id": item["id"], "deleted": False, "version": {"$lt": doc["version"]}},
+                                       {"$set": {**doc, "deleted": True, "record": None}})
+                if obj == "account" and left.modified_count:
+                    # The account left this region (contract 1.4.0 pages still send it once, with its new region).
+                    # Contacts here keep only their links to this region's accounts, as the CRM now trims them.
+                    db[CACHE["contact"]].update_many({"record.accounts.account_id": item["id"]},
+                                                     {"$pull": {"record.accounts": {"account_id": item["id"]}}})
             return decision
         doc["record"] = residency.minimise(db, obj, record)
     before = coll.find_one({"_id": item["id"]}) if obj in WATCHED else None

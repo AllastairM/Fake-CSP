@@ -56,3 +56,5 @@ each Atlas cluster has one region, and its backups are never copied to another r
   record and discards other regions' records in memory before storing. Personal data from the other region is
   therefore processed in transit, though never stored. A region filter on the CRM sync API (a contract change)
   would remove that. This is an open item for the release decision.
+  *V2 update:* resolved by CSP-D-125. With contract 1.4.0 each cell asks the sync API for its own region, so
+  the other region's records no longer cross the wire; the in-memory discard stays as a safety net.
