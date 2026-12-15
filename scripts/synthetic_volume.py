@@ -22,7 +22,9 @@ SAFE_NAMES = ("test", "drill", "perf", "synthetic")
 
 
 def _check_target(db: Database) -> None:
-    if not any(word in db.name for word in SAFE_NAMES):
+    # V2: tenant databases have generated names; a tenant provisioned as synthetic is marked so inside.
+    marked = bool((db.meta.find_one({"_id": "tenant"}) or {}).get("synthetic"))
+    if not marked and not any(word in db.name for word in SAFE_NAMES):
         raise SystemExit(f"Refusing to add synthetic volume to database {db.name!r}: its name must contain one of "
                          f"{', '.join(SAFE_NAMES)}")
 

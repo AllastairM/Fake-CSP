@@ -75,6 +75,13 @@ class Settings:
     # CSP-D-109: staging rehearsal only, synthetic data only. The AWS region hosting the cell instead of cell_region.
     rehearsal_host_region: str | None = None
     worker_expected: bool = True  # /readyz checks the worker's jobs (False for a web-only demo)
+    # V2 (CSP-D-111): the global control plane (tenant registry, platform users, memberships). Defaults to the
+    # MONGODB_URI cluster, in its own database.
+    control_mongodb_uri: str | None = None
+    control_db_name: str = "csp_control"
+    # V2: the tenant that the V1 paths without a tenant (/s/<token>, /api/inapp/v1/survey, /integrations/crm/events)
+    # still serve, so links and webhooks made before tenancy keep working (D-07, D-12). Empty: those paths answer 404.
+    legacy_tenant_id: str | None = None
 
     @property
     def is_production(self) -> bool:
@@ -129,6 +136,9 @@ def load_settings() -> Settings:
         aws_region=os.environ.get("AWS_REGION") or None,
         rehearsal_host_region=os.environ.get("CSP_REHEARSAL_HOST_REGION") or None,
         worker_expected=os.environ.get("CSP_WORKER_EXPECTED", "true").lower() == "true",
+        control_mongodb_uri=os.environ.get("CONTROL_MONGODB_URI") or None,
+        control_db_name=os.environ.get("CSP_CONTROL_DB") or "csp_control",
+        legacy_tenant_id=os.environ.get("CSP_LEGACY_TENANT") or None,
     )
     validate(settings, secret_provided=bool(secret))
     return settings

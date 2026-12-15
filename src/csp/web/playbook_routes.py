@@ -5,7 +5,6 @@ from __future__ import annotations
 from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse
 
-from ..db import get_db
 from ..security import can, require
 from ..services import (
     Invalid,
@@ -20,7 +19,7 @@ from ..services import (
 )
 from ..services.assignments import may_write, names, team_member_ids
 from .customer_routes import _account_for_write, _grant, load_account
-from .deps import current_user, flash, form_data, render
+from .deps import current_user, flash, form_data, render, tcrm, tdb
 
 router = APIRouter()
 VIEWS = ("work", "running", "library", "plans")
@@ -44,7 +43,7 @@ def _selectors(db) -> dict:
 async def playbooks_home(request: Request, view: str = "work", status: str = "active", template: str = "",
                          team: str = "", category: str = ""):
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "playbook_execution")
     playbook_library.ensure(db)
     grant = _grant(request, user)
@@ -77,7 +76,7 @@ async def playbooks_home(request: Request, view: str = "work", status: str = "ac
         rows = success_plans.for_accounts(db, grant)
         ctx.update(plans=rows, account_names=_account_names(db, {r["account_id"] for r in rows}),
                    plan_labels=success_plans.LABELS,
-                   plan_owner=success_plans.owner_flag(db, request.app.state.crm))
+                   plan_owner=success_plans.owner_flag(db, tcrm(request)))
     return render(request, "playbooks.html", user, **ctx)
 
 
@@ -91,7 +90,7 @@ def _account_names(db, ids: set) -> dict:
 @router.get("/playbooks/templates/new")
 async def template_new(request: Request):
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "playbook_template", "write")
     return render(request, "playbook_template_new.html", user, categories=playbooks.CATEGORIES,
                   segment_fields=playbooks.SEGMENT_FIELDS)
@@ -101,7 +100,7 @@ async def template_new(request: Request):
 async def template_create(request: Request):
     form = await form_data(request)
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "playbook_template", "write")
     tid = playbooks.create(db, user, form)
     flash(request, "Template created as a draft. Add its steps, then publish it.", "success")
@@ -111,7 +110,7 @@ async def template_create(request: Request):
 @router.get("/playbooks/templates/{template_id}")
 async def template_builder(request: Request, template_id: str, node: str = ""):
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "playbook_template", record_id=template_id)
     t = playbooks.get(db, template_id)
     if t is None or (t.get("hidden") and not can(user, "playbook_template", "write")):
@@ -132,7 +131,7 @@ async def template_builder(request: Request, template_id: str, node: str = ""):
 
 def _template_for_write(request: Request, template_id: str):
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "playbook_template", "write", record_id=template_id)
     t = playbooks.get(db, template_id)
     if t is None:
@@ -229,7 +228,7 @@ async def template_action(request: Request, template_id: str, action: str):
 @router.get("/playbooks/templates/{template_id}/versions/{number}")
 async def template_version(request: Request, template_id: str, number: int):
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "playbook_template", record_id=template_id)
     v = playbooks.version(db, template_id, number)
     if v is None:
@@ -246,7 +245,7 @@ async def template_version(request: Request, template_id: str, number: int):
 async def launch(request: Request, account_id: str):
     form = await form_data(request)
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "playbook_execution", "write", record_id=account_id)
     grant, account = _account_for_write(request, user, account_id)
     ex = executions.launch(db, user, grant, account, form.get("template_id") or "", form.get("owner_id") or "")
@@ -257,7 +256,7 @@ async def launch(request: Request, account_id: str):
 @router.get("/playbooks/executions/{execution_id}")
 async def execution_detail(request: Request, execution_id: str):
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "playbook_execution", record_id=execution_id)
     grant = _grant(request, user)
     ex = executions.get(db, execution_id)
@@ -288,7 +287,7 @@ async def execution_detail(request: Request, execution_id: str):
 async def execution_action(request: Request, execution_id: str, action: str):
     form = await form_data(request)
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "playbook_execution", "write", record_id=execution_id)
     grant = _grant(request, user)
     if action == "pause":
@@ -321,7 +320,7 @@ async def execution_action(request: Request, execution_id: str, action: str):
 async def task_add(request: Request, account_id: str):
     form = await form_data(request)
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "task", "write", record_id=account_id)
     grant, account = _account_for_write(request, user, account_id)
     tasks.add_manual(db, user, grant, account, form)
@@ -333,7 +332,7 @@ async def task_add(request: Request, account_id: str):
 async def task_action(request: Request, task_id: str, action: str):
     form = await form_data(request)
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "task", "write", record_id=task_id)
     grant = _grant(request, user)
     if action == "complete":
@@ -356,10 +355,10 @@ async def task_action(request: Request, task_id: str, action: str):
 
 def _plan_write(request: Request, account_id: str):
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "success_plan", "write", record_id=account_id)
     grant, account = _account_for_write(request, user, account_id)
-    return user, db, grant, account, success_plans.owner_flag(db, request.app.state.crm)
+    return user, db, grant, account, success_plans.owner_flag(db, tcrm(request))
 
 
 def _to_plan(account_id: str, anchor: str = "") -> RedirectResponse:

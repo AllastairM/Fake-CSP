@@ -10,11 +10,10 @@ from __future__ import annotations
 from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse
 
-from ..db import get_db
 from ..security import can, require
 from ..services import ai, intelligence
 from .customer_routes import _account_for_write, _grant
-from .deps import current_user, flash, form_data, render
+from .deps import current_user, flash, form_data, render, tdb
 
 router = APIRouter()
 
@@ -22,7 +21,7 @@ router = APIRouter()
 @router.get("/intelligence")
 async def intelligence_home(request: Request, signal: str = "", sentiment: str = ""):
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "intelligence")
     grant = _grant(request, user)
     signal = signal if signal in ("renewal_risk", "expansion") else ""
@@ -38,7 +37,7 @@ async def intelligence_home(request: Request, signal: str = "", sentiment: str =
 @router.get("/intelligence/settings")
 async def intelligence_settings(request: Request):
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "ai_settings")
     return render(request, "intelligence_settings.html", user, settings=intelligence.settings(db),
                   provider=intelligence._provider(db), regions=ai.REGIONS, can_edit=can(user, "ai_settings", "write"))
@@ -48,7 +47,7 @@ async def intelligence_settings(request: Request):
 async def intelligence_settings_save(request: Request):
     form = await form_data(request)
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     regions = form.get("regions_enabled")
     form["regions_enabled"] = regions if isinstance(regions, list) else [regions] if regions else []
     intelligence.save_settings(db, user, form)
@@ -64,7 +63,7 @@ def _back(account_id: str) -> RedirectResponse:
 async def account_refresh(request: Request, account_id: str):
     await form_data(request)
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "intelligence", record_id=account_id)
     grant, account = _account_for_write(request, user, account_id)
     run = intelligence.refresh(db, user, grant, account)
@@ -79,7 +78,7 @@ async def account_refresh(request: Request, account_id: str):
 async def account_feedback(request: Request, account_id: str, insight_id: str):
     form = await form_data(request)
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "ai_feedback", "write", record_id=account_id)
     grant, account = _account_for_write(request, user, account_id)
     intelligence.give_feedback(db, user, grant, account, insight_id, form.get("helpful", ""), form.get("comment", ""))
@@ -91,7 +90,7 @@ async def account_feedback(request: Request, account_id: str, insight_id: str):
 async def account_correct(request: Request, account_id: str, insight_id: str):
     form = await form_data(request)
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "ai_feedback", "write", record_id=account_id)
     grant, account = _account_for_write(request, user, account_id)
     intelligence.correct(db, user, grant, account, insight_id, form.get("value", ""), form.get("reason", ""))
@@ -103,7 +102,7 @@ async def account_correct(request: Request, account_id: str, insight_id: str):
 async def account_action(request: Request, account_id: str, key: str):
     form = await form_data(request)
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "ai_feedback", "write", record_id=account_id)
     grant, account = _account_for_write(request, user, account_id)
     intelligence.set_action(db, user, grant, account, key, form.get("status", ""), form.get("note", ""))

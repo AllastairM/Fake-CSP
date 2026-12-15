@@ -68,6 +68,11 @@ CSP-D-111 to CSP-D-115. Do not repeat Phase 0; use its outputs as inputs.
 
 ### Phase 1 – Tenant control plane and database-per-tenant foundation
 
+**Status: complete** (report: [phase-1/PHASE_1_REPORT.md](phase-1/PHASE_1_REPORT.md)). Accepted by the project owner
+on 2026-12-15 with CSP-D-116 to CSP-D-121. Carried into later phases: routing every per-account write by region
+(CSP-D-112), copying published configuration to regional databases (CSP-D-113), tenant administration and a
+secrets-manager scheme.
+
 Work:
 - Control-plane store: `tenants`, `platform_users`, `tenant_memberships`, `platform_audit`, provisioning and migration
   job state (architecture §5.3).

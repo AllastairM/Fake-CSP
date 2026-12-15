@@ -76,7 +76,9 @@ def test_google_wrong_workspace_domain_is_refused(google_client):
     assert c.get("/auth/callback").status_code == 403
 
 
-def test_google_unprovisioned_user_is_refused_and_audited(google_client, db):
+def test_google_unprovisioned_user_is_refused_and_audited(google_client, db, platform):
     c = google_client({"email": "stranger@example.com", "email_verified": True})
     assert c.get("/auth/callback").status_code == 403
-    assert db.audit_log.find_one({"action": "login_denied"})
+    # V2: a stranger belongs to no tenant, so the denial is a platform audit event (no email stored)
+    denied = platform.control.db.platform_audit.find_one({"action": "login_denied"})
+    assert denied and "stranger" not in str(denied)

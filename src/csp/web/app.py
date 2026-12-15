@@ -9,21 +9,34 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
-from .. import log, seed
+from .. import log
 from ..audit import audit
 from ..config import Settings, load_settings
-from ..crm_client import CrmClient, CrmForbidden, CrmNotLinked, CrmUnavailable, make_client
-from ..db import connect, get_db, utcnow
+from ..crm_client import CrmClient, CrmForbidden, CrmNotLinked, CrmUnavailable
+from ..db import utcnow
 from ..identity import link_crm_user
 from ..security import CurrentUser, Forbidden
 from ..services import Invalid
-from .deps import CSRFError, LoginRequired, csrf_token, flash, form_data, maybe_user, render, safe_back, safe_next
+from ..tenancy.platform import Platform
+from ..tenancy.provider import TenantUnavailable
+from .deps import (
+    CSRFError,
+    LoginRequired,
+    TenantRequired,
+    csrf_token,
+    flash,
+    form_data,
+    maybe_user,
+    render,
+    safe_back,
+    safe_next,
+)
 
-NO_STORE_PREFIXES = ("/accounts", "/assignments", "/products", "/health", "/intelligence", "/revenue", "/playbooks", "/automation",
+NO_STORE_PREFIXES = ("/tenants", "/t/", "/accounts", "/assignments", "/products", "/health", "/intelligence", "/revenue", "/playbooks", "/automation",
                      "/surveys", "/reports", "/admin", "/audit", "/api", "/integration", "/s/", "/demo", "/views",
                      "/tasks", "/success-plans")
 NO_STORE_PATHS = ("/", "/readyz")  # the dashboard shows portfolio data (guide Phase 10)
-TOKEN_PATHS = ("/s/",)  # survey links: the token in the path is a secret and never logged
+TOKEN_PATHS = ("/s/", "/t/")  # survey links (/s/<token>, /t/<tenant>/s/<token>): the token is a secret  # survey links: the token in the path is a secret and never logged
 logger = log.get_logger("web")
 
 
@@ -33,13 +46,15 @@ class BadRequest(Exception):
         self.message = message
 
 
-def create_app(settings: Settings | None = None, crm: CrmClient | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, platform: Platform | None = None) -> FastAPI:
+    """`platform`: tests pass one built on their own mock client; otherwise it is built from the settings."""
     settings = settings or load_settings()
     log.configure(settings.log_level)
     app = FastAPI(title="Fake-CSP", version="0.10.0", docs_url="/api/docs", redoc_url=None,
                   openapi_url="/api/openapi.json")
     app.state.settings = settings
-    app.state.crm = crm or make_client(settings)
+    app.state.platform = platform = platform or Platform.from_settings(settings)
+    app.state.default_tenant_id = None  # development only: the tenant dev sign-in enters by default
     from ..services import intelligence
     intelligence.configure(settings.ai_provider)
     from ..services import survey_mail
@@ -50,21 +65,21 @@ def create_app(settings: Settings | None = None, crm: CrmClient | None = None) -
                        max_age=12 * 3600, same_site="lax", https_only=settings.is_production)
     app.mount("/static", StaticFiles(directory=str(Path(__file__).parent / "static")), name="static")
 
-    db = connect(settings.mongodb_uri, settings.db_name)
-    if settings.seed_on_start:
-        seed.run(db)
-    if settings.crm_mode == "fake":
-        for capability in settings.fake_crm_csp_owns:
-            app.state.crm.ownership[capability] = "csp"
-        if settings.seed_on_start:
-            bootstrap_fake_cache(db, app.state.crm, demo_activities=settings.demo_activities)
-        if not settings.is_production:  # guide Phase 9: the sample customer app that proves in-app surveys
-            from ..services import survey_inapp
-            survey_inapp.ensure_demo_app(db, survey_mail.base_url())
+    if settings.seed_on_start:  # development: synthetic tenants on the fake (or local live) CRM; never production
+        from ..tenancy import dev
+        ids = dev.ensure_dev_tenants(platform, settings)
+        app.state.default_tenant_id = ids[0]
+        for tid in ids:
+            ctx = platform.context_for_background(tid)
+            if ctx.crm.mode == "fake":
+                bootstrap_fake_cache(ctx.db, ctx.crm, demo_activities=settings.demo_activities)
+                if not settings.is_production:  # guide Phase 9: the sample customer app that proves in-app surveys
+                    from ..services import survey_inapp
+                    survey_inapp.ensure_demo_app(ctx.db, survey_mail.base_url())
     app.state.worker_stop = None
-    if settings.worker_enabled:  # guide Phase 3: sync, events and write-backs in this process
+    if settings.worker_enabled:  # guide Phase 3: sync, events and write-backs in this process, for every tenant
         from ..integration import worker
-        app.state.worker_stop = worker.start_background(db, app.state.crm)
+        app.state.worker_stop = worker.start_background(platform)
 
     @app.middleware("http")
     async def security_headers(request: Request, call_next):
@@ -124,6 +139,16 @@ def create_app(settings: Settings | None = None, crm: CrmClient | None = None) -
             return JSONResponse({"detail": "Authentication required"}, status_code=401)
         return RedirectResponse(f"/login?next={request.url.path}", status_code=303)
 
+    @app.exception_handler(TenantRequired)
+    async def _tenant_required(request: Request, exc: TenantRequired):
+        if wants_json(request):
+            return JSONResponse({"detail": "Choose a workspace first"}, status_code=403)
+        return RedirectResponse("/tenants", status_code=303)
+
+    @app.exception_handler(TenantUnavailable)
+    async def _tenant_unavailable(request: Request, exc: TenantUnavailable):
+        return error_page(request, 404, "Not found", "That record does not exist.")  # never say which tenant
+
     @app.exception_handler(Forbidden)
     async def _forbidden(request: Request, exc: Forbidden):
         return error_page(request, 403, "Access denied", exc.message)
@@ -132,7 +157,7 @@ def create_app(settings: Settings | None = None, crm: CrmClient | None = None) -
     async def _crm_forbidden(request: Request, exc: CrmForbidden):
         user = maybe_user(request)
         if user:  # record the refusal on the CSP side too (path only, no CRM data)
-            audit(get_db(), user, "crm_denied", "crm", None, detail={"path": request.url.path[:200]})
+            audit(request.state.tenant.db, user, "crm_denied", "crm", None, detail={"path": request.url.path[:200]})
         return error_page(request, 403, "Access denied by the CRM", exc.message)
 
     @app.exception_handler(CrmNotLinked)
@@ -175,31 +200,68 @@ def create_app(settings: Settings | None = None, crm: CrmClient | None = None) -
                        server_metadata_url="https://accounts.google.com/.well-known/openid-configuration",
                        client_kwargs={"scope": "openid email profile"})
 
-    def _start_session(request: Request, user_doc: dict, method: str):
-        # Re-match the verified email to a CRM user at every sign-in (ROLE_MAPPING section 2).
-        user_doc = link_crm_user(get_db(), app.state.crm, user_doc)
-        get_db().users.update_one({"_id": user_doc["_id"]}, {"$set": {"last_login_at": utcnow()}})
-        request.session.clear()
-        request.session.update({"uid": user_doc["_id"], "csrf": None})
+    def _enter(request: Request, person: dict, tenant_id: str | None, method: str):
+        """Start a fresh session for `person` and, if given, enter `tenant_id` (membership re-checked)."""
+        request.session.clear()  # nothing from a previous person or tenant survives
+        request.session.update({"uid": person["_id"], "csrf": None})
         csrf_token(request)
-        audit(get_db(), CurrentUser.from_doc(user_doc), "login", "user", user_doc["_id"], detail={"method": method})
+        platform.control.db.platform_users.update_one({"_id": person["_id"]}, {"$set": {"last_login_at": utcnow()}})
+        platform.control.audit(person["_id"], "login", None, {"method": method})
+        if tenant_id:
+            try:
+                _enter_tenant(request, person["_id"], tenant_id, method)
+            except TenantUnavailable:
+                request.session.clear()  # no half-entered session: the person is not signed in at all
+                raise
+
+    def _enter_tenant(request: Request, platform_user_id: str, tenant_id: str, method: str):
+        ctx = platform.context_for_user(tenant_id, platform_user_id)  # raises TenantUnavailable / NotAMember
+        m = platform.control.membership(tenant_id, platform_user_id)
+        user_doc = ctx.db.users.find_one({"_id": m["tenant_user_id"], "active": True})
+        if not user_doc:
+            raise TenantUnavailable("no tenant user")
+        # Re-match the verified email to a CRM user of this tenant's CRM at every entry (ROLE_MAPPING section 2).
+        user_doc = link_crm_user(ctx.db, ctx.crm, user_doc)
+        ctx.db.users.update_one({"_id": user_doc["_id"]}, {"$set": {"last_login_at": utcnow()}})
+        request.session["tid"] = tenant_id
+        user = CurrentUser.from_doc({**user_doc, "role": ctx.tenant_role, "is_admin": ctx.is_admin})
+        audit(ctx.db, user, "login", "user", user_doc["_id"], detail={"method": method})
+
+    def _land(request: Request, person: dict, method: str, next_url: str = "/"):
+        """After sign-in: enter the only tenant, or choose among several."""
+        choices = platform.user_tenants(person["_id"])
+        if len(choices) == 1:
+            _enter_tenant(request, person["_id"], choices[0]["tenant"]["_id"], method)
+            return RedirectResponse(safe_next(next_url), status_code=303)
+        return RedirectResponse("/tenants", status_code=303)
 
     @app.get("/login")
     async def login(request: Request, next: str = "/"):
         users = []
-        if settings.auth_mode == "dev":
-            users = list(get_db().users.find({"active": True}).sort([("role", 1), ("name", 1)]))
+        if settings.auth_mode == "dev" and app.state.default_tenant_id:
+            try:
+                ctx = platform.context_for_background(app.state.default_tenant_id)
+                users = list(ctx.db.users.find({"active": True}).sort([("role", 1), ("name", 1)]))
+            except TenantUnavailable:
+                users = []
         return render(request, "login.html", None, dev_users=users, next=safe_next(next))
 
     @app.post("/auth/dev")
     async def dev_login(request: Request):
+        """Development only: sign in as a member of a tenant (default: the development default tenant)."""
         if settings.auth_mode != "dev" or settings.is_production:
             raise Forbidden("Development sign-in is disabled.")
         form = await form_data(request)
-        user = get_db().users.find_one({"_id": form.get("user_id"), "active": True})
-        if not user:
+        tenant_id = form.get("tenant_id") or app.state.default_tenant_id
+        m = platform.control.db.tenant_memberships.find_one({"tenant_id": tenant_id, "status": "active",
+                                                              "tenant_user_id": form.get("user_id")})
+        person = platform.control.platform_user(m["platform_user_id"]) if m else None
+        if not person or person.get("status") != "active":
             raise BadRequest("Unknown or inactive user")
-        _start_session(request, user, "dev")
+        try:
+            _enter(request, person, tenant_id, "dev")
+        except TenantUnavailable:
+            raise BadRequest("Unknown or inactive user") from None
         return RedirectResponse(safe_next(form.get("next")), status_code=303)
 
     @app.get("/auth/google")
@@ -219,11 +281,42 @@ def create_app(settings: Settings | None = None, crm: CrmClient | None = None) -
             raise Forbidden("Your Google email address is not verified.")
         if settings.google_allowed_domain and info.get("hd") != settings.google_allowed_domain:
             raise Forbidden("Sign in with your company Google Workspace account.")
-        user = get_db().users.find_one({"email": email, "active": True})
-        if not user:
-            audit(get_db(), None, "login_denied", "user", None, detail={"reason": "not provisioned"})
+        person = platform.control.platform_user_by_email(email)
+        if not person or person.get("status") != "active" or not platform.user_tenants(person["_id"]):
+            platform.control.audit(None, "login_denied", None, {"reason": "not provisioned"})
             raise Forbidden("Your account is not provisioned in the CSP. Ask an administrator.")
-        _start_session(request, user, "google")
+        _enter(request, person, None, "google")
+        return _land(request, person, "google")
+
+    @app.get("/tenants")
+    async def tenants_page(request: Request):
+        """Choose the workspace to enter (V2 PRD §8: deliberate switching)."""
+        uid = request.session.get("uid")
+        person = platform.control.platform_user(uid)
+        if not person or person.get("status") != "active":
+            raise LoginRequired()
+        choices = platform.user_tenants(uid)
+        user = maybe_user(request)
+        return render(request, "tenants.html", user, choices=choices, person=person,
+                      active=request.session.get("tid") if user else None)
+
+    @app.post("/tenants/switch")
+    async def switch_tenant(request: Request):
+        """Enter another tenant: the session is replaced, so nothing tenant-specific (CSRF token, flash messages,
+        cached authorization) carries over, and the membership is checked again."""
+        form = await form_data(request)
+        uid = request.session.get("uid")
+        person = platform.control.platform_user(uid)
+        if not person or person.get("status") != "active":
+            raise LoginRequired()
+        target = form.get("tenant_id")
+        allowed = {c["tenant"]["_id"] for c in platform.user_tenants(uid)}
+        if target not in allowed:
+            platform.control.audit(uid, "tenant_switch_denied", None, {})
+            raise Forbidden("You cannot enter that workspace.")
+        previous = request.session.get("tid")
+        _enter(request, person, target, "switch")
+        platform.control.audit(uid, "tenant_switch", target, {"from": previous})
         return RedirectResponse("/", status_code=303)
 
     @app.post("/logout")
@@ -231,34 +324,45 @@ def create_app(settings: Settings | None = None, crm: CrmClient | None = None) -
         await form_data(request)
         user = maybe_user(request)
         if user:
-            audit(get_db(), user, "logout", "user", user.id)
+            audit(request.state.tenant.db, user, "logout", "user", user.id)
         request.session.clear()
         return RedirectResponse("/login", status_code=303)
 
     @app.get("/healthz")
     async def healthz():
-        """Liveness and database connectivity. No secrets, no record data."""
+        """Liveness and control-plane connectivity. No secrets, no record data, no tenant names."""
         try:
-            get_db().command("ping")
+            platform.control.db.command("ping")
             db_ok = True
         except Exception:  # noqa: BLE001 - any driver error means the database is not usable
             logger.exception("database ping failed", extra={"event": "healthz"})
             db_ok = False
-        crm = app.state.crm.status()
+        crm = None
+        if db_ok:  # every served tenant's CRM connection; status only, never which tenant
+            statuses = [ctx.crm.status() for ctx in platform.background_contexts()]
+            if statuses:
+                modes = {s.get("mode") for s in statuses}
+                crm = {"ok": all(s.get("ok", False) for s in statuses),
+                       "mode": modes.pop() if len(modes) == 1 else "mixed"}
         body = {"status": "ok" if db_ok else "degraded", "version": app.version, "env": settings.env,
                 "database": {"ok": db_ok, "kind": "mock" if settings.uses_mock_db else "mongodb"},
-                "crm": {"ok": crm.get("ok", False), "mode": crm.get("mode")}}
+                "crm": crm, "tenants": len(platform.served_tenants()) if db_ok else None}
         return JSONResponse(body, status_code=200 if db_ok else 503)
 
     @app.get("/readyz")
     async def readyz():
-        """Readiness for the load balancer and uptime checks (guide Phase 10): database, worker jobs, stuck
-        queues and the residency check. Check names and pass or fail only."""
+        """Readiness for the load balancer and uptime checks (guide Phase 10): each check must pass for every tenant
+        this cell serves. Check names and pass or fail only; never which tenant."""
         from ..integration import monitoring
-        result = monitoring.readiness(get_db(), utcnow(), worker_expected=settings.worker_expected)
-        body = {"status": "ready" if result["ok"] else "not_ready", "version": app.version,
-                "cell": settings.cell_region, "checks": [{"name": c["name"], "ok": c["ok"]} for c in result["checks"]]}
-        return JSONResponse(body, status_code=200 if result["ok"] else 503)
+        checks: dict[str, bool] = {}
+        for ctx in platform.background_contexts():
+            result = monitoring.readiness(ctx.db, utcnow(), worker_expected=settings.worker_expected)
+            for c in result["checks"]:
+                checks[c["name"]] = checks.get(c["name"], True) and c["ok"]
+        ok = all(checks.values())
+        body = {"status": "ready" if ok else "not_ready", "version": app.version, "cell": settings.cell_region,
+                "checks": [{"name": n, "ok": v} for n, v in checks.items()]}
+        return JSONResponse(body, status_code=200 if ok else 503)
 
     from . import (
         api,

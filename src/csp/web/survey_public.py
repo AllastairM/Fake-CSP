@@ -8,6 +8,10 @@ where browsers block cookies. Tokens never reach the request log (see `app.py`) 
 The in-app API is server-to-server: the customer-facing app signs each request with its Ed25519 key (registered by
 CS Ops) and gets back either no survey or a one-time embed link. The embedded page may be framed only by that app's
 origin (CSP ``frame-ancestors``).
+
+V2: every public path names its tenant (`/t/<tenant id>/s/<token>`, `/api/inapp/v1/t/<tenant id>/survey`). The
+tenant id only chooses which tenant database to look the token or app key up in; a token or key from another tenant
+is simply not found there. The pre-tenancy paths serve the legacy tenant (CSP_LEGACY_TENANT) only, else 404.
 """
 from __future__ import annotations
 
@@ -16,9 +20,10 @@ import json
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
-from ..db import as_utc, get_db, utcnow
+from ..db import as_utc, utcnow
 from ..services import Invalid, survey_inapp, survey_responses, surveys
-from .deps import TEMPLATES, current_user, render
+from ..tenancy.provider import TenantUnavailable
+from .deps import TEMPLATES, current_user, render, tdb
 
 router = APIRouter()
 BASE_CSP = "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; form-action 'self'"
@@ -62,6 +67,18 @@ def _answers_back(form: dict) -> dict:
     return out
 
 
+def _public_db(request: Request, tenant_id: str | None):
+    """The tenant database a public path serves, or None (answered as "not found", never which reason)."""
+    try:
+        return request.app.state.platform.context_for_background(tenant_id).db
+    except TenantUnavailable:
+        return None
+
+
+def _legacy(request: Request) -> str | None:
+    return request.app.state.settings.legacy_tenant_id
+
+
 async def _form(request: Request) -> dict:
     form = await request.form()
     out: dict = {}
@@ -71,9 +88,11 @@ async def _form(request: Request) -> dict:
     return out
 
 
-@router.get("/s/{token}")
-async def respond_form(request: Request, token: str, embed: int = 0):
-    db = get_db()
+@router.get("/t/{tenant_id}/s/{token}")
+async def respond_form(request: Request, tenant_id: str, token: str, embed: int = 0):
+    db = _public_db(request, tenant_id)
+    if db is None:
+        return page(request, "missing", status_code=404)
     try:
         dist, v = survey_responses.open_link(db, token)
     except survey_responses.Closed as exc:
@@ -83,9 +102,11 @@ async def respond_form(request: Request, token: str, embed: int = 0):
     return page(request, "form", v, token=token, embed=bool(embed), frame=_frame(db, dist, bool(embed)), dist=dist)
 
 
-@router.post("/s/{token}")
-async def respond_submit(request: Request, token: str, embed: int = 0):
-    db = get_db()
+@router.post("/t/{tenant_id}/s/{token}")
+async def respond_submit(request: Request, tenant_id: str, token: str, embed: int = 0):
+    db = _public_db(request, tenant_id)
+    if db is None:
+        return page(request, "missing", status_code=404)
     form = await _form(request)
     try:
         resp = survey_responses.submit(db, token, form)
@@ -106,14 +127,31 @@ async def respond_submit(request: Request, token: str, embed: int = 0):
                 frame=_frame(db, dist, bool(embed)) if dist else None)
 
 
-@router.post("/s/{token}/dismiss")
-async def respond_dismiss(request: Request, token: str):
-    db = get_db()
+@router.post("/t/{tenant_id}/s/{token}/dismiss")
+async def respond_dismiss(request: Request, tenant_id: str, token: str):
+    db = _public_db(request, tenant_id)
+    if db is None:
+        return page(request, "missing", status_code=404)
     try:
         survey_responses.dismiss(db, token)
     except LookupError:
         return page(request, "missing", status_code=404)
     return page(request, "dismissed", embed=True)
+
+
+@router.get("/s/{token}")
+async def legacy_respond_form(request: Request, token: str, embed: int = 0):
+    return await respond_form(request, _legacy(request), token, embed)
+
+
+@router.post("/s/{token}")
+async def legacy_respond_submit(request: Request, token: str, embed: int = 0):
+    return await respond_submit(request, _legacy(request), token, embed)
+
+
+@router.post("/s/{token}/dismiss")
+async def legacy_respond_dismiss(request: Request, token: str):
+    return await respond_dismiss(request, _legacy(request), token)
 
 
 # ---- the in-app API -----------------------------------------------------------------------------------------
@@ -136,13 +174,22 @@ def handle_inapp(db, headers, body: bytes) -> tuple[int, dict]:
         return 422, {"detail": exc.message}
 
 
-@router.post("/api/inapp/v1/survey")
-async def inapp_survey(request: Request):
+@router.post("/api/inapp/v1/t/{tenant_id}/survey")
+async def inapp_survey(request: Request, tenant_id: str):
     body = await request.body()
     if len(body) > 4096:
         return JSONResponse({"detail": "Request too large."}, status_code=413)
-    status, out = handle_inapp(get_db(), request.headers, body)
+    db = _public_db(request, tenant_id)
+    if db is None:  # same answer as a bad signature: the path is not an oracle for tenant ids
+        return JSONResponse({"detail": "Request not authenticated."}, status_code=401,
+                            headers={"Cache-Control": "no-store"})
+    status, out = handle_inapp(db, request.headers, body)
     return JSONResponse(out, status_code=status, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/api/inapp/v1/survey")
+async def legacy_inapp_survey(request: Request):
+    return await inapp_survey(request, _legacy(request))
 
 
 # ---- the development sample app -----------------------------------------------------------------------------
@@ -155,7 +202,7 @@ async def demo_app(request: Request, contact: str = "", context: str = "dashboar
     if settings.crm_mode != "fake" or settings.is_production:
         raise LookupError("demo")
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     from ..services import survey_mail
     app = db.survey_apps.find_one({"demo": True}) or survey_inapp.ensure_demo_app(db, survey_mail.base_url())
     people = []

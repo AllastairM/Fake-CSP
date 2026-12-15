@@ -223,7 +223,7 @@ def request_survey(db: Database, app: dict, payload: dict, now: datetime | None 
             audit(db, None, "survey_inapp_offered", "survey_distribution", open_dist["_id"],
                   detail={"app_id": app["_id"], "survey_id": v["survey_id"], "context": ctx})
         token = survey_sends.new_token(db, open_dist["_id"], now)
-        return {"survey": {"id": open_dist["_id"], "name": v["name"], "url": survey_sends.link_for(token, embed=True),
+        return {"survey": {"id": open_dist["_id"], "name": v["name"], "url": survey_sends.link_for(token, embed=True, db=db),
                            "expires_at": as_utc(open_dist["expires_at"]).isoformat()}}
     return none
 

@@ -1,11 +1,13 @@
-"""MongoDB access for the CSP's own database.
+"""MongoDB helpers and the schema of a tenant database.
 
-Uses a real MongoDB when MONGODB_URI is set and an in-memory `mongomock`
-stand-in otherwise (development/tests only). The CSP never connects to the
+V2 (CSP-D-111..115): there is no process-wide database. The control plane (`csp.tenancy.control`) and the
+tenant-region databases (`csp.tenancy.provider`) are opened from a client made by `mongo_client`, and a request or
+job reaches a tenant database only through a validated tenant context. A real MongoDB is used when a URI is
+configured, an in-memory `mongomock` client otherwise (development and tests only). The CSP never connects to the
 CRM's database: CRM data arrives only through `csp.crm_client`.
 
-Collections, indexes and validators are defined here so the schema is
-documented in one place. See docs/phase-1/CSP_DATA_MODEL.md for planned collections.
+Collections, indexes and validators of a tenant database are defined here, and applied by the schema migration
+runner (`csp.db.migrations`, step 1). See docs/v2/phase-0/V1_COLLECTION_INVENTORY.md.
 """
 from __future__ import annotations
 
@@ -15,9 +17,6 @@ from datetime import datetime, timezone
 import mongomock
 import pymongo
 from pymongo.database import Database
-
-_client = None
-_db: Database | None = None
 
 # collection -> list of (keys, options)
 INDEXES: dict[str, list[tuple[list[tuple[str, int]], dict]]] = {
@@ -122,7 +121,7 @@ INDEXES: dict[str, list[tuple[list[tuple[str, int]], dict]]] = {
 
 
 def _integration_indexes() -> None:
-    from .integration.cache import INDEXES as CACHE_INDEXES
+    from ..integration.cache import INDEXES as CACHE_INDEXES
     for coll, specs in CACHE_INDEXES.items():
         have = INDEXES.setdefault(coll, [])
         have.extend(spec for spec in specs if spec not in have)
@@ -151,21 +150,15 @@ def as_utc(value: datetime | None) -> datetime | None:
     return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
 
 
-def connect(uri: str | None, db_name: str) -> Database:
-    global _client, _db
+def mongo_client(uri: str | None):
+    """A MongoDB client for `uri`, or an in-memory mock client when there is none (development and tests)."""
     if uri:
-        _client = pymongo.MongoClient(uri, tz_aware=True)
-    else:
-        _client = mongomock.MongoClient(tz_aware=True)
-    _db = _client[db_name]
-    ensure_schema(_db, real=bool(uri))
-    return _db
+        return pymongo.MongoClient(uri, tz_aware=True)
+    return mongomock.MongoClient(tz_aware=True)
 
 
-def get_db() -> Database:
-    if _db is None:
-        raise RuntimeError("Database not connected; call csp.db.connect() first")
-    return _db
+def is_real(db: Database) -> bool:
+    return not isinstance(db.client, mongomock.MongoClient)
 
 
 def ensure_schema(db: Database, real: bool) -> None:

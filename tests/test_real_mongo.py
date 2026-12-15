@@ -16,7 +16,7 @@ import pytest
 from pymongo.errors import DuplicateKeyError, WriteError
 
 import csp.db as csp_db
-from csp import residency, seed
+from csp import residency
 from csp.access import grant_for
 from csp.crm_client import make_client
 from csp.db import utcnow
@@ -24,7 +24,7 @@ from csp.integration import cache, monitoring, worker
 from csp.security import CurrentUser, can
 from csp.services import reports, saved_views
 
-from .conftest import csrf_of, make_settings
+from .conftest import app_for, csrf_of, make_platform, make_settings, make_tenant
 
 URI = os.environ.get("CSP_TEST_MONGODB_URI")
 pytestmark = [pytest.mark.real_mongo,
@@ -34,14 +34,15 @@ pytestmark = [pytest.mark.real_mongo,
 @pytest.fixture
 def rdb():
     client = pymongo.MongoClient(URI, tz_aware=True, serverSelectionTimeoutMS=3000)
-    db = client[f"csp_test_{uuid.uuid4().hex[:10]}"]
-    csp_db.ensure_schema(db, real=True)
-    seed.run(db, force=True)
-    csp_db._db = db
+    control = f"csp_ctl_{uuid.uuid4().hex[:10]}"
+    platform = make_platform(client, mongodb_uri=URI, control_db_name=control)
+    db = make_tenant(platform, name=f"Real Mongo {control[-6:]}")
+    db.platform = platform  # for the web test below
     from csp.web.app import bootstrap_fake_cache
     bootstrap_fake_cache(db, make_client(make_settings()))
     yield db
     client.drop_database(db.name)
+    client.drop_database(control)
 
 
 def test_server_version_and_indexes(rdb):
@@ -118,10 +119,9 @@ def test_worker_jobs_and_readiness_on_the_server(rdb):
     assert not monitoring.readiness(rdb, utcnow() + timedelta(days=2))["ok"]
 
 
-def test_the_web_app_serves_from_the_server(rdb, app_factory):
+def test_the_web_app_serves_from_the_server(rdb):
     from fastapi.testclient import TestClient
-    app = app_factory(sync_cache=False)
-    csp_db._db = rdb
+    app = app_for(rdb.platform, rdb, sync_cache=False)
     c = TestClient(app)
     c.post("/auth/dev", data={"csrf_token": csrf_of(c), "user_id": "csu_ceo"})
     for path in ("/", "/reports", "/reports/portfolio", "/accounts", "/health", "/revenue", "/surveys"):

@@ -16,18 +16,18 @@ from fastapi.responses import RedirectResponse
 from .. import access
 from ..audit import audit
 from ..crm_client import CrmForbidden, CrmNotFound, CrmNotLinked, CrmUnavailable
-from ..db import get_db, utcnow
+from ..db import utcnow
 from ..security import CurrentUser, Forbidden, can, require, write_scope
 from ..services import Invalid, assignments, customers, engagement, timeline
 from ..services.modules import ACCOUNT_TABS
 from ..services.portfolio import acting_for
-from .deps import current_user, flash, form_data, render
+from .deps import current_user, flash, form_data, render, tcrm, tdb
 
 router = APIRouter()
 
 
 def _grant(request: Request, user: CurrentUser) -> access.Grant:
-    grant = access.grant_for(get_db(), request.app.state.crm, user)
+    grant = access.grant_for(tdb(request), tcrm(request), user)
     if grant.reason == "not_linked":
         raise CrmNotLinked("Your CSP account is not linked to a CRM user, so CRM data cannot be shown.")
     if grant.reason == "crm_denied":
@@ -38,7 +38,7 @@ def _grant(request: Request, user: CurrentUser) -> access.Grant:
 def load_account(request: Request, user: CurrentUser, grant: access.Grant, account_id: str) -> tuple[dict, dict]:
     """(account, freshness). Cached when fresh; otherwise read live from the CRM as the person.
     Raises LookupError (404) when the grant or the CRM hides the account."""
-    db = get_db()
+    db = tdb(request)
     if not grant.sees(account_id):
         raise LookupError(account_id)
     cached = customers.get_account(db, grant, account_id)
@@ -46,7 +46,7 @@ def load_account(request: Request, user: CurrentUser, grant: access.Grant, accou
     if cached and not fresh["stale"]:
         return cached, fresh
     try:
-        live = request.app.state.crm.get_account(acting_for(user), account_id)
+        live = tcrm(request).get_account(acting_for(user), account_id)
     except CrmNotFound:
         access.expire(db, [user.crm_user_id])  # the CRM says no: the grant is out of date
         audit(db, user, "crm_denied", "account", account_id)
@@ -72,11 +72,11 @@ def _account_for_write(request: Request, user: CurrentUser, account_id: str) -> 
 async def home(request: Request):
     from ..services.modules import MODULES
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     upcoming = [m for m in MODULES if m.phase > 4]
     summary: dict
     try:
-        grant = access.grant_for(db, request.app.state.crm, user)
+        grant = access.grant_for(db, tcrm(request), user)
     except CrmUnavailable as exc:
         grant, summary = None, {"error": exc.message}
     if grant is not None:
@@ -108,7 +108,7 @@ LIST_FILTERS = ("type", "lifecycle", "industry", "region", "data_region", "healt
 @router.get("/accounts")
 async def accounts_list(request: Request, q: str = "", sort: str = "name", page: int = 1, unassigned: str = ""):
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "crm_data")
     grant = _grant(request, user)
     filters = {k: (request.query_params.get(k) or "")[:100] for k in LIST_FILTERS}
@@ -116,7 +116,7 @@ async def accounts_list(request: Request, q: str = "", sort: str = "name", page:
         filters["unassigned"] = "1"
     result = customers.search(db, grant, q, filters, sort, page)
     base_qs = urlencode([(k, v) for k, v in request.query_params.multi_items() if k != "page" and v])
-    owner = assignments.ownership(db, request.app.state.crm)
+    owner = assignments.ownership(db, tcrm(request))
     can_bulk = write_scope(user, "csm_assignment") is not None and owner == "csp" and bool(user.crm_user_id)
     return render(request, "accounts_list.html", user, result=result, q=q.strip()[:100], filters=filters,
                   unassigned=bool(unassigned), options=customers.filter_options(db, grant),
@@ -144,9 +144,9 @@ def _parse_day(value: str) -> date | None:
 async def account_detail(request: Request, account_id: str, tab: str = "overview", kind: list[str] = Query([]),
                          source: str = "", start: str = "", end: str = ""):
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "crm_data", record_id=account_id)
-    crm = request.app.state.crm
+    crm = tcrm(request)
     grant = _grant(request, user)
     account, fresh = load_account(request, user, grant, account_id)
     customers.attach_health(db, [account])
@@ -255,10 +255,10 @@ async def account_detail(request: Request, account_id: str, tab: str = "overview
 async def change_assignment(request: Request, account_id: str):
     form = await form_data(request)
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "csm_assignment", "write", record_id=account_id)
     grant, account = _account_for_write(request, user, account_id)
-    assignments.change(db, request.app.state.crm, user, grant, account, form.get("primary_csm_id"),
+    assignments.change(db, tcrm(request), user, grant, account, form.get("primary_csm_id"),
                        form.get("backup_csm_id"), form.get("cs_team_id"), form.get("reason", ""))
     flash(request, "Assignment saved. CRM access follows when the CRM confirms the projection.", "success")
     return RedirectResponse(f"/accounts/{account_id}", status_code=303)
@@ -268,14 +268,14 @@ async def change_assignment(request: Request, account_id: str):
 async def assign_children(request: Request, account_id: str):
     form = await form_data(request)
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "csm_assignment", "write", record_id=account_id)
     grant, account = _account_for_write(request, user, account_id)
     current = assignments.get(db, account_id) or {}
     if not current.get("primary_csm_id"):
         raise Invalid("Assign this account first, then apply its assignment to its child sites.")
     children = customers.hierarchy(db, grant, account)["children"]
-    results = assignments.bulk_change(db, request.app.state.crm, user, grant, children, current.get("primary_csm_id"),
+    results = assignments.bulk_change(db, tcrm(request), user, grant, children, current.get("primary_csm_id"),
                                       current.get("backup_csm_id"), current.get("cs_team_id"),
                                       form.get("reason", ""))
     _flash_results(request, results)
@@ -298,7 +298,7 @@ def _flash_results(request: Request, results: list[dict]) -> None:
 async def bulk_assign(request: Request):
     form = await form_data(request)
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "csm_assignment", "write")
     grant = _grant(request, user)
     ids = form.get("account_ids") or []
@@ -315,7 +315,7 @@ async def bulk_assign(request: Request):
         else:
             found.append(acc)
     if found:
-        results += assignments.bulk_change(db, request.app.state.crm, user, grant, found, form.get("primary_csm_id"),
+        results += assignments.bulk_change(db, tcrm(request), user, grant, found, form.get("primary_csm_id"),
                                            form.get("backup_csm_id"), form.get("cs_team_id"), form.get("reason", ""))
     _flash_results(request, results)
     return RedirectResponse(form.get("back") if str(form.get("back", "")).startswith("/accounts") else "/accounts",
@@ -326,7 +326,7 @@ async def bulk_assign(request: Request):
 async def set_relationship(request: Request, account_id: str, contact_id: str):
     form = await form_data(request)
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "contact_relationship", "write", record_id=account_id)
     grant, account = _account_for_write(request, user, account_id)
     contact = next((c for c in customers.contacts(db, grant, account_id) or [] if c["id"] == contact_id), None)
@@ -341,7 +341,7 @@ async def set_relationship(request: Request, account_id: str, contact_id: str):
 async def log_activity(request: Request, account_id: str):
     form = await form_data(request)
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "cs_activity", "write", record_id=account_id)
     grant, account = _account_for_write(request, user, account_id)
     engagement.add_activity(db, user, grant, account, form.get("type", ""), form.get("subject", ""),
@@ -355,10 +355,10 @@ async def log_activity(request: Request, account_id: str):
 @router.get("/assignments")
 async def assignments_page(request: Request):
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "csm_assignment")
     grant = _grant(request, user)
-    owner = assignments.ownership(db, request.app.state.crm)
+    owner = assignments.ownership(db, tcrm(request))
     return render(request, "assignments.html", user, owner=owner, workload=assignments.workload(db, grant),
                   diffs=assignments.differences(db, grant), recent=assignments.recent_changes(db, grant),
                   names=assignments.names(db), crm_people={u["_id"]: u["name"] for u in db.crm_users.find({}, {"name": 1})},
@@ -371,11 +371,11 @@ async def assignments_page(request: Request):
 async def import_assignments(request: Request):
     await form_data(request)
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "csm_assignment", "write")
     if write_scope(user, "csm_assignment") != "all":
         raise Forbidden("Only CS leaders and CS Ops can import assignments for every account.")
-    crm = request.app.state.crm
+    crm = tcrm(request)
     counts = assignments.import_from_crm(db, crm, user, assignments.ownership(db, crm))
     flash(request, "Import finished: " + ", ".join(f"{v} {k}" for k, v in counts.items()) + ".", "success")
     return RedirectResponse("/assignments", status_code=303)
@@ -386,7 +386,7 @@ async def import_assignments(request: Request):
 @router.get("/products")
 async def products_page(request: Request):
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "crm_data")
     grant = _grant(request, user)
     return render(request, "products.html", user, products=customers.products_catalog(db, grant),
@@ -397,7 +397,7 @@ async def products_page(request: Request):
 @router.get("/products/{product_id}")
 async def product_detail(request: Request, product_id: str):
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "crm_data")
     grant = _grant(request, user)
     product = customers.record_of(grant, "product", db.crm_products.find_one({"_id": product_id}))

@@ -91,8 +91,12 @@ def by_token(db: Database, token: str) -> dict | None:
     return db.survey_distributions.find_one({"_id": t["distribution_id"]}) if t else None
 
 
-def link_for(token: str, embed: bool = False) -> str:
-    return f"{survey_mail.base_url()}/s/{token}" + ("?embed=1" if embed else "")
+def link_for(token: str, embed: bool = False, db: Database | None = None) -> str:
+    """The respondent link. In a tenant database the link names the tenant (`/t/<tenant id>/s/<token>`), so the
+    public page opens that tenant's database; the token is still the only secret (V2 architecture §8)."""
+    marker = db.meta.find_one({"_id": "tenant"}) if db is not None else None
+    prefix = f"/t/{marker['tenant_id']}" if marker else ""
+    return f"{survey_mail.base_url()}{prefix}/s/{token}" + ("?embed=1" if embed else "")
 
 
 # ---- contacts -----------------------------------------------------------------------------------------
@@ -179,7 +183,7 @@ def queue_message(db: Database, dist: dict, kind: str, now: datetime) -> str:
     """Write an invitation or reminder for a contact distribution and queue its delivery."""
     v = surveys.version_by_id(db, dist["version_id"])
     token = new_token(db, dist["_id"], now)
-    link = link_for(token)
+    link = link_for(token, db=db)
     first = ((db.crm_contacts.find_one({"_id": dist["contact_id"]}) or {}).get("record") or {}).get("first_name")
     values = {"first_name": first or "there", "account_name": workflow.account_name(db, dist["account_id"]),
               "survey_name": v["name"], "link": link, "expires": as_utc(dist["expires_at"]).strftime("%d %b %Y")}
