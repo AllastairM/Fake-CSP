@@ -42,9 +42,10 @@ def _mark(control: ControlPlane, tenant_id: str, step: str) -> None:
 
 def provision(platform: Platform, name: str, *, regions: list[str], home_region: str, crm: dict,
               owner: dict | None = None, actor: str | None = None, synthetic: bool = False,
-              starter: bool = True) -> dict:
+              starter: bool = True, activate: bool = True) -> dict:
     """Create (or finish creating) a tenant. `crm` holds the CRM connection settings (`csp.tenancy.crm`);
-    `owner` is {"email", "name", "role"} for the first tenant administrator."""
+    `owner` is {"email", "name", "role"} for the first tenant administrator. With `activate=False` the tenant's
+    databases are prepared and it stays `provisioning` (the V1 migration fills them, then `activate`s)."""
     control = platform.control
     if not _NAME.match(name or ""):
         raise ProvisioningError("A tenant name is 2 to 80 letters, digits, spaces or simple punctuation")
@@ -91,11 +92,25 @@ def provision(platform: Platform, name: str, *, regions: list[str], home_region:
         add_member(platform, tid, owner["email"], owner["name"], owner.get("role", "cs_ops"), is_admin=True,
                    actor=actor, allow=("provisioning",))
         _mark(control, tid, "owner")
-    control.db.tenants.update_one({"_id": tid}, {"$set": {
+    _mark(control, tid, "prepared")
+    if not activate:
+        return control.tenant(tid)
+    return activate_tenant(platform, tid, actor)
+
+
+def activate_tenant(platform: Platform, tenant_id: str, actor: str | None = None) -> dict:
+    """Make a prepared tenant `active` (every provisioning step must have passed)."""
+    control = platform.control
+    tenant = control.tenant(tenant_id)
+    if tenant and tenant["status"] == "active":
+        return tenant
+    if not tenant or tenant["status"] != "provisioning" or not _done(control, tenant_id, "prepared"):
+        raise ProvisioningError("The tenant is not prepared")
+    control.db.tenants.update_one({"_id": tenant_id}, {"$set": {
         "status": "active", "provisioning.finished_at": utcnow(), "updated_at": utcnow(),
         "schema_version": {r: migrations.LATEST for r in tenant["regions"]}}})
-    control.audit(actor, "tenant_provisioned", tid, {})
-    return control.tenant(tid)
+    control.audit(actor, "tenant_provisioned", tenant_id, {})
+    return control.tenant(tenant_id)
 
 
 def add_member(platform: Platform, tenant_id: str, email: str, name: str, role: str, *, is_admin: bool = False,

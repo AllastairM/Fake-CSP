@@ -7,6 +7,7 @@ it exactly as they used the old global database. `app.state.crm` is a test-only 
 """
 from __future__ import annotations
 
+import os
 import re
 
 import mongomock
@@ -50,6 +51,8 @@ def make_tenant(platform, name: str = TEST_TENANT, fixture: str = "default", mem
     """Provision a synthetic tenant, run the V1 seed in it and give the seed users memberships. Returns its db."""
     from csp.tenancy import dev
     from csp.tenancy.provisioning import provision
+    if VIA_MIGRATION:
+        return _migrated_tenant(platform, name, fixture, members, region)
     tenant = provision(platform, name, regions=[region], home_region=region,
                        crm={"mode": "fake", "fixture": fixture}, synthetic=True, starter=False)
     tdb = platform.context_for_background(tenant["_id"]).db
@@ -58,6 +61,32 @@ def make_tenant(platform, name: str = TEST_TENANT, fixture: str = "default", mem
         keep = [m[0] for m in members]
         tdb.users.delete_many({"_id": {"$nin": keep}})
     dev.seed_members(platform, tenant["_id"], tdb, members)
+    return tdb
+
+
+# CSP_TEST_VIA_MIGRATION=1: every fixture tenant is made the V1 way (a seeded V1 database) and moved into V2 by the
+# Phase 2 migration (start, copy, reconcile, switch), so the whole V1 suite runs against migrated tenant databases
+# (migration plan §7 step 7).
+VIA_MIGRATION = os.environ.get("CSP_TEST_VIA_MIGRATION") == "1"
+
+
+def _migrated_tenant(platform, name, fixture, members, region):
+    from csp.migration import v1
+    from csp.tenancy import dev
+    client = platform.provider.client("default")
+    src = client[f"csp_v1src_{re.sub(r'\W+', '_', name.lower())}_test"]
+    client.drop_database(src.name)
+    seed.run(src, force=True)
+    if members is not None:
+        src.users.delete_many({"_id": {"$nin": [m[0] for m in members]}})
+    report = v1.run(platform, src, tenant_name=name, home_region=region, regions=[region],
+                    crm={"mode": "fake", "fixture": fixture})
+    assert report["ok"], [c for c in report["checks"] if not c["ok"]]
+    job = platform.control.db.migration_jobs.find_one({"source.db": src.name, "status": "reconciled"})
+    v1.switch(platform, src, job["_id"])
+    client.drop_database(src.name)  # V1 is retired for the test; the tenant is the only copy
+    tdb = platform.context_for_background(job["tenant_id"]).db
+    dev.seed_members(platform, job["tenant_id"], tdb, members)
     return tdb
 
 
