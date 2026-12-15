@@ -13,6 +13,7 @@ from fastapi.responses import RedirectResponse
 from ..audit import audit
 from ..security import can, require
 from ..services import customers, expansion, renewals, revenue
+from . import config_routes
 from .customer_routes import _account_for_write, _grant
 from .deps import current_user, flash, form_data, render, tdb
 
@@ -89,10 +90,16 @@ async def revenue_settings_save(request: Request):
     form = await form_data(request)
     user = current_user(request)
     db = tdb(request)
+    require(db, user, "revenue_settings", "write")
+    config_routes._home(request)  # settings change only in the home region (CSP-D-113)
     req = form.get("required_components")
     form["required_components"] = req if isinstance(req, list) else [req] if req else []
-    revenue.save_settings(db, user, form, tuple(expansion.COMPONENTS))
+    before = revenue.settings(db)["version"]
+    saved = revenue.save_settings(db, user, form, tuple(expansion.COMPONENTS),
+                                  config_routes.preview_grant(request, user))
     revenue.refresh(db)
+    if saved["version"] != before:
+        config_routes._deliver(request)
     flash(request, "Revenue settings saved.", "success")
     return RedirectResponse("/revenue/settings", status_code=303)
 

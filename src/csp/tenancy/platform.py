@@ -64,7 +64,7 @@ class Platform:
         db, region = self.provider.database(tenant, allow=allow)
         crm: CrmClient = self.crm.client(tenant["_id"], region, db)
         return TenantContext(tenant_id=tenant["_id"], tenant_name=tenant["name"], region=region, db=db, crm=crm,
-                             **who)
+                             home_region=tenant.get("home_region"), **who)
 
     def context_for_user(self, tenant_id: str | None, platform_user_id: str | None) -> TenantContext:
         """A signed-in person entering a tenant: the tenant must be active and served here, and the person must
@@ -104,7 +104,8 @@ class Platform:
         db, region = self.provider.database(tenant, region=region)
         return TenantContext(tenant_id=ctx.tenant_id, tenant_name=ctx.tenant_name, region=region, db=db,
                              crm=self.crm.client(ctx.tenant_id, region, db), platform_user_id=ctx.platform_user_id,
-                             membership_id=ctx.membership_id, tenant_role=ctx.tenant_role, is_admin=ctx.is_admin)
+                             membership_id=ctx.membership_id, tenant_role=ctx.tenant_role, is_admin=ctx.is_admin,
+                             home_region=ctx.home_region)
 
     def served_tenants(self) -> list[dict]:
         """Active tenants with a database in this cell's region (all active tenants outside a cell)."""

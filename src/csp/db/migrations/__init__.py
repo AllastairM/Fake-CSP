@@ -44,9 +44,18 @@ def _migrations_index(db: Database) -> None:
     db.schema_migrations.create_index([("finished_at", -1)])
 
 
+def _config_lifecycle(db: Database) -> None:
+    """V2 Phase 3: the configuration lifecycle collections (CSP-D-129). Each configuration's first version is
+    made on first use, from the V1 settings if the database has them (so a tenant migrated after this step still
+    starts from its V1 settings)."""
+    from ...config_studio.lifecycle import ensure_schema as config_schema
+    config_schema(db)
+
+
 STEPS: list[Step] = [
     Step(1, "v1_baseline", _v1_baseline),
     Step(2, "schema_migrations_index", _migrations_index),
+    Step(3, "config_lifecycle", _config_lifecycle),
 ]
 
 LATEST = STEPS[-1].number

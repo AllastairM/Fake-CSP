@@ -66,3 +66,18 @@ class DatabaseProvider:
             if marker.get("tenant_id") != tenant["_id"] or marker.get("region") != region:
                 raise TenantUnavailable("tenant database marker mismatch")
         return db, region
+
+    def replica_database(self, tenant: dict | None, region: str) -> Database:
+        """Another region's database of an active tenant, even from a cell, for the copies that must reach every
+        region: published configuration (CSP-D-113, `csp.config_studio.fanout`, which exposes only the
+        configuration collections). Never for request data: routes and jobs use `database`."""
+        if not tenant or tenant.get("status") != "active":
+            raise TenantUnavailable("tenant unavailable")
+        route = (tenant.get("regions") or {}).get(region)
+        if not route or not route.get("db_name"):
+            raise TenantUnavailable("tenant has no database in this region")
+        db = self.client(route.get("cluster") or "default")[route["db_name"]]
+        marker = db.meta.find_one({"_id": "tenant"}) or {}
+        if marker.get("tenant_id") != tenant["_id"] or marker.get("region") != region:
+            raise TenantUnavailable("tenant database marker mismatch")
+        return db
