@@ -29,7 +29,6 @@ def _cell_db(region: str):
     db = mongomock.MongoClient(tz_aware=True)[f"cell_{region}"]
     csp_db.ensure_schema(db, real=False)
     seed.run(db, force=True)  # configuration only (models, users); it writes no account-scoped records
-    csp_db._db = db
     from csp.web.app import bootstrap_fake_cache
     crm = make_client(make_settings())
     bootstrap_fake_cache(db, crm)

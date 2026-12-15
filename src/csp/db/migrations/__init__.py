@@ -1,0 +1,91 @@
+"""Schema migration runner for tenant databases (CSP-D-115).
+
+Each step is numbered, idempotent and recorded in the database it changed (`schema_migrations`: step, name,
+checksum, started, finished, outcome). A step that started but did not finish is run again: steps must be safe to
+repeat. The runner is called by tenant provisioning and by an operator command
+(`python -m csp.db.migrations <tenant id>`), never by a web request.
+
+Step 1 is the V1 baseline: every index and validator V1 created at start-up (`csp.db.ensure_schema`). Later steps
+are appended to `STEPS`; a released step is never edited, because its checksum is compared on every run.
+"""
+from __future__ import annotations
+
+import hashlib
+import inspect
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from pymongo.database import Database
+
+from .. import ensure_schema, is_real, utcnow
+
+
+class MigrationError(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True)
+class Step:
+    number: int
+    name: str
+    apply: Callable[[Database], None]
+
+    @property
+    def checksum(self) -> str:
+        """Hash of the step's code. A changed released step is refused rather than silently re-applied."""
+        return hashlib.sha256(f"{self.number}:{self.name}:{inspect.getsource(self.apply)}".encode()).hexdigest()
+
+
+def _v1_baseline(db: Database) -> None:
+    ensure_schema(db, real=is_real(db))
+
+
+def _migrations_index(db: Database) -> None:
+    db.schema_migrations.create_index([("finished_at", -1)])
+
+
+STEPS: list[Step] = [
+    Step(1, "v1_baseline", _v1_baseline),
+    Step(2, "schema_migrations_index", _migrations_index),
+]
+
+LATEST = STEPS[-1].number
+
+
+def applied(db: Database) -> dict[int, dict]:
+    return {d["_id"]: d for d in db.schema_migrations.find({})}
+
+
+def version(db: Database) -> int:
+    """The highest step that finished, or 0 for a database the runner has never touched."""
+    done = [n for n, d in applied(db).items() if d.get("outcome") == "succeeded"]
+    return max(done, default=0)
+
+
+def migrate(db: Database, target: int | None = None) -> list[int]:
+    """Apply every step up to `target` (default: all) that has not succeeded. Returns the steps run."""
+    target = LATEST if target is None else target
+    done = applied(db)
+    ran: list[int] = []
+    for step in STEPS:
+        if step.number > target:
+            break
+        prior = done.get(step.number)
+        if prior and prior.get("outcome") == "succeeded":
+            if prior.get("checksum") != step.checksum:
+                raise MigrationError(f"Step {step.number} ({step.name}) changed after it was applied; "
+                                     "add a new step instead of editing a released one")
+            continue
+        db.schema_migrations.update_one({"_id": step.number}, {"$set": {
+            "name": step.name, "checksum": step.checksum, "started_at": utcnow(), "outcome": "running",
+            "finished_at": None, "error": None}}, upsert=True)
+        try:
+            step.apply(db)
+        except Exception as exc:
+            db.schema_migrations.update_one({"_id": step.number}, {"$set": {
+                "outcome": "failed", "finished_at": utcnow(), "error": type(exc).__name__}})
+            raise MigrationError(f"Step {step.number} ({step.name}) failed: {type(exc).__name__}") from exc
+        db.schema_migrations.update_one({"_id": step.number}, {"$set": {"outcome": "succeeded",
+                                                                       "finished_at": utcnow()}})
+        ran.append(step.number)
+    return ran

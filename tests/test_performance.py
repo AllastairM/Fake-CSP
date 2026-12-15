@@ -14,18 +14,15 @@ import uuid
 from pathlib import Path
 from statistics import quantiles
 
-import mongomock
 import pymongo
 import pytest
 
-import csp.db as csp_db
-from csp import seed
 from csp.access import grant_for
 from csp.crm_client import make_client
 from csp.security import CurrentUser, can
 from csp.services import reports
 
-from .conftest import csrf_of, make_settings
+from .conftest import app_for, csrf_of, make_platform, make_settings, make_tenant
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import synthetic_volume  # noqa: E402
@@ -46,14 +43,13 @@ def big(request):
         if not URI:
             pytest.skip("CSP_TEST_MONGODB_URI is not set")
         client = pymongo.MongoClient(URI, tz_aware=True, serverSelectionTimeoutMS=3000)
-        db = client[f"csp_perf_{uuid.uuid4().hex[:8]}"]
-        csp_db.ensure_schema(db, real=True)
+        control = f"csp_ctl_{uuid.uuid4().hex[:8]}"
+        platform = make_platform(client, mongodb_uri=URI, control_db_name=control)
     else:
-        client = None
-        db = mongomock.MongoClient(tz_aware=True)["csp_perf"]
-        csp_db.ensure_schema(db, real=False)
-    seed.run(db, force=True)
-    csp_db._db = db
+        client, control = None, None
+        platform = make_platform()
+    db = make_tenant(platform, name=f"Perf {uuid.uuid4().hex[:6]}")
+    db.platform = platform
     from csp.web.app import bootstrap_fake_cache
     crm = make_client(make_settings())
     bootstrap_fake_cache(db, crm)
@@ -61,6 +57,7 @@ def big(request):
     yield db, crm, request.param == "real"
     if client is not None:
         client.drop_database(db.name)
+        client.drop_database(control)
 
 
 def test_dashboard_and_every_report_stay_within_budget(big):
@@ -88,12 +85,11 @@ def test_dashboard_and_every_report_stay_within_budget(big):
     assert not slow, slow
 
 
-def test_page_p95_within_budget(big, app_factory):
+def test_page_p95_within_budget(big):
     db, _, real = big
     _, p95_budget = _budget(real)
     from fastapi.testclient import TestClient
-    app = app_factory(sync_cache=False)
-    csp_db._db = db
+    app = app_for(db.platform, db, sync_cache=False)
     c = TestClient(app)
     c.post("/auth/dev", data={"csrf_token": csrf_of(c), "user_id": "csu_ceo"})
     pages = ["/", "/reports", "/reports/portfolio", "/reports/health_by_group", "/reports/arr_at_risk",
@@ -108,11 +104,10 @@ def test_page_p95_within_budget(big, app_factory):
     assert p95 < p95_budget, round(p95, 2)
 
 
-def test_export_of_the_whole_portfolio_is_bounded(big, app_factory):
+def test_export_of_the_whole_portfolio_is_bounded(big):
     db, _, real = big
     from fastapi.testclient import TestClient
-    app = app_factory(sync_cache=False)
-    csp_db._db = db
+    app = app_for(db.platform, db, sync_cache=False)
     c = TestClient(app)
     c.post("/auth/dev", data={"csrf_token": csrf_of(c), "user_id": "csu_ceo"})
     t = time.perf_counter()

@@ -8,7 +8,6 @@ from datetime import date
 from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse
 
-from ..db import get_db
 from ..security import can, require
 from ..services import (
     Invalid,
@@ -23,7 +22,7 @@ from ..services import (
 )
 from ..services.assignments import may_write, names
 from .customer_routes import _grant
-from .deps import current_user, flash, form_data, render
+from .deps import current_user, flash, form_data, render, tdb
 
 router = APIRouter()
 VIEWS = ("surveys", "sends", "inapp", "outbox", "requests", "settings")
@@ -62,7 +61,7 @@ def _contact_names(db, ids) -> dict:
 @router.get("/surveys")
 async def surveys_home(request: Request, view: str = "surveys", status: str = ""):
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "survey_response")
     if not can(user, "survey_template"):  # support roles read results only
         return RedirectResponse("/surveys/results", status_code=303)
@@ -104,7 +103,7 @@ async def surveys_home(request: Request, view: str = "surveys", status: str = ""
 async def save_settings(request: Request):
     form = await form_data(request)
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "survey_template", "write")
     survey_sends.save_settings(db, user, form)
     flash(request, "Survey settings saved.", "success")
@@ -115,7 +114,7 @@ async def save_settings(request: Request):
 async def handle_request(request: Request, request_id: str):
     form = await form_data(request)
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "survey_template", "write", record_id=request_id)
     what = survey_sends.resolve_request(db, user, request_id, form.get("action") or "", form.get("survey_id") or "",
                                         form.get("audience") or "primary")
@@ -129,7 +128,7 @@ async def handle_request(request: Request, request_id: str):
 async def survey_new(request: Request):
     form = await form_data(request)
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "survey_template", "write")
     sid = surveys.create(db, user, form)
     flash(request, "Survey created as a draft. Add questions, then publish.", "success")
@@ -140,7 +139,7 @@ async def survey_new(request: Request):
 async def survey_results(request: Request, survey: str = "", start: str = "", end: str = "",
                          segment: str = "employee_band"):
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "survey_response")
     grant = _grant(request, user)
     s = surveys.get(db, survey) if survey else None
@@ -164,7 +163,7 @@ async def redirect_send(request: Request, survey: str = "", account: str = ""):
 @router.get("/surveys/responses/{response_id}")
 async def response_detail(request: Request, response_id: str):
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "survey_response", record_id=response_id)
     grant = _grant(request, user)
     r = survey_responses.get_visible(db, grant, response_id)
@@ -179,7 +178,7 @@ async def response_detail(request: Request, response_id: str):
 @router.get("/surveys/sends/{send_id}")
 async def send_detail(request: Request, send_id: str):
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "survey_template", record_id=send_id)
     grant = _grant(request, user)
     d = survey_sends.send_detail(db, grant, send_id)
@@ -197,7 +196,7 @@ async def send_detail(request: Request, send_id: str):
 async def send_cancel(request: Request, send_id: str):
     await form_data(request)
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "survey_distribution", "write", record_id=send_id)
     n = survey_sends.cancel_send(db, user, send_id)
     flash(request, f"{n} open invitation{'s' if n != 1 else ''} cancelled.", "success")
@@ -208,7 +207,7 @@ async def send_cancel(request: Request, send_id: str):
 async def distribution_cancel(request: Request, distribution_id: str):
     form = await form_data(request)
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "survey_distribution", "write", record_id=distribution_id)
     survey_sends.cancel_distribution(db, user, _grant(request, user), distribution_id)
     flash(request, "Cancelled. The link no longer accepts responses.", "success")
@@ -219,7 +218,7 @@ async def distribution_cancel(request: Request, distribution_id: str):
 @router.get("/surveys/{survey_id}")
 async def survey_detail(request: Request, survey_id: str, q: str = ""):
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "survey_template", record_id=survey_id)
     s = _survey(db, survey_id)
     can_edit = can(user, "survey_template", "write") and s["status"] != "archived"
@@ -233,7 +232,7 @@ async def survey_detail(request: Request, survey_id: str, q: str = ""):
 
 def _for_write(request: Request, survey_id: str):
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "survey_template", "write", record_id=survey_id)
     return user, db, _survey(db, survey_id)
 
@@ -326,7 +325,7 @@ async def survey_archive(request: Request, survey_id: str):
 @router.get("/surveys/{survey_id}/preview")
 async def survey_preview(request: Request, survey_id: str, version: int = 0):
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "survey_template", record_id=survey_id)
     s = _survey(db, survey_id)
     if version:
@@ -355,7 +354,7 @@ def _sendable_accounts(db, user, grant) -> list[dict]:
 @router.get("/surveys/{survey_id}/send")
 async def send_form(request: Request, survey_id: str, account: str = ""):
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "survey_distribution", "write", record_id=survey_id)
     grant = _grant(request, user)
     s = _survey(db, survey_id)
@@ -376,7 +375,7 @@ async def send_form(request: Request, survey_id: str, account: str = ""):
 async def send_email(request: Request, survey_id: str):
     form = await form_data(request)
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "survey_distribution", "write", record_id=survey_id)
     ids = form.get("account_ids") or []
     ids = [ids] if isinstance(ids, str) else ids
@@ -392,7 +391,7 @@ async def send_email(request: Request, survey_id: str):
 async def send_link(request: Request, survey_id: str):
     form = await form_data(request)
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "survey_distribution", "write", record_id=survey_id)
     token, dist = survey_sends.create_link(
         db, user, _grant(request, user), survey_id, form.get("audience") or "", form.get("account_id") or "",
@@ -410,7 +409,7 @@ async def send_link(request: Request, survey_id: str):
 async def app_register(request: Request):
     form = await form_data(request)
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "integration_health", "write")
     survey_inapp.register_app(db, user, form, allow_http=not request.app.state.settings.is_production)
     flash(request, "App registered. Add a placement to say which survey it may show, and where.", "success")
@@ -421,7 +420,7 @@ async def app_register(request: Request):
 async def app_active(request: Request, app_id: str):
     form = await form_data(request)
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "integration_health", "write", record_id=app_id)
     survey_inapp.set_app_active(db, user, app_id, form.get("active") == "1")
     flash(request, "App updated.", "success")
@@ -432,7 +431,7 @@ async def app_active(request: Request, app_id: str):
 async def placement_add(request: Request):
     form = await form_data(request)
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "integration_health", "write")
     survey_inapp.save_placement(db, user, form)
     flash(request, "Placement added.", "success")
@@ -443,7 +442,7 @@ async def placement_add(request: Request):
 async def placement_active(request: Request, placement_id: str):
     form = await form_data(request)
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "integration_health", "write", record_id=placement_id)
     survey_inapp.set_placement_active(db, user, placement_id, form.get("active") == "1")
     flash(request, "Placement updated.", "success")

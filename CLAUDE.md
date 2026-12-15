@@ -28,6 +28,7 @@ Guidance for Claude Code (and other contributors) working in this repository.
 
 ## Conventions
 - Same stack and habits as Fake-CRM: FastAPI, server-rendered Jinja, MongoDB/mongomock, pytest, ruff. Page logic goes in `csp/services/`; routes stay thin.
+- V2 tenancy (`csp/tenancy/`): routes reach the database and CRM only through `tdb(request)` and `tcrm(request)` (the validated tenant context); background work and public paths go through `Platform.context_for_background`. There is no global database or CRM client. Any change to stored shapes gets a step in `csp/db/migrations/`.
 - Log through `csp.log.get_logger` with allow-listed `extra` fields only; never log bodies, record content or secrets.
 - Templates: the Content-Security-Policy forbids inline scripts and styles, so behaviour goes in `static/app.js` and styling in `static/style.css`. Every POST form includes `{{ csrf_input() }}`, and macros are imported `with context`.
 - Status is never shown by colour alone: badges carry an icon and a word.

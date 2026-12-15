@@ -72,11 +72,32 @@ def _load() -> dict:
     return json.loads(FIXTURE.read_text(encoding="utf-8"))
 
 
+FIXTURES = ("default", "labs")
+
+
+def fixture(name: str = "default") -> dict:
+    """A synthetic CRM dataset. `labs` is a second company for V2 tenant-isolation work (guide V2 Phase 1): the same
+    record ids, users and emails as `default` (so ids overlap across tenants, as they do between two real CRM
+    deployments) but different account names, so a leak between tenants shows on every page. Commercial figures are
+    left as they are, so the revenue ledger stays consistent."""
+    if name == "default":
+        return _load()  # cached and shared: callers copy before changing it (FakeCrmClient does)
+    if name != "labs":
+        raise ValueError(f"unknown fake CRM fixture {name}")
+    data = copy.deepcopy(_load())  # never change the cached default fixture
+    for acc in data["accounts"]:
+        acc["display_name"] = f"Labs {acc['display_name']}"
+        acc["legal_name"] = f"Labs {acc['legal_name']}"
+    data["_comment"] = "Synthetic 'labs' variant of the fixture, derived in code. Contains no real data."
+    return data
+
+
 class FakeCrmClient:
     mode = "fake"
 
-    def __init__(self, data: dict | None = None):
-        self._data = copy.deepcopy(data or _load())  # writes below change it; never share the cached fixture
+    def __init__(self, data: dict | None = None, variant: str = "default"):
+        self.variant = variant
+        self._data = copy.deepcopy(data or fixture(variant))  # writes below change it; never share the fixture
         self._users = {u["id"]: u for u in self._data["users"]}
         self._accounts = {a["id"]: a for a in self._data["accounts"]}
         self._usage = {u["account_id"]: u for u in self._data.get("usage", [])}

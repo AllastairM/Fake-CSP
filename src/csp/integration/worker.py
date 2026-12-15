@@ -179,7 +179,20 @@ def run_due(db: Database, crm: CrmClient, worker: str | None = None, now_fn=utcn
     return ran
 
 
-def start_background(db: Database, crm: CrmClient, every_s: float = 5.0) -> threading.Event:
+def run_due_all(platform, worker: str | None = None, now_fn=utcnow) -> dict[str, list[str]]:
+    """One pass over every active tenant this cell serves (V2 architecture §7). Each tenant is re-resolved from
+    the control plane on every pass, so a suspended tenant's jobs stop at the next pass, and a job only ever sees
+    the database and CRM connection of the tenant it runs for: job state lives in that tenant's `jobs`."""
+    out: dict[str, list[str]] = {}
+    for ctx in platform.background_contexts():
+        try:
+            out[ctx.tenant_id] = run_due(ctx.db, ctx.crm, worker, now_fn)
+        except Exception:  # noqa: BLE001 - one tenant's failure must not stop the others
+            logger.exception("worker_tenant_error", extra={"tenant_id": ctx.tenant_id})
+    return out
+
+
+def start_background(platform, every_s: float = 5.0) -> threading.Event:
     """Daemon thread for WORKER_ENABLED=true. Set the returned event to stop it."""
     stop = threading.Event()
 
@@ -187,7 +200,7 @@ def start_background(db: Database, crm: CrmClient, every_s: float = 5.0) -> thre
         name = worker_name()
         while not stop.is_set():
             try:
-                run_due(db, crm, name)
+                run_due_all(platform, name)
             except Exception:  # noqa: BLE001 - keep the loop alive; each job records its own failure
                 logger.exception("worker_loop_error")
             stop.wait(every_s)
@@ -198,11 +211,11 @@ def start_background(db: Database, crm: CrmClient, every_s: float = 5.0) -> thre
 
 def main(argv: list[str] | None = None) -> None:
     from ..config import load_settings
-    from ..crm_client import make_client
-    from ..db import connect, ensure_schema
+    from ..tenancy.platform import Platform
     parser = argparse.ArgumentParser(prog="python -m csp.integration.worker")
     parser.add_argument("command", choices=["loop", "once", "job"])
     parser.add_argument("name", nargs="?", choices=sorted(JOBS))
+    parser.add_argument("--tenant", help="tenant id (once and job); default: every tenant this cell serves")
     args = parser.parse_args(argv)
     settings = load_settings()
     log.configure(settings.log_level)
@@ -211,17 +224,18 @@ def main(argv: list[str] | None = None) -> None:
     intelligence.configure(settings.ai_provider)
     survey_mail.configure(settings)
     residency.configure(settings)
-    db = connect(settings.mongodb_uri, settings.db_name)
-    ensure_schema(db, real=not settings.uses_mock_db)
-    crm = make_client(settings)
+    platform = Platform.from_settings(settings)
+    contexts = ([platform.context_for_background(args.tenant)] if args.tenant else platform.background_contexts())
     if args.command == "job":
         if not args.name:
             parser.error("job needs a name")
-        print(run_job(db, crm, args.name, force=True))  # noqa: T201 - CLI output
+        for ctx in contexts:
+            print(ctx.tenant_id, run_job(ctx.db, ctx.crm, args.name, force=True))  # noqa: T201 - CLI output
     elif args.command == "once":
-        print(run_due(db, crm))  # noqa: T201 - CLI output
+        for ctx in contexts:
+            print(ctx.tenant_id, run_due(ctx.db, ctx.crm))  # noqa: T201 - CLI output
     else:
-        stop = start_background(db, crm)
+        stop = start_background(platform)
         try:
             stop.wait()
         except KeyboardInterrupt:

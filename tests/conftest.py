@@ -1,4 +1,10 @@
-"""Shared fixtures. Tests run against mongomock, the CSP seed and the fake CRM client."""
+"""Shared fixtures. Tests run against mongomock, the CSP seed and the fake CRM client.
+
+V2 Phase 1: every test runs inside a provisioned tenant ("Test Tenant") on a shared mock MongoClient, through the
+same control plane, provider and CRM registry as production code. `db` is that tenant's database; the V1 tests use
+it exactly as they used the old global database. `app.state.crm` is a test-only alias for the tenant's CRM client
+(application code reads the CRM from the request's tenant context, never from app.state).
+"""
 from __future__ import annotations
 
 import re
@@ -6,7 +12,6 @@ import re
 import mongomock
 import pytest
 
-import csp.db as csp_db
 from csp import seed
 from csp.config import Settings
 from csp.security import CurrentUser
@@ -33,13 +38,42 @@ def make_settings(**kw) -> Settings:
     return Settings(**base)
 
 
+TEST_TENANT = "Test Tenant"
+
+
+def make_platform(client=None, **settings_kw):
+    from csp.tenancy.platform import Platform
+    return Platform.from_settings(make_settings(**settings_kw), client=client or mongomock.MongoClient(tz_aware=True))
+
+
+def make_tenant(platform, name: str = TEST_TENANT, fixture: str = "default", members=None, region: str = "local"):
+    """Provision a synthetic tenant, run the V1 seed in it and give the seed users memberships. Returns its db."""
+    from csp.tenancy import dev
+    from csp.tenancy.provisioning import provision
+    tenant = provision(platform, name, regions=[region], home_region=region,
+                       crm={"mode": "fake", "fixture": fixture}, synthetic=True, starter=False)
+    tdb = platform.context_for_background(tenant["_id"]).db
+    seed.run(tdb, force=True)
+    if members is not None:
+        keep = [m[0] for m in members]
+        tdb.users.delete_many({"_id": {"$nin": keep}})
+    dev.seed_members(platform, tenant["_id"], tdb, members)
+    return tdb
+
+
 @pytest.fixture
-def db():
-    fresh = mongomock.MongoClient(tz_aware=True)["csp_test"]
-    csp_db.ensure_schema(fresh, real=False)
-    seed.run(fresh, force=True)
-    csp_db._db = fresh
-    return fresh
+def platform():
+    return make_platform()
+
+
+@pytest.fixture
+def db(platform):
+    return make_tenant(platform)
+
+
+@pytest.fixture
+def tenant_id(db):
+    return db.meta.find_one({"_id": "tenant"})["tenant_id"]
 
 
 @pytest.fixture
@@ -53,18 +87,48 @@ def csrf_of(client, path: str = "/login") -> str:
     return re.search(r'name="csrf_token" value="([^"]+)"', client.get(path).text).group(1)
 
 
-@pytest.fixture
-def app_factory(db):
-    from csp.web.app import bootstrap_fake_cache, create_app
+def attach_tenant(app, platform, db, monkeypatch=None):
+    """Give `app` the tenant `db` as its development default, with a fresh CRM client built from the settings
+    (fake or http, as V1's create_app did) and the event secrets the settings name."""
+    from csp.crm_client import make_client
+    from csp.tenancy import crm as tenant_crm
+    settings = app.state.settings
+    marker = db.meta.find_one({"_id": "tenant"})
+    crm = make_client(settings)
+    platform.crm.pin(marker["tenant_id"], marker["region"], crm)
+    if settings.crm_event_secret or settings.crm_event_secret_previous:
+        assert monkeypatch is not None
+        refs = {}
+        for env, value, key in (("CSP_TEST_CRM_EVENT_SECRET", settings.crm_event_secret, "event_secret_ref"),
+                                ("CSP_TEST_CRM_EVENT_SECRET_PREVIOUS", settings.crm_event_secret_previous,
+                                 "event_secret_previous_ref")):
+            if value:
+                monkeypatch.setenv(env, value)
+                refs[key] = f"env:{env}"
+        tenant_crm.set_connection(db, **refs)
+    app.state.default_tenant_id = marker["tenant_id"]
+    app.state.crm = crm  # test-only alias
+    return crm
 
-    def _make(sync_cache: bool = True, csp_owns: tuple[str, ...] = (), **settings_kw):
-        app = create_app(make_settings(**settings_kw))
-        csp_db._db = db  # create_app connects its own empty DB; point routes at the test copy
-        for capability in csp_owns:
-            app.state.crm.ownership[capability] = "csp"
-        if sync_cache and app.state.settings.crm_mode == "fake":
-            bootstrap_fake_cache(db, app.state.crm)  # what SEED_ON_START does in development
-        return app
+
+def app_for(platform, db, monkeypatch=None, sync_cache: bool = True, csp_owns: tuple[str, ...] = (), **settings_kw):
+    """A web app over `platform` whose development default tenant is the one `db` belongs to."""
+    from csp.web.app import bootstrap_fake_cache, create_app
+    tid = db.meta.find_one({"_id": "tenant"})["tenant_id"]
+    settings_kw.setdefault("legacy_tenant_id", tid)  # V1 tests use the pre-tenancy public paths
+    app = create_app(make_settings(**settings_kw), platform=platform)
+    crm = attach_tenant(app, platform, db, monkeypatch)
+    for capability in csp_owns:
+        crm.ownership[capability] = "csp"
+    if sync_cache and app.state.settings.crm_mode == "fake":
+        bootstrap_fake_cache(db, crm)  # what SEED_ON_START does in development
+    return app
+
+
+@pytest.fixture
+def app_factory(db, platform, monkeypatch):
+    def _make(**kw):
+        return app_for(platform, db, monkeypatch, **kw)
     return _make
 
 

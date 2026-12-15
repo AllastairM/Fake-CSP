@@ -11,11 +11,10 @@ from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse
 
 from ..audit import audit
-from ..db import get_db
 from ..security import can, require
 from ..services import customers, expansion, renewals, revenue
 from .customer_routes import _account_for_write, _grant
-from .deps import current_user, flash, form_data, render
+from .deps import current_user, flash, form_data, render, tdb
 
 router = APIRouter()
 
@@ -27,7 +26,7 @@ def _products(db, grant) -> list[dict]:
 @router.get("/revenue")
 async def revenue_home(request: Request, kind: str = "quarter", period: str = ""):
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "revenue")
     grant = _grant(request, user)
     denied = revenue.check_read(db, user, grant)
@@ -45,7 +44,7 @@ def _people(db) -> dict[str, str]:
 @router.get("/revenue/renewals")
 async def revenue_renewals(request: Request, risk: str = "", window: str = "", owner: str = "", assessed: str = ""):
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "renewal_assessment")
     grant = _grant(request, user)
     cfg = revenue.settings(db)
@@ -61,7 +60,7 @@ async def revenue_renewals(request: Request, risk: str = "", window: str = "", o
 @router.get("/revenue/expansion")
 async def revenue_expansion(request: Request, status: str = "open"):
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "csql")
     grant = _grant(request, user)
     rows = expansion.visible_csqls(db, user, grant, status=status) or []
@@ -77,7 +76,7 @@ async def revenue_expansion(request: Request, status: str = "open"):
 @router.get("/revenue/settings")
 async def revenue_settings_page(request: Request):
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "revenue_settings")
     return render(request, "revenue_settings.html", user, settings=revenue.settings(db), tab="settings",
                   segment_fields=revenue.SEGMENT_FIELDS, components=expansion.COMPONENTS,
@@ -89,7 +88,7 @@ async def revenue_settings_page(request: Request):
 async def revenue_settings_save(request: Request):
     form = await form_data(request)
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     req = form.get("required_components")
     form["required_components"] = req if isinstance(req, list) else [req] if req else []
     revenue.save_settings(db, user, form, tuple(expansion.COMPONENTS))
@@ -102,7 +101,7 @@ async def revenue_settings_save(request: Request):
 async def revenue_close(request: Request, kind: str, period: str):
     await form_data(request)
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     if kind not in revenue.KINDS:
         raise LookupError(kind)
     out = revenue.close(db, kind, period, user, ignore_grace=True)
@@ -121,7 +120,7 @@ def _back(account_id: str, anchor: str = "") -> RedirectResponse:
 async def assess(request: Request, account_id: str, renewal_id: str):
     form = await form_data(request)
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "renewal_assessment", "write", record_id=account_id)
     grant, account = _account_for_write(request, user, account_id)
     renewals.save(db, user, grant, account, renewal_id, form)
@@ -133,7 +132,7 @@ async def assess(request: Request, account_id: str, renewal_id: str):
 async def dismiss_signal(request: Request, account_id: str):
     form = await form_data(request)
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "csql", "write", record_id=account_id)
     grant, account = _account_for_write(request, user, account_id)
     expansion.dismiss_signal(db, user, grant, account, form.get("key", ""), form.get("reason", ""))
@@ -145,7 +144,7 @@ async def dismiss_signal(request: Request, account_id: str):
 @router.get("/accounts/{account_id}/csqls/new")
 async def csql_new(request: Request, account_id: str, signal: str = ""):
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "csql", "write", record_id=account_id)
     grant, account = _account_for_write(request, user, account_id)
     sig = next((s for s in expansion.signals(db, grant, [account_id]) if s["key"] == signal), None)
@@ -158,7 +157,7 @@ async def csql_new(request: Request, account_id: str, signal: str = ""):
 async def csql_create(request: Request, account_id: str):
     form = await form_data(request)
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "csql", "write", record_id=account_id)
     grant, account = _account_for_write(request, user, account_id)
     form["product_ids"] = _list(form.get("product_ids"))
@@ -174,7 +173,7 @@ def _list(value) -> list[str]:
 @router.get("/accounts/{account_id}/csqls/{csql_id}")
 async def csql_detail(request: Request, account_id: str, csql_id: str):
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "csql", record_id=account_id)
     grant = _grant(request, user)
     rows = [r for r in expansion.visible_csqls(db, user, grant, account_id) or [] if r["_id"] == csql_id]
@@ -196,7 +195,7 @@ async def csql_detail(request: Request, account_id: str, csql_id: str):
 async def csql_update(request: Request, account_id: str, csql_id: str):
     form = await form_data(request)
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "csql", "write", record_id=account_id)
     grant, account = _account_for_write(request, user, account_id)
     form["product_ids"] = _list(form.get("product_ids"))
@@ -209,7 +208,7 @@ async def csql_update(request: Request, account_id: str, csql_id: str):
 async def csql_action(request: Request, account_id: str, csql_id: str, action: str):
     form = await form_data(request)
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "csql", "write", record_id=account_id)
     grant, account = _account_for_write(request, user, account_id)
     if action == "submit":

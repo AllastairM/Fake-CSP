@@ -55,6 +55,10 @@ h3 { font-size: 14px; margin: 16px 0 8px; color: var(--text-2); text-transform: 
 .topbar form.search { flex: 1; max-width: 520px; }
 .topbar input[type=search] { width: 100%; }
 .topbar .who { margin-left: auto; display: flex; align-items: center; gap: 12px; }
+.topbar .workspace { font-size: 0.9em; padding: 2px 8px; border: 1px solid var(--border); border-radius: 999px; }
+.tenant-list { display: grid; gap: 8px; margin-top: 12px; }
+.tenant-list button { width: 100%; text-align: left; background: #fff; border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px; cursor: pointer; }
+.tenant-list button:hover { border-color: var(--primary); background: var(--primary-soft); }
 .synthetic-banner { background: #fff4d6; color: #6b4a00; padding: 4px 24px; font-size: 12px; border-bottom: 1px solid #f0dca8; }
 .content { padding: 20px 24px 48px; max-width: 1400px; }
 .page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 16px; flex-wrap: wrap; }

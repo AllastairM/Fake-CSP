@@ -41,6 +41,7 @@
         <input type="search" id="q" name="q" placeholder="Search customers" value="{{ q if q is defined and q is string else '' }}">
       </form>
       <div class="who">
+        {% if tenant %}<span class="workspace" title="Workspace"><span aria-hidden="true">&#9638;</span> {{ tenant.tenant_name }}{% if tenant_count > 1 %} · <a href="/tenants">Switch</a>{% endif %}</span>{% endif %}
         <span><strong>{{ user.name }}</strong> <span class="muted small">{{ user.role_label }}{% if user.is_admin %} · Admin{% endif %}</span></span>
         <form method="post" action="/logout">{{ csrf_input() }}<button class="btn secondary small" type="submit">Sign out</button></form>
       </div>

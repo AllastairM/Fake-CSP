@@ -12,11 +12,10 @@ from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse, Response
 
 from ..audit import audit
-from ..db import get_db
 from ..security import Forbidden, can, require
 from ..services import exporting, reports, saved_views
 from .customer_routes import _grant
-from .deps import current_user, flash, form_data, render
+from .deps import current_user, flash, form_data, render, tdb
 
 router = APIRouter()
 
@@ -24,7 +23,7 @@ router = APIRouter()
 @router.get("/reports")
 async def reports_home(request: Request):
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "crm_data")
     mine = reports.available(user)
     by_cat = [(c, [r for r in mine if r.category == c]) for c in reports.CATEGORIES]
@@ -35,7 +34,7 @@ async def reports_home(request: Request):
 
 def _run(request: Request, key: str):
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "crm_data")
     rep = reports.BY_KEY.get(key)
     if rep is None:
@@ -91,7 +90,7 @@ def _back(target: str, params: dict | None = None) -> str:
 @router.post("/views")
 async def view_save(request: Request):
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     form = await form_data(request)
     target = str(form.get("target", ""))
     params = {k: str(form.get(k, "")) for k in reports.FILTER_KEYS if form.get(k)}
@@ -109,7 +108,7 @@ async def view_save(request: Request):
 @router.post("/views/{view_id}/delete")
 async def view_delete(request: Request, view_id: str):
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     await form_data(request)
     v = db.saved_views.find_one({"_id": view_id}, {"target": 1})
     try:
@@ -123,7 +122,7 @@ async def view_delete(request: Request, view_id: str):
 @router.post("/views/default")
 async def view_default(request: Request):
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     form = await form_data(request)
     target = str(form.get("target", ""))
     try:

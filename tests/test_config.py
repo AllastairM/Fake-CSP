@@ -83,9 +83,11 @@ def test_fake_crm_csp_owns_is_checked(monkeypatch):
 
 
 def test_fake_ownership_setting_reaches_the_fake_crm(db):
+    """V2: the setting reaches the development tenants' fake CRM connections (CSP-D-121)."""
     from csp.web.app import create_app
-    app = create_app(make_settings(fake_crm_csp_owns=("csm_assignment",)))
-    assert app.state.crm.ownership["csm_assignment"] == "csp"
+    app = create_app(make_settings(fake_crm_csp_owns=("csm_assignment",), seed_on_start=True))
+    crm = app.state.platform.context_for_background(app.state.default_tenant_id).crm
+    assert crm.ownership["csm_assignment"] == "csp"
 
 
 def test_only_approved_ai_providers_are_accepted():

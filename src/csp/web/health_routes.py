@@ -10,13 +10,12 @@ from __future__ import annotations
 from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse
 
-from ..db import get_db
 from ..security import ROLES, can, require, write_scope
 from ..services import health, health_alerts, health_models
 from ..services.health_engine import MISSING_DATA, OPS, OPS_BY_TYPE, STATUSES, describe_rule, validate
 from ..services.health_signals import CATEGORIES, SIGNALS
 from .customer_routes import _account_for_write, _grant
-from .deps import current_user, flash, form_data, render
+from .deps import current_user, flash, form_data, render, tcrm, tdb
 
 router = APIRouter()
 
@@ -33,12 +32,12 @@ def _list(form: dict, key: str) -> list[str]:
 @router.get("/health")
 async def health_home(request: Request, status: str = "", model: str = "", sort: str = "score"):
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "health")
     grant = _grant(request, user)
     status = status if status in STATUSES else ""
     data = health.portfolio(db, grant, status, model, sort)
-    owner = health.ownership(db, request.app.state.crm, capability="health")
+    owner = health.ownership(db, tcrm(request), capability="health")
     shadow = health.shadow_compare(db, grant) if owner != "csp" and can(user, "health_model") else []
     return render(request, "health.html", user, data=data, status=status, model=model, sort=sort,
                   statuses=STATUSES, models=health_models.models(db), owner=owner, shadow=shadow[:15],
@@ -53,7 +52,7 @@ async def health_home(request: Request, status: str = "", model: str = "", sort:
 async def health_recalculate_all(request: Request):
     await form_data(request)
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "health_recalculate", "write")
     n = health.recalculate_all(db, user)
     flash(request, f"{n} accounts queued for recalculation. Scores update within a minute.", "success")
@@ -64,9 +63,9 @@ async def health_recalculate_all(request: Request):
 async def health_legacy_import(request: Request):
     await form_data(request)
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "health_model", "write")
-    res = health.import_legacy(db, request.app.state.crm, user)
+    res = health.import_legacy(db, tcrm(request), user)
     flash(request, f"Imported {res['rows']} rows of the CRM's health history.", "success")
     return RedirectResponse("/health", status_code=303)
 
@@ -76,7 +75,7 @@ async def health_legacy_import(request: Request):
 @router.get("/health/models")
 async def models_list(request: Request):
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "health_model")
     rows = health_models.models(db)
     for m in rows:
@@ -89,7 +88,7 @@ async def models_list(request: Request):
 async def model_create(request: Request):
     form = await form_data(request)
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "health_model", "write")
     m = health_models.create(db, user, form.get("name", ""), form.get("description", ""),
                              form.get("copy_from") or None)
@@ -113,7 +112,7 @@ def _model_ctx(db, model: dict) -> dict:
 @router.get("/health/models/{model_id}")
 async def model_detail(request: Request, model_id: str, edit: str = ""):
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "health_model")
     model = health_models.get(db, model_id)
     if not model:
@@ -131,7 +130,7 @@ async def model_detail(request: Request, model_id: str, edit: str = ""):
 @router.get("/health/models/{model_id}/versions/{number}")
 async def model_version(request: Request, model_id: str, number: int):
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "health_model")
     model = health_models.get(db, model_id)
     ver = health_models.version(db, model_id, number)
@@ -144,7 +143,7 @@ async def model_version(request: Request, model_id: str, number: int):
 @router.get("/health/models/{model_id}/preview")
 async def model_preview(request: Request, model_id: str):
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "health_model")
     model = health_models.get(db, model_id)
     if not model:
@@ -161,7 +160,7 @@ async def model_preview(request: Request, model_id: str):
 async def model_settings(request: Request, model_id: str):
     form = await form_data(request)
     user = current_user(request)
-    health_models.update_settings(get_db(), user, model_id, form)
+    health_models.update_settings(tdb(request), user, model_id, form)
     flash(request, "Draft settings saved.", "success")
     return RedirectResponse(f"/health/models/{model_id}", status_code=303)
 
@@ -170,7 +169,7 @@ async def model_settings(request: Request, model_id: str):
 async def category_add(request: Request, model_id: str):
     form = await form_data(request)
     user = current_user(request)
-    health_models.add_category(get_db(), user, model_id, form.get("name", ""), form.get("weight"))
+    health_models.add_category(tdb(request), user, model_id, form.get("name", ""), form.get("weight"))
     flash(request, "Category added to the draft. Add criteria and rebalance the weights to 100.", "success")
     return RedirectResponse(f"/health/models/{model_id}", status_code=303)
 
@@ -179,7 +178,7 @@ async def category_add(request: Request, model_id: str):
 async def category_update(request: Request, model_id: str, key: str):
     form = await form_data(request)
     user = current_user(request)
-    health_models.update_category(get_db(), user, model_id, key, form.get("action", "save"), form.get("name", ""),
+    health_models.update_category(tdb(request), user, model_id, key, form.get("action", "save"), form.get("name", ""),
                                   form.get("weight"))
     flash(request, "Draft updated.", "success")
     return RedirectResponse(f"/health/models/{model_id}#cat-{key}", status_code=303)
@@ -198,7 +197,7 @@ def _criterion_form(form: dict) -> dict:
 async def criterion_add(request: Request, model_id: str, key: str):
     form = await form_data(request)
     user = current_user(request)
-    health_models.save_criterion(get_db(), user, model_id, key, _criterion_form(form))
+    health_models.save_criterion(tdb(request), user, model_id, key, _criterion_form(form))
     flash(request, "Criterion added to the draft.", "success")
     return RedirectResponse(f"/health/models/{model_id}#cat-{key}", status_code=303)
 
@@ -207,7 +206,7 @@ async def criterion_add(request: Request, model_id: str, key: str):
 async def criterion_save(request: Request, model_id: str, key: str, ckey: str):
     form = await form_data(request)
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     if form.get("action") == "delete":
         health_models.delete_criterion(db, user, model_id, key, ckey)
         flash(request, "Criterion removed from the draft.", "success")
@@ -221,7 +220,7 @@ async def criterion_save(request: Request, model_id: str, key: str, ckey: str):
 async def model_publish(request: Request, model_id: str):
     form = await form_data(request)
     user = current_user(request)
-    v = health_models.publish(get_db(), user, model_id, form.get("note", ""))
+    v = health_models.publish(tdb(request), user, model_id, form.get("note", ""))
     flash(request, f"Version {v['version']} published. Accounts are being rescored with it.", "success")
     return RedirectResponse(f"/health/models/{model_id}", status_code=303)
 
@@ -229,7 +228,7 @@ async def model_publish(request: Request, model_id: str):
 @router.post("/health/models/{model_id}/discard")
 async def model_discard(request: Request, model_id: str):
     await form_data(request)
-    health_models.discard_draft(get_db(), current_user(request), model_id)
+    health_models.discard_draft(tdb(request), current_user(request), model_id)
     flash(request, "Draft reset to the published version.", "success")
     return RedirectResponse(f"/health/models/{model_id}", status_code=303)
 
@@ -237,7 +236,7 @@ async def model_discard(request: Request, model_id: str):
 @router.post("/health/models/{model_id}/status")
 async def model_status(request: Request, model_id: str):
     form = await form_data(request)
-    health_models.set_status(get_db(), current_user(request), model_id, form.get("status", ""))
+    health_models.set_status(tdb(request), current_user(request), model_id, form.get("status", ""))
     flash(request, "Model status changed.", "success")
     return RedirectResponse(f"/health/models/{model_id}", status_code=303)
 
@@ -245,7 +244,7 @@ async def model_status(request: Request, model_id: str):
 @router.post("/health/models/{model_id}/assignment")
 async def model_assignment(request: Request, model_id: str):
     form = await form_data(request)
-    health_models.set_assignment(get_db(), current_user(request), model_id, form.get("priority", "100"),
+    health_models.set_assignment(tdb(request), current_user(request), model_id, form.get("priority", "100"),
                                  bool(form.get("is_default")),
                                  {f: _list(form, f) for f in health_models.ASSIGNMENT_FIELDS})
     flash(request, "Assignment saved. Affected accounts are being rescored.", "success")
@@ -257,7 +256,7 @@ async def model_assignment(request: Request, model_id: str):
 @router.get("/health/alerts")
 async def alerts_page(request: Request, view: str = "mine", status: str = "open", edit: str = ""):
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "health")
     grant = _grant(request, user)
     see_all = can(user, "health_alert")
@@ -276,7 +275,7 @@ async def alerts_page(request: Request, view: str = "mine", status: str = "open"
 @router.post("/health/alerts/rules")
 async def alert_rule_create(request: Request):
     form = await form_data(request)
-    health_alerts.save_rule(get_db(), current_user(request), _alert_form(form))
+    health_alerts.save_rule(tdb(request), current_user(request), _alert_form(form))
     flash(request, "Alert rule added. It applies from the next calculation.", "success")
     return RedirectResponse("/health/alerts?view=all", status_code=303)
 
@@ -284,7 +283,7 @@ async def alert_rule_create(request: Request):
 @router.post("/health/alerts/rules/{rule_id}")
 async def alert_rule_save(request: Request, rule_id: str):
     form = await form_data(request)
-    db = get_db()
+    db = tdb(request)
     user = current_user(request)
     if form.get("action") in ("pause", "resume"):
         health_alerts.set_active(db, user, rule_id, form["action"] == "resume")
@@ -304,7 +303,7 @@ def _alert_form(form: dict) -> dict:
 async def alert_act(request: Request, alert_id: str):
     form = await form_data(request)
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "health")
     grant = _grant(request, user)
     health_alerts.acknowledge(db, grant, user, alert_id, close=form.get("action") == "dismiss")
@@ -319,10 +318,10 @@ async def alert_act(request: Request, alert_id: str):
 async def account_recalculate(request: Request, account_id: str):
     await form_data(request)
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "health_recalculate", "write", record_id=account_id)
     grant, account = _account_for_write(request, user, account_id)
-    cur = health.recalculate(db, request.app.state.crm, user, grant, account)
+    cur = health.recalculate(db, tcrm(request), user, grant, account)
     flash(request, f"Recalculated: {cur['status']} {cur['score']}." if cur["scored"]
           else "Recalculated: not enough data to score.", "success")
     return RedirectResponse(f"/accounts/{account_id}?tab=health", status_code=303)
@@ -332,14 +331,14 @@ async def account_recalculate(request: Request, account_id: str):
 async def account_override(request: Request, account_id: str):
     form = await form_data(request)
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "health_override", "write", record_id=account_id)
     grant, account = _account_for_write(request, user, account_id)
     if form.get("action") == "clear":
-        health.clear_override(db, request.app.state.crm, user, grant, account)
+        health.clear_override(db, tcrm(request), user, grant, account)
         flash(request, "Override removed; the calculated score applies again.", "success")
     else:
-        health.set_override(db, request.app.state.crm, user, grant, account, form.get("status", ""),
+        health.set_override(db, tcrm(request), user, grant, account, form.get("status", ""),
                             form.get("score"), form.get("reason", ""), form.get("days", "30"))
         flash(request, "Override saved. It ends on its expiry date.", "success")
     return RedirectResponse(f"/accounts/{account_id}?tab=health", status_code=303)

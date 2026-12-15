@@ -15,7 +15,8 @@
     <dl class="kv">
       <dt>Contract version</dt><dd>{{ crm.contract_version or '—' }}</dd>
       {% if crm.ownership %}<dt>Ownership</dt><dd>{% for k, v in crm.ownership.items() %}{{ k }}: {{ v }}{% if not loop.last %} · {% endif %}{% endfor %}</dd>{% endif %}
-      <dt>Event receiver</dt><dd>{{ 'ready' if receiver_ready else 'not configured (CRM_EVENT_SECRET)' }}</dd>
+      <dt>Event receiver</dt><dd>{{ 'ready' if receiver_ready else 'not configured (no event secret on this workspace\'s CRM connection)' }}</dd>
+      <dt>Event address</dt><dd><code>{{ event_path }}</code></dd>
       <dt>Background worker</dt><dd>{{ 'running in this process' if worker_enabled else 'off here (WORKER_ENABLED)' }}</dd>
     </dl>
   </div>

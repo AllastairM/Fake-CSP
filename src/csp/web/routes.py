@@ -7,10 +7,9 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Request
 
-from ..db import get_db
 from ..security import require
 from ..services.modules import BY_KEY, MODULES
-from .deps import current_user, render
+from .deps import current_user, render, tcrm, tdb
 
 router = APIRouter()
 
@@ -20,7 +19,7 @@ def _module_page(key: str):
 
     async def page(request: Request):
         user = current_user(request)
-        require(get_db(), user, module.permission)
+        require(tdb(request), user, module.permission)
         return render(request, "module.html", user, module=module)
 
     page.__name__ = f"module_{key}"
@@ -35,7 +34,7 @@ for _m in MODULES:
 @router.get("/admin")
 async def admin_home(request: Request):
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "user_admin")
     s = request.app.state.settings
     config_rows = [
@@ -55,13 +54,13 @@ async def admin_home(request: Request):
     ]
     people = list(db.users.find().sort([("role", 1), ("name", 1)]))
     return render(request, "admin.html", user, people=people, config_rows=config_rows,
-                  crm_status=request.app.state.crm.status(), seed=db.meta.find_one({"_id": "seed"}))
+                  crm_status=tcrm(request).status(), seed=db.meta.find_one({"_id": "seed"}))
 
 
 @router.get("/audit")
 async def audit_log(request: Request):
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "audit")
     entries = list(db.audit_log.find().sort("at", -1).limit(200))
     return render(request, "audit.html", user, entries=entries)

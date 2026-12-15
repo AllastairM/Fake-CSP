@@ -5,7 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse
 
-from ..db import get_db, utcnow
+from ..db import utcnow
 from ..security import can, require
 from ..services import (
     automations,
@@ -21,7 +21,7 @@ from ..services import (
 )
 from ..services.assignments import names
 from .customer_routes import _grant
-from .deps import current_user, flash, form_data, render
+from .deps import current_user, flash, form_data, render, tcrm, tdb
 
 router = APIRouter()
 VIEWS = ("rules", "runs", "queue", "events", "settings", "migration")
@@ -38,7 +38,7 @@ def _selectors(db) -> dict:
 async def automation_home(request: Request, view: str = "rules", status: str = "", automation: str = "",
                           kind: str = ""):
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "automation")
     view = view if view in VIEWS else "rules"
     ctx: dict = {"view": view, "names": names(db), "can_edit": can(user, "automation", "write"),
@@ -57,7 +57,7 @@ async def automation_home(request: Request, view: str = "rules", status: str = "
     elif view == "settings":
         ctx["settings"] = automations.settings(db)
     else:
-        crm = request.app.state.crm
+        crm = tcrm(request)
         from ..services.assignments import ownership
         ctx.update(sp_import=db.meta.find_one({"_id": "success_plan_import"}),
                    rp_import=db.meta.find_one({"_id": "risk_play_import"}),
@@ -80,7 +80,7 @@ def _form_ctx(db) -> dict:
 @router.get("/automation/new")
 async def automation_new(request: Request):
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "automation", "write")
     return render(request, "automation_form.html", user, a=None, test=None, editable=True, names=names(db),
                   versions=[], **_form_ctx(db))
@@ -90,7 +90,7 @@ async def automation_new(request: Request):
 async def automation_create(request: Request):
     form = await form_data(request)
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "automation", "write")
     aid = automations.save(db, user, form)
     flash(request, "Automation saved as a draft. Test it, then activate it.", "success")
@@ -100,7 +100,7 @@ async def automation_create(request: Request):
 @router.get("/automation/runs/{run_id}")
 async def run_detail(request: Request, run_id: str):
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "automation", record_id=run_id)
     run = db.automation_runs.find_one({"_id": run_id})
     if run is None:
@@ -115,7 +115,7 @@ async def run_detail(request: Request, run_id: str):
 async def run_action(request: Request, run_id: str, action: str):
     await form_data(request)
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "automation", "write", record_id=run_id)
     if action == "retry":
         automations.retry_run(db, user, run_id)
@@ -132,7 +132,7 @@ async def run_action(request: Request, run_id: str, action: str):
 async def queue_action(request: Request, item_id: str, action: str):
     await form_data(request)
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "automation", "write", record_id=item_id)
     if action == "retry":
         workqueue.retry(db, user, item_id)
@@ -149,7 +149,7 @@ async def queue_action(request: Request, item_id: str, action: str):
 async def settings_save(request: Request):
     form = await form_data(request)
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "automation", "write")
     automations.save_settings(db, user, form)
     flash(request, "Settings saved.", "success")
@@ -160,9 +160,9 @@ async def settings_save(request: Request):
 async def migration_import(request: Request, what: str):
     await form_data(request)
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "automation", "write")
-    crm = request.app.state.crm
+    crm = tcrm(request)
     if what == "success-plans":
         out = success_plans.import_from_crm(db, crm, user)
         flash(request, f"Success plans: {out['imported']} imported, {out['updated']} refreshed, {out['kept']} kept "
@@ -179,7 +179,7 @@ async def migration_import(request: Request, what: str):
 @router.get("/automation/{automation_id}")
 async def automation_detail(request: Request, automation_id: str, test_account: str = ""):
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "automation", record_id=automation_id)
     a = automations.get(db, automation_id)
     if a is None:
@@ -199,7 +199,7 @@ async def automation_detail(request: Request, automation_id: str, test_account: 
 async def automation_update(request: Request, automation_id: str):
     form = await form_data(request)
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "automation", "write", record_id=automation_id)
     automations.save(db, user, form, automation_id)
     flash(request, "Automation saved.", "success")
@@ -210,7 +210,7 @@ async def automation_update(request: Request, automation_id: str):
 async def automation_action(request: Request, automation_id: str, action: str):
     await form_data(request)
     user = current_user(request)
-    db = get_db()
+    db = tdb(request)
     require(db, user, "automation", "write", record_id=automation_id)
     if action == "activate":
         automations.activate(db, user, automation_id)

@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf_input with context %}
+{% block title %}Choose a workspace{% endblock %}
+{% block public %}
+<div class="login">
+  <div class="card">
+    <h1>Choose a workspace</h1>
+    <p class="muted">Signed in as {{ person.name }} ({{ person.email }}). Each workspace is a separate company with its
+      own customers and its own CRM. Switching signs you in again to the workspace you choose.</p>
+    {% if choices %}
+    <div class="tenant-list">
+      {% for c in choices %}
+      <form method="post" action="/tenants/switch">{{ csrf_input() }}
+        <input type="hidden" name="tenant_id" value="{{ c.tenant._id }}">
+        <button type="submit"{% if c.tenant._id == active %} aria-current="true"{% endif %}>
+          <strong>{{ c.tenant.name }}</strong>{% if c.tenant._id == active %} <span class="badge">&#10003; Current</span>{% endif %}<br>
+          <span class="small muted">{{ ROLES[c.membership.role] }}{% if c.membership.is_admin %} · Administrator{% endif %}</span>
+        </button>
+      </form>
+      {% endfor %}
+    </div>
+    {% else %}
+      <div class="flash warning" role="status">You are not a member of any workspace served here. Ask an administrator.</div>
+    {% endif %}
+    <form method="post" action="/logout">{{ csrf_input() }}<button class="btn secondary small" type="submit">Sign out</button></form>
+  </div>
+</div>
+{% endblock %}
