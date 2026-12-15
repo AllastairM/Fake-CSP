@@ -22,6 +22,8 @@ Guidance for Claude Code (and other contributors) working in this repository.
 ```powershell
 .venv\Scripts\python -m uvicorn --factory csp.web.app:get_app --app-dir src --port 8100   # run (mock DB, seed, fake CRM)
 .venv\Scripts\python -m pytest                                                           # tests incl. contract tests
+$env:CSP_TEST_VIA_MIGRATION="1"; .venv\Scripts\python -m pytest                          # the same, every tenant migrated from V1
+.venv\Scripts\python -m csp.migration status                                            # V1-to-V2 migration (check|copy|reconcile|switch|rollback)
 .venv\Scripts\python -m ruff check src tests scripts                                     # lint
 .venv\Scripts\python -m pip_audit -r requirements.txt                                    # dependency audit
 ```

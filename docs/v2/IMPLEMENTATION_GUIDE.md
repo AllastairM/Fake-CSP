@@ -94,6 +94,12 @@ fixture tenant. **STOP and report.**
 
 ### Phase 2 – V1 tenant migration and regression
 
+**Status: complete** (report: [phase-2/PHASE_2_REPORT.md](phase-2/PHASE_2_REPORT.md)). Accepted by the project owner
+on 2026-12-15 with CSP-D-122 to CSP-D-128: D-06, D-07, D-08 and D-10 as CSP-D-122 to CSP-D-125, and CSP-D-126 to
+CSP-D-128 for the migration tool, the placement rules and public-path lookup. Carried into later phases: the CRM sync
+region filter (CSP-D-125, Fake-CRM PR first), combined cross-region figures (D-11) and one configuration version
+published to every region (CSP-D-113).
+
 Work: carry out [the migration plan](phase-0/V1_TO_V2_MIGRATION_PLAN.md) on the synthetic V1 baseline and on
 `scripts/synthetic_volume.py` output; decide D-06, D-07, D-08 and D-10 (design freeze review §3); rehearse rollback.
 

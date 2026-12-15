@@ -11,7 +11,11 @@ origin (CSP ``frame-ancestors``).
 
 V2: every public path names its tenant (`/t/<tenant id>/s/<token>`, `/api/inapp/v1/t/<tenant id>/survey`). The
 tenant id only chooses which tenant database to look the token or app key up in; a token or key from another tenant
-is simply not found there. The pre-tenancy paths serve the legacy tenant (CSP_LEGACY_TENANT) only, else 404.
+is simply not found there. The pre-tenancy paths serve the legacy tenant (CSP_LEGACY_TENANT) only, else 404, and
+only until the tenant's `legacy_links_until` (the last V1 distribution's expiry, set by the migration switch, D-07).
+
+A token or account lives in the database of its account's region. In a regional cell that is the cell's database;
+outside a cell (development) every region database of the tenant is searched, home first (V2 Phase 2).
 """
 from __future__ import annotations
 
@@ -21,7 +25,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from ..db import as_utc, utcnow
-from ..services import Invalid, survey_inapp, survey_responses, surveys
+from ..services import Invalid, survey_inapp, survey_responses, survey_sends, surveys
 from ..tenancy.provider import TenantUnavailable
 from .deps import TEMPLATES, current_user, render, tdb
 
@@ -67,16 +71,43 @@ def _answers_back(form: dict) -> dict:
     return out
 
 
-def _public_db(request: Request, tenant_id: str | None):
-    """The tenant database a public path serves, or None (answered as "not found", never which reason)."""
+def _public_dbs(request: Request, tenant_id: str | None) -> list:
+    """The tenant databases a public path may serve: this cell's, or outside a cell every region's (home first).
+    Empty when the tenant is unavailable (answered as "not found", never which reason)."""
+    platform = request.app.state.platform
     try:
-        return request.app.state.platform.context_for_background(tenant_id).db
+        ctx = platform.context_for_background(tenant_id)
     except TenantUnavailable:
-        return None
+        return []
+    dbs = [ctx.db]
+    if not platform.cell:
+        tenant = platform.control.tenant(tenant_id)
+        for region in (tenant or {}).get("regions") or {}:
+            if region != ctx.region:
+                try:
+                    dbs.append(platform.provider.database(tenant, region=region)[0])
+                except TenantUnavailable:
+                    continue
+    return dbs
+
+
+def _public_db(request: Request, tenant_id: str | None, token: str = ""):
+    """The database holding `token` (or the serving database when no region holds it), or None."""
+    dbs = _public_dbs(request, tenant_id)
+    for db in dbs:
+        if token and survey_sends.by_token(db, token) is not None:
+            return db
+    return dbs[0] if dbs else None
 
 
 def _legacy(request: Request) -> str | None:
-    return request.app.state.settings.legacy_tenant_id
+    """The tenant the pre-tenancy paths serve, while its V1 links are still valid (D-07)."""
+    tenant_id = request.app.state.settings.legacy_tenant_id
+    tenant = request.app.state.platform.control.tenant(tenant_id) if tenant_id else None
+    until = (tenant or {}).get("legacy_links_until")
+    if until is not None and as_utc(until) < utcnow():
+        return None
+    return tenant_id
 
 
 async def _form(request: Request) -> dict:
@@ -90,7 +121,7 @@ async def _form(request: Request) -> dict:
 
 @router.get("/t/{tenant_id}/s/{token}")
 async def respond_form(request: Request, tenant_id: str, token: str, embed: int = 0):
-    db = _public_db(request, tenant_id)
+    db = _public_db(request, tenant_id, token)
     if db is None:
         return page(request, "missing", status_code=404)
     try:
@@ -104,7 +135,7 @@ async def respond_form(request: Request, tenant_id: str, token: str, embed: int 
 
 @router.post("/t/{tenant_id}/s/{token}")
 async def respond_submit(request: Request, tenant_id: str, token: str, embed: int = 0):
-    db = _public_db(request, tenant_id)
+    db = _public_db(request, tenant_id, token)
     if db is None:
         return page(request, "missing", status_code=404)
     form = await _form(request)
@@ -129,7 +160,7 @@ async def respond_submit(request: Request, tenant_id: str, token: str, embed: in
 
 @router.post("/t/{tenant_id}/s/{token}/dismiss")
 async def respond_dismiss(request: Request, tenant_id: str, token: str):
-    db = _public_db(request, tenant_id)
+    db = _public_db(request, tenant_id, token)
     if db is None:
         return page(request, "missing", status_code=404)
     try:
@@ -156,7 +187,12 @@ async def legacy_respond_dismiss(request: Request, token: str):
 
 # ---- the in-app API -----------------------------------------------------------------------------------------
 
-def handle_inapp(db, headers, body: bytes) -> tuple[int, dict]:
+def handle_inapp(dbs, headers, body: bytes) -> tuple[int, dict]:
+    """`dbs`: the serving database first, then (outside a cell) the tenant's other regions. The app is checked
+    against the serving database (apps are configuration, copied to every region); the survey is asked of the
+    database that holds the account."""
+    dbs = dbs if isinstance(dbs, list) else [dbs]
+    db = dbs[0]
     try:
         app = survey_inapp.verify(db, headers.get("x-csp-app") or "", headers.get("x-csp-timestamp") or "",
                                   headers.get("x-csp-signature") or "", body)
@@ -168,6 +204,13 @@ def handle_inapp(db, headers, body: bytes) -> tuple[int, dict]:
         return 400, {"detail": "The body must be JSON."}
     if not isinstance(payload, dict):
         return 400, {"detail": "The body must be a JSON object."}
+    aid = str(payload.get("account_id") or "")
+    for other in dbs[1:]:
+        if aid and db.crm_accounts.count_documents({"_id": aid}, limit=1) == 0 \
+                and other.crm_accounts.count_documents({"_id": aid}, limit=1):
+            db = other
+            app = other.survey_apps.find_one({"_id": app["_id"]}) or app
+            break
     try:
         return 200, survey_inapp.request_survey(db, app, payload)
     except Invalid as exc:
@@ -179,11 +222,11 @@ async def inapp_survey(request: Request, tenant_id: str):
     body = await request.body()
     if len(body) > 4096:
         return JSONResponse({"detail": "Request too large."}, status_code=413)
-    db = _public_db(request, tenant_id)
-    if db is None:  # same answer as a bad signature: the path is not an oracle for tenant ids
+    dbs = _public_dbs(request, tenant_id)
+    if not dbs:  # same answer as a bad signature: the path is not an oracle for tenant ids
         return JSONResponse({"detail": "Request not authenticated."}, status_code=401,
                             headers={"Cache-Control": "no-store"})
-    status, out = handle_inapp(db, request.headers, body)
+    status, out = handle_inapp(dbs, request.headers, body)
     return JSONResponse(out, status_code=status, headers={"Cache-Control": "no-store"})
 
 
