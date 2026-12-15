@@ -183,12 +183,14 @@ def run_due_all(platform, worker: str | None = None, now_fn=utcnow) -> dict[str,
     """One pass over every active tenant this cell serves (V2 architecture §7). Each tenant is re-resolved from
     the control plane on every pass, so a suspended tenant's jobs stop at the next pass, and a job only ever sees
     the database and CRM connection of the tenant it runs for: job state lives in that tenant's `jobs`."""
+    from ..config_studio import fanout
     out: dict[str, list[str]] = {}
     for ctx in platform.background_contexts():
         try:
             out[ctx.tenant_id] = run_due(ctx.db, ctx.crm, worker, now_fn)
         except Exception:  # noqa: BLE001 - one tenant's failure must not stop the others
             logger.exception("worker_tenant_error", extra={"tenant_id": ctx.tenant_id})
+    fanout.deliver_all(platform, now_fn())  # published configuration still to reach other regions (CSP-D-113)
     return out
 
 

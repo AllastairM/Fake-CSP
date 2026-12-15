@@ -148,6 +148,19 @@ Rules: [phase-10/REPORTING_RULES.md](phase-10/REPORTING_RULES.md).
 
 **Data region.** Every account-scoped CSP collection carries the account's `data_region`, except `csm_assignments` and `intelligence_current`, which are keyed by account id (the residency check reads the key). In a regional cell (`CSP_CELL_REGION`), the CRM cache holds only that region's accounts and their records, and contacts keep only their links to those accounts (docs/phase-10/DATA_RESIDENCY.md).
 
+## Collections built in V2 Phase 3 (configuration lifecycle)
+
+Rules: `src/csp/config_studio/` and CSP-D-129 to CSP-D-133. Schema step 3 creates the indexes.
+
+| Collection | Holds | Key fields | Indexes |
+|---|---|---|---|
+| `config_items` | Home region only: one per configuration, with its working draft | `_id` (the type key, e.g. `revenue_settings`), `type`, `draft` (`payload`, `schema_version`, `hash`, `base_version_id`, `base_number`, `source`, `source_version`, `updated_at`, `updated_by`, `validation` {`hash`, `ok`, `errors`, `warnings`}, `test` {`hash`, `preview`}) | — |
+| `config_versions` | Every region: immutable published payloads | `_id` (`cfv_*`), `config_id`, `type`, `number`, `schema_version`, `payload`, `hash`, `created_at`, `created_by`, `source` (`default`, `v1`, `edit`, `settings_page`, `import`, `version`), `note` | `config_id` + `number` |
+| `config_activations` | Every region, append-only: the highest `seq` is in force | `_id` (`cfa_*`), `config_id`, `seq`, `version_id`, `number`, `hash`, `kind` (`bootstrap`, `publish`, `rollback`), `at`, `by`, `reason` | unique `config_id` + `seq` |
+| `config_publications` | Home region: delivery of each activation to the other regions | `_id` (the activation id), `config_id`, `version_id`, `delivered` {region: time}, `failed` {region: {`error`, `at`}}, `attempts`, `done` | `done` + `created_at` |
+
+`revenue_settings` (Phase 7) is now read only to start a tenant's first revenue settings version.
+
 ## Identity
 
 - CSP user ids are `csu_*`. CRM user ids are `usr_*`. `crm_user_id` is set only by `csp.identity` at sign-in, from the verified email; it is never typed in.

@@ -52,59 +52,194 @@ COUNTS = ("accounts", "cohort_accounts", "churned_logos", "new_logos")
 DEFAULT_SETTINGS = {"segment_field": "employee_band", "history_months": 12, "close_grace_days": 5,
                     "auto_close": True, "renewal_horizon_days": 180, "utilisation_signal_pct": 90,
                     "qualification": {"min_estimated_arr": 1000, "max_close_days": 365, "min_components": 4,
-                                      "required_components": ["identify_pain", "champion", "economic_buyer"]}}
+                                      "required_components": ["economic_buyer", "identify_pain", "champion"]}}  # MEDDPIC order
 
 
-# ---- settings (versioned and audited, like the other CSP settings) --------------------------------------
+# ---- settings: the Configuration Studio pilot (V2 Phase 3, CSP-D-129) -------------------------------------
+#
+# The settings are a lifecycle-managed configuration (csp.config_studio): each save publishes an immutable version
+# and activates it, and the active version is copied to every regional database. `settings(db)` reads the version
+# active in this database. V1 tenants start from their `revenue_settings` document (its version number carries on).
+
+CONFIG_KEY = "revenue_settings"
+SETTINGS_FIELDS = (("segment_field", "Segment revenue by"), ("history_months", "History kept, in months"),
+                   ("auto_close", "Close periods automatically"),
+                   ("close_grace_days", "Days after a period ends before it closes"),
+                   ("renewal_horizon_days", "Renewal dashboard horizon, in days"),
+                   ("utilisation_signal_pct", "Seat utilisation that counts as an expansion signal, %"),
+                   ("qualification.min_estimated_arr", "CSQL minimum estimated ARR (USD)"),
+                   ("qualification.max_close_days", "CSQL latest expected close, in days"),
+                   ("qualification.min_components", "MEDDPIC components that must be identified"),
+                   ("qualification.required_components", "MEDDPIC components always required"))
+_TOP_KEYS = {"segment_field", "history_months", "close_grace_days", "auto_close", "renewal_horizon_days",
+             "utilisation_signal_pct", "qualification"}
+_QUAL_KEYS = {"min_estimated_arr", "max_close_days", "min_components", "required_components"}
+
+
+def _components() -> tuple[str, ...]:
+    from .expansion import COMPONENTS
+    return tuple(COMPONENTS)
+
 
 def settings(db: Database) -> dict:
+    """The revenue settings in force here, with V1's `version`, `updated_at` and `updated_by`."""
+    from ..config_studio import lifecycle
+    cur = lifecycle.active(db, CONFIG_KEY)
+    act, version = cur["activation"] or {}, cur["version"] or {}
+    return {"_id": "default", **copy.deepcopy(cur["payload"]), "version": version.get("number", 1),
+            "version_id": version.get("_id"), "updated_at": act.get("at") if act.get("by") else None,
+            "updated_by": act.get("by")}
+
+
+def _legacy_settings(db: Database) -> tuple[dict, int] | None:
     doc = db.revenue_settings.find_one({"_id": "default"})
-    if doc is None:
-        doc = {"_id": "default", **copy.deepcopy(DEFAULT_SETTINGS), "version": 1, "updated_at": None,
-               "updated_by": None}
-        db.revenue_settings.update_one({"_id": "default"}, {"$setOnInsert": doc}, upsert=True)
-    return doc
+    if not doc:
+        return None
+    payload = {k: copy.deepcopy(doc[k]) for k in _TOP_KEYS if k in doc}
+    payload = {**copy.deepcopy(DEFAULT_SETTINGS), **payload}
+    req = (payload.get("qualification") or {}).get("required_components")
+    if isinstance(req, list):  # the order the settings form uses, so equal settings compare equal
+        order = _components()
+        payload["qualification"]["required_components"] = sorted(
+            req, key=lambda c: order.index(c) if c in order else len(order))
+    return payload, int(doc.get("version") or 1)
 
 
-def _int(form: dict, key: str, low: int, high: int, label: str) -> int:
+def _num(form: dict, key: str):
+    raw = form.get(key)
     try:
-        v = int(form.get(key) or "")
+        return int(str(raw).strip())
     except (TypeError, ValueError):
-        v = low - 1
-    if not low <= v <= high:
-        raise Invalid(f"{label} must be between {low} and {high}.")
-    return v
+        return "" if raw is None else str(raw)[:40]
 
 
-def save_settings(db: Database, user: CurrentUser, form: dict, components: tuple[str, ...]) -> dict:
+def settings_from_form(form: dict, components: tuple[str, ...] | None = None) -> dict:
+    components = components or _components()
+    req = form.get("required_components") or []
+    req = req if isinstance(req, list) else [req]
+    return {"segment_field": form.get("segment_field"), "history_months": _num(form, "history_months"),
+            "close_grace_days": _num(form, "close_grace_days"), "auto_close": bool(form.get("auto_close")),
+            "renewal_horizon_days": _num(form, "renewal_horizon_days"),
+            "utilisation_signal_pct": _num(form, "utilisation_signal_pct"),
+            "qualification": {"min_estimated_arr": _num(form, "min_estimated_arr"),
+                              "max_close_days": _num(form, "max_close_days"),
+                              "min_components": _num(form, "min_components"),
+                              "required_components": [c for c in components if c in req]}}
+
+
+def validate_settings(payload: dict) -> tuple[list[dict], list[dict]]:
+    """Field-level errors and warnings. Messages are V1's."""
+    components = _components()
+    errors: list[dict] = []
+    warnings: list[dict] = []
+
+    def err(path: str, message: str) -> None:
+        errors.append({"field": path, "message": message})
+
+    def num(value, path: str, low: int, high: int, label: str) -> None:
+        if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+            err(path, f"{label} must be between {low} and {high}.")
+
+    for k in sorted(set(payload) - _TOP_KEYS):
+        err(k, f"{k} is not a revenue setting.")
+    if payload.get("segment_field") not in SEGMENT_FIELDS:
+        err("segment_field", "Choose what segments revenue by.")
+    num(payload.get("history_months"), "history_months", 3, 36, "History")
+    num(payload.get("close_grace_days"), "close_grace_days", 0, 30, "Days before a period closes")
+    if not isinstance(payload.get("auto_close"), bool):
+        err("auto_close", "Say whether periods close automatically.")
+    num(payload.get("renewal_horizon_days"), "renewal_horizon_days", 30, 730, "The renewal horizon")
+    num(payload.get("utilisation_signal_pct"), "utilisation_signal_pct", 50, 100, "The seat utilisation signal")
+    q = payload.get("qualification")
+    if not isinstance(q, dict):
+        err("qualification", "The CSQL qualification rules are missing.")
+        return errors, warnings
+    for k in sorted(set(q) - _QUAL_KEYS):
+        err(f"qualification.{k}", f"{k} is not a CSQL qualification rule.")
+    req = q.get("required_components")
+    if not isinstance(req, list) or any(c not in components for c in req) or len(set(req)) != len(req):
+        err("qualification.required_components", "Choose the always-required components from the MEDDPIC list.")
+        req = []
+    num(q.get("min_components"), "qualification.min_components", 0, len(components), "Components needed")
+    if isinstance(q.get("min_components"), int) and len(req) > q["min_components"]:
+        err("qualification.min_components",
+            "Components needed cannot be fewer than the components that are always required.")
+    num(q.get("min_estimated_arr"), "qualification.min_estimated_arr", 0, 10_000_000, "Minimum ARR")
+    num(q.get("max_close_days"), "qualification.max_close_days", 30, 730, "Latest close date")
+    if payload.get("auto_close") is False:
+        warnings.append({"field": "auto_close", "message": "Periods will close only when CS Ops closes them."})
+    if not errors and q.get("min_components") == 0 and not req:
+        warnings.append({"field": "qualification.min_components",
+                         "message": "No MEDDPIC component is needed, so any CSQL with a business need, enough ARR "
+                                    "and a close date in range qualifies."})
+    return errors, warnings
+
+
+def preview_settings(db: Database, draft: dict, current: dict | None, grant: Grant | None) -> dict:
+    """What the draft would change, as counts over the records the person's CRM grant shows in this region's
+    database: open renewals within the horizon, draft CSQLs that qualify, and revenue segments."""
+    from . import expansion
+    from .renewals import OPEN_OUTCOMES
+    current = current or DEFAULT_SETTINGS
+    out = {"figures": [], "region_only": True}
+    if grant is None:
+        out["note"] = "Checked against the rules only: no CRM grant was given for a data preview."
+        return out
+    today = utcnow().date()
+    renewals_flt = grant.account_filter("renewal")
+    if renewals_flt is not None:
+        def due(days: int) -> int:
+            return db.crm_renewals.count_documents({
+                "deleted": False, "record.outcome": {"$in": list(OPEN_OUTCOMES)},
+                "record.renewal_date": {"$lte": (today + timedelta(days=days)).isoformat()}, **renewals_flt})
+        out["figures"].append({"label": "Open renewals on the renewal dashboard",
+                               "active": due(current["renewal_horizon_days"]), "draft": due(draft["renewal_horizon_days"])})
+    csql_flt = grant.account_filter("account")
+    if csql_flt is not None:
+        drafts = list(db.csqls.find({"status": "draft", **csql_flt}))
+        out["figures"].append({
+            "label": "Draft CSQLs that would qualify",
+            "active": sum(1 for c in drafts if expansion.qualification(db, c, today, current["qualification"])["qualified"]),
+            "draft": sum(1 for c in drafts if expansion.qualification(db, c, today, draft["qualification"])["qualified"])})
+    acc_flt = grant.account_filter("account", key="_id")
+    if acc_flt is not None:
+        def segments(field: str) -> int:
+            return len({(d.get("record") or {}).get(field) or "Not set"
+                        for d in db.crm_accounts.find({"deleted": False, **acc_flt}, {f"record.{field}": 1})})
+        out["figures"].append({"label": "Revenue segments", "active": segments(current["segment_field"]),
+                               "draft": segments(draft["segment_field"])})
+    return out
+
+
+def save_settings(db: Database, user: CurrentUser, form: dict, components: tuple[str, ...],
+                  grant: Grant | None = None) -> dict:
+    """The revenue settings page: validate, test and publish in one step (V1 behaviour), as a new version."""
+    from ..config_studio import lifecycle
     require(db, user, "revenue_settings", "write")
     before = settings(db)
-    new = copy.deepcopy(before)
-    if form.get("segment_field") not in SEGMENT_FIELDS:
-        raise Invalid("Choose what segments revenue by.")
-    new["segment_field"] = form["segment_field"]
-    new["history_months"] = _int(form, "history_months", 3, 36, "History")
-    new["close_grace_days"] = _int(form, "close_grace_days", 0, 30, "Days before a period closes")
-    new["auto_close"] = bool(form.get("auto_close"))
-    new["renewal_horizon_days"] = _int(form, "renewal_horizon_days", 30, 730, "The renewal horizon")
-    new["utilisation_signal_pct"] = _int(form, "utilisation_signal_pct", 50, 100, "The seat utilisation signal")
-    required = [c for c in form.get("required_components") or [] if c in components]
-    min_c = _int(form, "min_components", 0, len(components), "Components needed")
-    if len(required) > min_c:
-        raise Invalid("Components needed cannot be fewer than the components that are always required.")
-    new["qualification"] = {"min_estimated_arr": _int(form, "min_estimated_arr", 0, 10_000_000, "Minimum ARR"),
-                            "max_close_days": _int(form, "max_close_days", 30, 730, "Latest close date"),
-                            "min_components": min_c, "required_components": required}
-    keys = ("segment_field", "history_months", "close_grace_days", "auto_close", "renewal_horizon_days",
-            "utilisation_signal_pct", "qualification")
-    changed = {k: {"from": before.get(k), "to": new[k]} for k in keys if before.get(k) != new[k]}
+    payload = settings_from_form(form, components)
+    errors, _ = validate_settings(payload)
+    if errors:
+        raise Invalid(errors[0]["message"])
+    changed = {k: {"from": before.get(k), "to": payload[k]} for k in sorted(_TOP_KEYS) if before.get(k) != payload[k]}
     if not changed:
         return before
-    new.update(version=int(before.get("version") or 1) + 1, updated_at=utcnow(), updated_by=user.id)
-    db.revenue_settings.replace_one({"_id": "default"}, new)
+    version = lifecycle.publish_payload(db, user, CONFIG_KEY, payload, note="Saved on the revenue settings page",
+                                        source="settings_page", grant=grant)
     audit(db, user, "revenue_settings_changed", "revenue_settings", "default", changes=changed,
-          detail={"version": new["version"]})
-    return new
+          detail={"version": version["number"]})
+    return settings(db)
+
+
+def _register() -> None:
+    from ..config_studio import registry
+    registry.register(registry.ConfigType(
+        key=CONFIG_KEY, title="Revenue settings", permission="revenue_settings", schema_version=1,
+        fields=SETTINGS_FIELDS, defaults=lambda: copy.deepcopy(DEFAULT_SETTINGS), from_form=settings_from_form,
+        validate=validate_settings, preview=preview_settings, legacy=_legacy_settings, page="/revenue/settings"))
+
+
+_register()
 
 
 # ---- periods ----------------------------------------------------------------------------------------------

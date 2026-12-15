@@ -294,3 +294,4 @@ details.card.views > summary { cursor: pointer; }
 details.card.views > summary h2.inline { display: inline; margin: 0; font-size: 1rem; }
 .views form.inline { display: inline; margin-left: 4px; }
 .views ul.plain li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.field-error { color: var(--bad); font-weight: 600; }

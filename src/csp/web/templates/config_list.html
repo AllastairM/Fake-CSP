@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Configuration{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Configuration</h1>
+    <p class="muted">Tenant-wide settings with drafts, validation, testing, versions and rollback. Every change is versioned and audited; a published version is copied to each of the tenant's regions.</p></div>
+</div>
+{% if not tenant.is_home %}
+<p class="flash info" role="note">This region uses the versions published in the tenant's home region ({{ tenant.home_region }}). Changes are made there.</p>
+{% endif %}
+{% if not rows %}
+<div class="card"><p class="muted">No configuration you can view yet.</p></div>
+{% else %}
+<div class="card table-wrap"><table>
+  <thead><tr><th scope="col">Configuration</th><th scope="col">Active version</th><th scope="col">Activated</th><th scope="col">Draft</th><th scope="col">Regions</th></tr></thead>
+  <tbody>{% for r in rows %}{% set act = r.active.activation or {} %}<tr>
+    <td><a href="/config/{{ r.type.key }}">{{ r.type.title }}</a></td>
+    <td>Version {{ (r.active.version or {}).number or '—' }}</td>
+    <td class="small">{{ fdt(act.at) if act.by else 'Starting settings' }}{% if act.kind == 'rollback' %} <span class="badge warn"><span aria-hidden="true">↺</span> Rolled back</span>{% endif %}</td>
+    <td>{% if r.draft %}<span class="badge info"><span aria-hidden="true">✎</span> Draft</span>{% else %}<span class="small muted">None</span>{% endif %}</td>
+    <td>{% if r.pending %}<span class="badge warn"><span aria-hidden="true">…</span> {{ r.pending }} waiting to reach every region</span>{% else %}<span class="badge good"><span aria-hidden="true">✓</span> Up to date</span>{% endif %}</td>
+  </tr>{% endfor %}</tbody>
+</table></div>
+{% endif %}
+{% endblock %}

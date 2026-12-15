@@ -109,6 +109,10 @@ report.**
 
 ### Phase 3 – Configuration lifecycle foundation
 
+**Status: complete and accepted** (report: [phase-3/PHASE_3_REPORT.md](phase-3/PHASE_3_REPORT.md)). Pilot: revenue
+settings. Decisions CSP-D-129 to CSP-D-133 accepted on 2026-12-15. Carried forward: fan-out between real AWS regions
+is unverified; configuration approval (PRD open decision 3) and archiving are not built.
+
 Work: shared draft, validate, test, publish, version, audit and rollback services (architecture §11) for one pilot
 configuration; publish fan-out of immutable versions to each regional database (CSP-D-113); versioned export and
 import packages.

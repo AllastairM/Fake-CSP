@@ -19,8 +19,11 @@
       {% set on = (path == '/') if m.path == '/' else path.startswith(m.path) %}
       <a href="{{ m.path }}" class="{{ 'active' if on }}"{% if on %} aria-current="page"{% endif %}>{{ m.title }}{% if m.empty %} <span class="soon" title="Arrives in guide Phase {{ m.phase }}">P{{ m.phase }}</span>{% endif %}</a>
       {% endfor %}
-      {% if can('integration_health') or user.is_admin %}
+      {% if can('integration_health') or user.is_admin or can_config %}
       <div class="section">Administration</div>
+      {% endif %}
+      {% if can_config %}
+      <a href="/config" class="{{ 'active' if path.startswith('/config') }}"{% if path.startswith('/config') %} aria-current="page"{% endif %}>Configuration</a>
       {% endif %}
       {% if can('integration_health') %}
       <a href="/integration-health" class="{{ 'active' if path.startswith('/integration-health') }}">Integration health</a>

@@ -1,0 +1,123 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf_input with context %}
+{% import "_config_revenue_settings.html" as rsf with context %}
+{% block title %}{{ t.title }} · Configuration{% endblock %}
+{% macro val(v) -%}
+{%- if v is sameas true %}Yes{% elif v is sameas false %}No{% elif v is none %}—{% elif v is iterable and v is not string %}{% set names = [] %}{% for x in v %}{% set _ = names.append(value_labels.get(x, x)) %}{% endfor %}{{ (names | join(', ')) or 'None' }}{% elif v is string %}{{ value_labels.get(v, v) }}{% else %}{{ v }}{% endif -%}
+{%- endmacro %}
+{% block content %}
+{% set cur = hist.active %}{% set act = cur.activation or {} %}{% set ver = cur.version or {} %}
+<div class="page-head">
+  <div><h1>{{ t.title }}</h1>
+    <p class="muted">Draft, validate, test, then publish. A published version never changes; rolling back activates an earlier version again as a new activation.</p></div>
+  <div class="inline"><a class="btn secondary" href="/config">All configuration</a>{% if t.page %} <a class="btn secondary" href="{{ t.page }}">Open the page that uses it</a>{% endif %}</div>
+</div>
+{% if not home %}
+<p class="flash info" role="note">This region ({{ region }}) uses the versions published in the tenant's home region ({{ home_region }}). Changes are made there.</p>
+{% endif %}
+
+<div class="card">
+  <h2>Active: version {{ ver.number or '—' }}</h2>
+  <p class="source">{% if act.by %}Activated {{ fdt(act.at) }} by {{ act.by_name or act.by }}{% if act.kind == 'rollback' %} (rollback{% if act.reason %}: {{ act.reason }}{% endif %}){% endif %}.{% else %}Starting settings ({{ 'from V1' if ver.source == 'v1' else 'defaults' }}).{% endif %} Activation {{ act.seq or '—' }}.</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Setting</th><th scope="col">Value</th></tr></thead>
+    <tbody>{% for path, label in t.fields %}<tr><td>{{ label }}</td><td>{{ val(getp(cur.payload, path)) }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  <p><a class="btn secondary small" href="/config/{{ t.key }}/export">Export the active version</a></p>
+</div>
+
+{% if can_edit %}
+<div class="card">
+  <h2>Draft</h2>
+  {% if draft %}
+  {% set v = draft.validation %}{% set ts = draft.test %}
+  <p>
+    {% if v and v.hash == draft.hash %}{% if v.ok %}<span class="badge good"><span aria-hidden="true">✓</span> Valid</span>{% else %}<span class="badge bad"><span aria-hidden="true">✗</span> {{ v.errors | length }} error{{ 's' if v.errors | length != 1 }}</span>{% endif %}{% else %}<span class="badge"><span aria-hidden="true">–</span> Not validated</span>{% endif %}
+    {% if ts and ts.hash == draft.hash %}<span class="badge good"><span aria-hidden="true">✓</span> Tested</span>{% else %}<span class="badge"><span aria-hidden="true">–</span> Not tested</span>{% endif %}
+    <span class="small muted">Saved {{ fdt(draft.updated_at) }} by {{ draft.updated_by_name or draft.updated_by }}{% if draft.source == 'import' %}, imported from a package (version {{ draft.source_version or '?' }}){% elif draft.source == 'version' %}, started from version {{ draft.source_version }}{% endif %}. Based on version {{ draft.base_number or '—' }}{% if draft.base_version_id != ver._id %} <strong>(version {{ ver.number }} has been activated since)</strong>{% endif %}.</span>
+  </p>
+  {% if v and v.hash == draft.hash and v.errors %}<ul class="small" aria-label="Errors">{% for e in v.errors %}<li><span aria-hidden="true">✗</span> {{ e.message }}</li>{% endfor %}</ul>{% endif %}
+  {% if v and v.hash == draft.hash and v.warnings %}<ul class="small" aria-label="Warnings">{% for e in v.warnings %}<li><span aria-hidden="true">!</span> {{ e.message }}</li>{% endfor %}</ul>{% endif %}
+  {% if diff %}<h3>Changes from the active version</h3>
+  <div class="table-wrap"><table><thead><tr><th scope="col">Setting</th><th scope="col">Active</th><th scope="col">Draft</th></tr></thead>
+    <tbody>{% for d in diff %}<tr><td>{{ d.label }}</td><td>{{ val(d['from']) }}</td><td>{{ val(d.to) }}</td></tr>{% endfor %}</tbody></table></div>
+  {% else %}<p class="small muted">The draft is the same as the active version.</p>{% endif %}
+  {% if ts and ts.hash == draft.hash %}<h3>Test preview</h3>
+    {% if ts.preview.figures %}<div class="table-wrap"><table><thead><tr><th scope="col">Figure</th><th scope="col">Active</th><th scope="col">Draft</th></tr></thead>
+      <tbody>{% for f in ts.preview.figures %}<tr><td>{{ f.label }}</td><td>{{ f.active }}</td><td>{{ f.draft }}</td></tr>{% endfor %}</tbody></table></div>
+    <p class="small muted">Counts from the records you can see in this region's data, run {{ fdt(ts.at) }}.</p>{% else %}<p class="small muted">{{ ts.preview.note or 'No data preview for this configuration.' }}</p>{% endif %}
+  {% endif %}
+  <div class="inline">
+    <form method="post" action="/config/{{ t.key }}/validate">{{ csrf_input() }}<button class="btn secondary" type="submit">Validate</button></form>
+    <form method="post" action="/config/{{ t.key }}/test">{{ csrf_input() }}<button class="btn secondary" type="submit">Test</button></form>
+    <form method="post" action="/config/{{ t.key }}/draft/discard" data-confirm="Discard the draft? Its changes are lost.">{{ csrf_input() }}<button class="btn secondary" type="submit">Discard draft</button></form>
+  </div>
+  <form method="post" action="/config/{{ t.key }}/publish" data-confirm="Publish this draft as the next version and make it active in every region?">{{ csrf_input() }}
+    <p><label>Note for the version history (optional) <input type="text" name="note" maxlength="500"></label>
+    <button class="btn" type="submit">Publish</button></p>
+  </form>
+  {% else %}
+  <p class="small muted">There is no draft. Change a setting below and save to start one.</p>
+  {% endif %}
+  <form method="post" action="/config/{{ t.key }}/draft">{{ csrf_input() }}
+    {% if t.key == 'revenue_settings' %}{{ rsf.fields(payload, field_errors, segment_fields, components, False) }}{% endif %}
+    <p><button class="btn secondary" type="submit">Save draft</button></p>
+  </form>
+</div>
+
+<div class="card">
+  <h2>Import a package</h2>
+  <p class="small muted">A package exported from this or another tenant. It becomes the draft; nothing changes until you test and publish it.</p>
+  <form method="post" action="/config/{{ t.key }}/import" enctype="multipart/form-data">{{ csrf_input() }}
+    <p><label>Package file (.json) <input type="file" name="package" accept="application/json,.json" required></label>
+    <button class="btn secondary" type="submit">Import</button></p>
+  </form>
+</div>
+{% endif %}
+
+{% if home %}
+<div class="card">
+  <h2>Regions</h2>
+  {% if regions %}<div class="table-wrap"><table><thead><tr><th scope="col">Region</th><th scope="col">Active version</th><th scope="col">State</th></tr></thead>
+    <tbody>{% for r, s in regions.regions.items() %}<tr><td>{{ r }}{% if r == home_region %} <span class="small muted">home</span>{% endif %}</td><td>{{ s.number or '—' }}</td>
+      <td>{% if s.matches %}<span class="badge good"><span aria-hidden="true">✓</span> Matches</span>{% elif s.error %}<span class="badge bad"><span aria-hidden="true">✗</span> Not reachable</span>{% elif not s.activation_id %}<span class="badge"><span aria-hidden="true">–</span> Not used yet</span>{% else %}<span class="badge warn"><span aria-hidden="true">!</span> Differs</span>{% endif %}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+  {% if pending %}<p class="small"><span aria-hidden="true">…</span> {{ pending | length }} activation{{ 's' if pending | length != 1 }} still to reach every region; it is sent again on each worker pass.</p>{% endif %}
+</div>
+{% endif %}
+
+<div class="card">
+  <h2>Versions</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Version</th><th scope="col">Published</th><th scope="col">Source</th><th scope="col">Note</th><th scope="col"></th></tr></thead>
+    <tbody>{% for v in hist.versions %}<tr>
+      <td>{{ v.number }}{% if v.active %} <span class="badge good"><span aria-hidden="true">●</span> Active</span>{% endif %}</td>
+      <td class="small">{{ fdt(v.created_at) }}{% if v.created_by_name %} by {{ v.created_by_name }}{% endif %}</td>
+      <td class="small">{{ {'v1': 'V1 settings', 'default': 'Defaults', 'import': 'Imported package', 'settings_page': 'Settings page', 'edit': 'Studio draft', 'version': 'Earlier version'}.get(v.source, v.source) }}</td>
+      <td class="small">{{ v.note or '' }}</td>
+      <td class="inline">
+        {% if not v.active and ver._id %}<a class="btn secondary small" href="/config/{{ t.key }}?a={{ ver._id }}&amp;b={{ v._id }}#compare">Compare with active</a>{% endif %}
+        <a class="btn secondary small" href="/config/{{ t.key }}/export?version={{ v._id }}">Export</a>
+        {% if can_edit %}<form method="post" action="/config/{{ t.key }}/versions/{{ v._id }}/draft">{{ csrf_input() }}<button class="btn secondary small" type="submit">Start draft</button></form>
+        {% if not v.active %}<form method="post" action="/config/{{ t.key }}/versions/{{ v._id }}/rollback" data-confirm="Activate version {{ v.number }} again in every region?">{{ csrf_input() }}<label class="skip" for="reason-{{ v._id }}">Reason</label><input id="reason-{{ v._id }}" type="text" name="reason" maxlength="500" placeholder="Reason"> <button class="btn secondary small" type="submit">Roll back to this</button></form>{% endif %}{% endif %}
+      </td></tr>{% endfor %}</tbody>
+  </table></div>
+</div>
+
+{% if compared %}
+<div class="card" id="compare">
+  <h2>Version {{ compared.a.number }} compared with version {{ compared.b.number }}</h2>
+  {% if compared.changes %}<div class="table-wrap"><table><thead><tr><th scope="col">Setting</th><th scope="col">Version {{ compared.a.number }}</th><th scope="col">Version {{ compared.b.number }}</th></tr></thead>
+    <tbody>{% for d in compared.changes %}<tr><td>{{ d.label }}</td><td>{{ val(d['from']) }}</td><td>{{ val(d.to) }}</td></tr>{% endfor %}</tbody></table></div>
+  {% else %}<p class="muted">The two versions are the same.</p>{% endif %}
+</div>
+{% endif %}
+
+<div class="card">
+  <h2>Activations</h2>
+  <p class="small muted">Every publish and rollback adds one. The latest is in force.</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">#</th><th scope="col">What</th><th scope="col">Version</th><th scope="col">When</th><th scope="col">Reason or note</th></tr></thead>
+    <tbody>{% for a in hist.activations %}<tr><td>{{ a.seq }}</td><td>{{ {'publish': 'Published', 'rollback': 'Rolled back', 'bootstrap': 'Starting settings'}.get(a.kind, a.kind) }}</td><td>{{ a.number }}</td><td class="small">{{ fdt(a.at) }}{% if a.by_name %} by {{ a.by_name }}{% endif %}</td><td class="small">{{ a.reason or '' }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+</div>
+{% endblock %}

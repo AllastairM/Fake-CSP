@@ -202,10 +202,18 @@ def render(request: Request, template: str, user: CurrentUser | None = None, sta
         "can": (lambda obj, action="read": can(user, obj, action)) if user else (lambda *a: False),
         "flashes": request.session.pop("flash", []), "settings": request.app.state.settings,
         "crm_mode": tctx.crm.mode if tctx else None, "today": date.today().isoformat(),
-        "tenant": tctx, "tenant_count": _tenant_count(request, user),
+        "tenant": tctx, "tenant_count": _tenant_count(request, user), "can_config": _can_config(user),
     }
     base.update(ctx)
     return TEMPLATES.TemplateResponse(request, template, base, status_code=status_code)
+
+
+def _can_config(user: CurrentUser | None) -> bool:
+    """Whether the shell links to the Configuration Studio: the person may read some configuration type."""
+    if user is None:
+        return False
+    from ..config_studio import registry
+    return any(can(user, t.permission) for t in registry.all_types())
 
 
 def _tenant_count(request: Request, user: CurrentUser | None) -> int:

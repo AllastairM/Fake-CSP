@@ -172,10 +172,11 @@ def _parse(form: dict, products: set[str]) -> dict:
             "product_ids": chosen, "meddpic": meddpic}
 
 
-def qualification(db: Database, csql: dict, today: date | None = None) -> dict:
-    """The checks a CSQL must pass before it can be submitted (CS Ops settings)."""
-    from .revenue import settings as revenue_settings
-    rules = revenue_settings(db)["qualification"]
+def qualification(db: Database, csql: dict, today: date | None = None, rules: dict | None = None) -> dict:
+    """The checks a CSQL must pass before it can be submitted (CS Ops settings; `rules` to preview others)."""
+    if rules is None:
+        from .revenue import settings as revenue_settings
+        rules = revenue_settings(db)["qualification"]
     today = today or utcnow().date()
     m = csql.get("meddpic") or {}
     known = [k for k in COMPONENTS if (m.get(k) or {}).get("status") in ("identified", "validated")]

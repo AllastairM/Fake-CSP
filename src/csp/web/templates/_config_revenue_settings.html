@@ -1,0 +1,23 @@
+{# Revenue settings fields for the Configuration Studio draft form. `p` is the payload, `fe` field errors. #}
+{% macro err(fe, path) %}{% if fe.get(path) %}<span class="small field-error" id="err-{{ path | replace('.', '-') }}"><span aria-hidden="true">✗</span> {{ fe[path] }}</span>{% endif %}{% endmacro %}
+{% macro aria(fe, path) %}{% if fe.get(path) %} aria-invalid="true" aria-describedby="err-{{ path | replace('.', '-') }}"{% endif %}{% endmacro %}
+{% macro fields(p, fe, segment_fields, components, disabled) %}
+<fieldset {{ 'disabled' if disabled }}>
+  <legend><h3>Reporting</h3></legend>
+  <p><label>Segment revenue by <select name="segment_field"{{ aria(fe, 'segment_field') }}>{% for k, v in segment_fields.items() %}<option value="{{ k }}"{% if p.segment_field == k %} selected{% endif %}>{{ v }}</option>{% endfor %}</select></label> {{ err(fe, 'segment_field') }}</p>
+  <p><label>History kept, in months (3 to 36) <input type="number" name="history_months" min="3" max="36" value="{{ p.history_months }}"{{ aria(fe, 'history_months') }}></label> {{ err(fe, 'history_months') }}</p>
+  <p><label><input type="checkbox" name="auto_close" value="1" {{ 'checked' if p.auto_close }}> Close periods automatically</label> {{ err(fe, 'auto_close') }}</p>
+  <p><label>Days after a period ends before it closes (0 to 30) <input type="number" name="close_grace_days" min="0" max="30" value="{{ p.close_grace_days }}"{{ aria(fe, 'close_grace_days') }}></label> {{ err(fe, 'close_grace_days') }}</p>
+  <p><label>Renewal dashboard horizon, in days (30 to 730) <input type="number" name="renewal_horizon_days" min="30" max="730" value="{{ p.renewal_horizon_days }}"{{ aria(fe, 'renewal_horizon_days') }}></label> {{ err(fe, 'renewal_horizon_days') }}</p>
+  <p><label>Seat utilisation that counts as an expansion signal, % (50 to 100) <input type="number" name="utilisation_signal_pct" min="50" max="100" value="{{ p.utilisation_signal_pct }}"{{ aria(fe, 'utilisation_signal_pct') }}></label> {{ err(fe, 'utilisation_signal_pct') }}</p>
+</fieldset>
+<fieldset {{ 'disabled' if disabled }}>
+  <legend><h3>CSQL qualification</h3></legend>
+  {% set q = p.qualification or {} %}
+  <p><label>Minimum estimated ARR (USD) <input type="number" name="min_estimated_arr" min="0" value="{{ q.min_estimated_arr }}"{{ aria(fe, 'qualification.min_estimated_arr') }}></label> {{ err(fe, 'qualification.min_estimated_arr') }}</p>
+  <p><label>Latest expected close, in days from today (30 to 730) <input type="number" name="max_close_days" min="30" max="730" value="{{ q.max_close_days }}"{{ aria(fe, 'qualification.max_close_days') }}></label> {{ err(fe, 'qualification.max_close_days') }}</p>
+  <p><label>MEDDPIC components that must be identified (of {{ components | length }}) <input type="number" name="min_components" min="0" max="{{ components | length }}" value="{{ q.min_components }}"{{ aria(fe, 'qualification.min_components') }}></label> {{ err(fe, 'qualification.min_components') }}</p>
+  <fieldset><legend>Always required</legend>
+    {% for k, v in components.items() %}<label class="inline-check"><input type="checkbox" name="required_components" value="{{ k }}" {{ 'checked' if k in (q.required_components or []) }}> {{ v }}</label> {% endfor %} {{ err(fe, 'qualification.required_components') }}</fieldset>
+</fieldset>
+{% endmacro %}

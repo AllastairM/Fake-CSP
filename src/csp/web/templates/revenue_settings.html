@@ -29,6 +29,7 @@
     {% for k, v in components.items() %}<label class="inline-check"><input type="checkbox" name="required_components" value="{{ k }}" {{ 'checked' if k in settings.qualification.required_components }}> {{ v }}</label> {% endfor %}</fieldset>
 </fieldset>
 {% if can_edit %}<p><button class="btn" type="submit">Save settings</button> <span class="small muted">Version {{ settings.version }}{% if settings.updated_at %}, changed {{ fdt(settings.updated_at) }}{% endif %}</span></p>{% endif %}
+<p class="small"><a href="/config/revenue_settings">Version history, drafts, rollback and export</a> in Configuration.</p>
 </form>
 
 <div class="card">

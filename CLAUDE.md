@@ -31,6 +31,7 @@ $env:CSP_TEST_VIA_MIGRATION="1"; .venv\Scripts\python -m pytest                 
 ## Conventions
 - Same stack and habits as Fake-CRM: FastAPI, server-rendered Jinja, MongoDB/mongomock, pytest, ruff. Page logic goes in `csp/services/`; routes stay thin.
 - V2 tenancy (`csp/tenancy/`): routes reach the database and CRM only through `tdb(request)` and `tcrm(request)` (the validated tenant context); background work and public paths go through `Platform.context_for_background`. There is no global database or CRM client. Any change to stored shapes gets a step in `csp/db/migrations/`.
+- Configurable modules use the shared lifecycle in `csp/config_studio/` (draft, validate, test, publish, activate, roll back, packages): register a `ConfigType`, read settings through `lifecycle.active`, and change configuration only in the tenant's home region; published versions reach other regions through `fanout`, never by direct writes.
 - Log through `csp.log.get_logger` with allow-listed `extra` fields only; never log bodies, record content or secrets.
 - Templates: the Content-Security-Policy forbids inline scripts and styles, so behaviour goes in `static/app.js` and styling in `static/style.css`. Every POST form includes `{{ csrf_input() }}`, and macros are imported `with context`.
 - Status is never shown by colour alone: badges carry an icon and a word.
