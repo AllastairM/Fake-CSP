@@ -135,7 +135,7 @@ With `CSP_CELL_REGION` set, a cell keeps only its region's CRM data (docs/phase-
 - `cache.upsert` returns `other_region` for a record whose account is not in the cell. Sync runs count these, and reconcile reports them without calling them drift.
 - Contacts are stored where they have an account, with links to this cell's accounts only.
 - The receiver verifies an event's signature, then answers `200 {"ignored": "other_region"}` for another region's event without storing it. The CRM should send each event only to its region's cell. Until it does, both cells receive every event and each drops the other's.
-- The contract's sync API has no region filter, so each cell reads all records and discards others in memory (open item).
+- Since contract 1.4.0 (CSP-D-125) a regional cell asks the sync API for its own region only (`region`); the cache still discards another region's records as a safety net. Sync checkpoints record the region they were made for.
 
 ## Write-backs (CSP to CRM)
 

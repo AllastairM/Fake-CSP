@@ -13,6 +13,17 @@ Sync (per object):
 Reconciliation (per object) compares the CRM's full id/version list with the cache,
 fetches what is missing or older, tombstones what the CRM no longer has, and raises
 an alert in `integration_alerts` if more than 1% of records drifted.
+
+Regional cells (contract 1.4.0, CSP-D-125): in a cell (`residency.cell()`) every call asks
+the CRM for the cell's region only. The cache still discards another region's records
+(`residency.decide`) as a safety net. A CRM cursor is bound to its region, so a checkpoint
+records the region it was made for (`region`, None for every region): a cursor made for
+another region is dropped, and so is a watermark made for another single region (one made
+for every region covers this region too and is kept). Account pages also carry accounts
+that have left the region, with their new `data_region`, so the cache drops its copy;
+their other records are no longer in the region's id list, so reconciliation tombstones
+them. A record the region's id list holds but the cache keeps as a tombstone (an account
+that moved back) is fetched again.
 """
 from __future__ import annotations
 
@@ -21,8 +32,8 @@ from datetime import UTC, datetime, timedelta
 from pymongo import ReturnDocument
 from pymongo.database import Database
 
-from .. import log
-from ..crm_client import CrmClient, CrmCursorExpired, CrmError, integration
+from .. import log, residency
+from ..crm_client import CrmClient, CrmCursorExpired, CrmError, CrmRejected, integration
 from ..db import new_id, utcnow
 from . import cache
 
@@ -51,7 +62,7 @@ class LeaseHeld(Exception):
 def _acquire(db: Database, obj: str, worker: str, now: datetime) -> dict:
     db.sync_checkpoints.update_one({"_id": obj}, {"$setOnInsert": {
         "watermark": None, "cursor": None, "pass_since": None, "lease_owner": None, "lease_expires_at": None,
-        "last_success_at": None, "last_error": None}}, upsert=True)
+        "last_success_at": None, "last_error": None, "region": residency.cell()}}, upsert=True)
     cp = db.sync_checkpoints.find_one_and_update(
         {"_id": obj, "$or": [{"lease_owner": None}, {"lease_expires_at": {"$lt": now}}, {"lease_owner": worker}]},
         {"$set": {"lease_owner": worker, "lease_expires_at": now + LEASE}}, return_document=ReturnDocument.AFTER)
@@ -73,18 +84,41 @@ def _start_run(db: Database, kind: str, obj: str, now: datetime, **extra) -> str
     return run_id
 
 
+def _for_region(cp: dict, region: str | None) -> dict:
+    """The checkpoint as far as it holds for `region`: a cursor only for the region it was issued for, a
+    watermark for that region or for every region (a pass over every region covered this one too)."""
+    made_for = cp.get("region")  # None: every region (also every checkpoint from before contract 1.4.0)
+    if made_for == region:
+        return cp
+    cp = {**cp, "cursor": None, "pass_since": None}
+    if made_for is not None:
+        cp["watermark"] = None
+    return cp
+
+
+def _cursor_refused(exc: CrmError) -> bool:
+    """410, or a 400 for a cursor the CRM does not accept for this query: start the pass again."""
+    return isinstance(exc, CrmCursorExpired) or (isinstance(exc, CrmRejected) and exc.code == "cursor_invalid")
+
+
 def sync_object(db: Database, crm: CrmClient, obj: str, worker: str = "worker", now_fn=utcnow,
                 max_pages: int | None = None) -> dict:
     """One sync pass (or the rest of an interrupted one) for `obj`. Returns the run document."""
     now = now_fn()
-    cp = _acquire(db, obj, worker, now)
+    region = residency.cell()
+    held = _acquire(db, obj, worker, now)
+    cp = _for_region(held, region)
+    if cp is not held:  # made for another region: never sent back to the CRM
+        db.sync_checkpoints.update_one({"_id": obj, "lease_owner": worker}, {"$set": {
+            "cursor": None, "pass_since": None, "watermark": cp.get("watermark"), "region": region}})
+        logger.info("crm_sync_checkpoint_reset", extra={"object": obj, "region": region})
     resumed = bool(cp.get("cursor"))
     if resumed:
         since, cursor = cp.get("pass_since"), cp["cursor"]
     else:
         wm = _parse(cp.get("watermark"))
         since, cursor = (_iso(wm - OVERLAP) if wm else None), None
-    run_id = _start_run(db, "sync", obj, now, resumed_from_cursor=resumed, updated_since=since)
+    run_id = _start_run(db, "sync", obj, now, resumed_from_cursor=resumed, updated_since=since, region=region)
     totals = {"pages": 0, "items": 0, "inserted": 0, "updated": 0, "stale": 0, "deleted": 0, "errors": 0,
               "other_region": 0, "account_unknown": 0}  # guide Phase 10: records a regional cell does not store
     restarted = False
@@ -92,9 +126,9 @@ def sync_object(db: Database, crm: CrmClient, obj: str, worker: str = "worker", 
     try:
         while True:
             try:
-                page = crm.sync_page(acting, obj, updated_since=since, cursor=cursor, limit=PAGE_SIZE)
-            except CrmCursorExpired:
-                if restarted:
+                page = crm.sync_page(acting, obj, updated_since=since, cursor=cursor, limit=PAGE_SIZE, region=region)
+            except (CrmCursorExpired, CrmRejected) as exc:
+                if restarted or not cursor or not _cursor_refused(exc):
                     raise
                 restarted, cursor = True, None
                 wm = _parse(cp.get("watermark"))
@@ -118,12 +152,13 @@ def sync_object(db: Database, crm: CrmClient, obj: str, worker: str = "worker", 
             if cursor is None:
                 _release(db, obj, worker, {"watermark": page.get("high_watermark") or cp.get("watermark"),
                                            "cursor": None, "pass_since": None, "last_success_at": now_fn(),
-                                           "last_error": None, "last_run_id": run_id})
+                                           "last_error": None, "last_run_id": run_id, "region": region})
                 status = "succeeded"
                 break
             # checkpoint after every page: a crash from here resumes at `cursor`
             db.sync_checkpoints.update_one({"_id": obj, "lease_owner": worker}, {"$set": {
-                "cursor": cursor, "pass_since": since, "lease_expires_at": now_fn() + LEASE, "last_run_id": run_id}})
+                "cursor": cursor, "pass_since": since, "lease_expires_at": now_fn() + LEASE, "last_run_id": run_id,
+                "region": region}})
             db.sync_runs.update_one({"_id": run_id}, {"$set": totals})
             if max_pages and totals["pages"] >= max_pages:
                 _release(db, obj, worker, {})
@@ -159,13 +194,14 @@ def sync_all(db: Database, crm: CrmClient, worker: str = "worker", now_fn=utcnow
 def reconcile_object(db: Database, crm: CrmClient, obj: str, worker: str = "worker", now_fn=utcnow) -> dict:
     now = now_fn()
     _acquire(db, obj, worker, now)
-    run_id = _start_run(db, "reconcile", obj, now)
+    region = residency.cell()
+    run_id = _start_run(db, "reconcile", obj, now, region=region)
     acting = integration()
     try:
         crm_versions: dict[str, int] = {}
         cursor = None
         while True:
-            page = crm.sync_ids(acting, obj, cursor=cursor)
+            page = crm.sync_ids(acting, obj, cursor=cursor, region=region)
             crm_versions.update({i["id"]: int(i["version"]) for i in page["items"]})
             cursor = page.get("next_cursor")
             if not cursor:
@@ -173,9 +209,13 @@ def reconcile_object(db: Database, crm: CrmClient, obj: str, worker: str = "work
         cached = {d["_id"]: d["version"] for d in db[cache.CACHE[obj]].find({"deleted": False}, {"version": 1})}
         missing = [i for i, v in crm_versions.items() if cached.get(i, -1) < v]
         extra = [i for i in cached if i not in crm_versions]
+        # The CRM lists these as live, but the cache keeps a tombstone that would refuse them as stale: one written
+        # when the record left this region (its account moved away and has now moved back) or by an earlier
+        # reconcile. The fetch below stores the CRM's current record, or its tombstone if it was deleted since.
+        db[cache.CACHE[obj]].delete_many({"_id": {"$in": missing}, "deleted": True})
         repaired = other_region = unknown = 0
         for start in range(0, len(missing), 100):
-            page = crm.sync_page(acting, obj, ids=missing[start:start + 100])
+            page = crm.sync_page(acting, obj, ids=missing[start:start + 100], region=region)
             for item in page["items"]:
                 outcome = cache.upsert(db, obj, item, "reconcile")
                 if outcome == "other_region":

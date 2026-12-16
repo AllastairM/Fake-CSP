@@ -53,8 +53,8 @@ def post(c: TestClient, path: str, data=None, **kw):
 # ---- starting versions --------------------------------------------------------------------------------------------
 
 def test_step_3_is_registered_and_creates_the_indexes(db):
-    assert migrations.LATEST == 3 and migrations.STEPS[-1].name == "config_lifecycle"
-    assert migrations.version(db) == 3
+    assert migrations.STEPS[2].number == 3 and migrations.STEPS[2].name == "config_lifecycle"
+    assert migrations.version(db) == migrations.LATEST >= 3
     assert any(i.get("unique") for i in db.config_activations.index_information().values())
 
 

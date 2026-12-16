@@ -100,6 +100,10 @@ def decide(db: Database, obj: str, record: dict | None, account_id: str | None) 
         return STORE
     if obj == "account" or region or (account_id and _foreign_accounts(db, [account_id])):
         return OTHER_REGION
+    if obj == "hierarchy_edge" and (record or {}).get("parent_id") and _cell_accounts(db, [record["parent_id"]]):
+        # A region-filtered sync (contract 1.4.0) sends an edge to the region of either account. An edge belongs
+        # with its child; sent here for its parent, its child is another region's account (never sent here).
+        return OTHER_REGION
     return ACCOUNT_UNKNOWN
 
 

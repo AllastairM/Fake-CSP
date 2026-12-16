@@ -141,7 +141,7 @@ def _customer_of(live, csm: str) -> dict:
 
 def test_every_read_matches_the_contract(live):
     meta = live.crm.get_meta()
-    assert meta["contract_version"] == "1.3.0"
+    assert meta["contract_version"] == "1.4.0"
     csm = live.as_user("usr_csm1")
     access = live.crm.get_access(csm)
     page = live.crm.list_accounts(csm, limit=50)
@@ -379,6 +379,71 @@ def test_fake_crm_publishes_this_exact_contract():
         return path.read_text(encoding="utf-8")
     assert text(there / "openapi.yaml") == text(here / "crm-api" / "openapi.yaml")
     assert text(there / "crm-change-event.schema.json") == text(here / "events" / "crm-change-event.schema.json")
+
+
+# ---- contract 1.4.0: a regional cell syncs only its own region (CSP-D-125) --------------------------------
+
+def _cell_cache(live, region):
+    from csp import residency
+    db = live.csp_db
+    for name in [*cache.CACHE.values(), "sync_checkpoints", "sync_runs", "residency_foreign_accounts"]:
+        db[name].delete_many({})
+    residency.set_cell(region)
+    assert set(sync.sync_all(db, live.crm, "live").values()) == {"succeeded"}
+    return db
+
+
+def _crm_cache_findings(db) -> dict:
+    from csp import residency
+    return {c: n for c, n in residency.check(db)["counts"].items() if c in cache.CACHE.values()}
+
+
+@pytest.mark.parametrize("region", ["us-east-1", "eu-west-1"])
+def test_a_regional_cell_syncs_only_its_region_from_the_real_crm(live, region):
+    db = _cell_cache(live, region)
+    here = set(live.store.accounts.distinct("_id", {"data_region": region}))
+    assert here and {d["_id"] for d in db.crm_accounts.find({"deleted": False})} == here
+    runs = {r["object"]: r for r in db.sync_runs.find({"kind": "sync"})}
+    assert all(r["region"] == region and r["account_unknown"] == 0 for r in runs.values())
+    # an edge is sent to the region of either account; one whose child is another region's is not stored
+    assert all(r["other_region"] == 0 for obj, r in runs.items() if obj != "hierarchy_edge")
+    for edge in db.crm_hierarchy_edges.find({"deleted": False}):
+        assert edge["record"]["child_id"] in here
+    assert db.residency_foreign_accounts.count_documents({}) == 0  # no other region's account was sent
+    assert {cp["region"] for cp in db.sync_checkpoints.find()} == {region}
+    assert not _crm_cache_findings(db)
+    for obj in sync.OBJECTS:
+        rec = sync.reconcile_object(db, live.crm, obj, "live")
+        assert rec["status"] == "succeeded" and rec["reconcile"]["drift_pct"] == 0, (obj, rec["reconcile"])
+    with pytest.raises(CrmRejected) as bad:
+        live.crm.sync_ids(integration(), "account", region="ap-south-1")
+    assert bad.value.code == "invalid_parameter"
+
+
+def test_an_account_moved_out_of_the_cell_by_the_real_crm_leaves_it(live):
+    db = _cell_cache(live, "eu-west-1")
+    acc = live.store.accounts.find_one({"data_region": "eu-west-1", "account_type": "Customer", "status": "active",
+                                        "_id": {"$in": live.store.subscriptions.distinct("account_id")}})
+    subs = {s["_id"] for s in db.crm_subscriptions.find({"account_id": acc["_id"], "deleted": False})}
+    assert subs
+    vp = CrmUser.from_doc(live.store.users.find_one({"_id": "usr_vpcx"}))
+    crm_accounts.update_account(live.store, vp, acc["_id"], {"region": "US"})  # the CRM records the region it left
+    run = sync.sync_object(db, live.crm, "account", "live")
+    assert run["status"] == "succeeded" and run["other_region"] == 1
+    gone = db.crm_accounts.find_one({"_id": acc["_id"]})
+    assert gone["deleted"] is True and gone["record"] is None
+    rec = sync.reconcile_object(db, live.crm, "subscription", "live")["reconcile"]
+    assert rec["extra_in_cache"] >= len(subs)
+    assert not {d["_id"] for d in db.crm_subscriptions.find({"deleted": False})} & subs
+    sync.reconcile_all(db, live.crm, "live")
+    assert not _crm_cache_findings(db)
+    # and back again: the account and its records return
+    crm_accounts.update_account(live.store, vp, acc["_id"], {"region": "UK"})
+    sync.sync_all(db, live.crm, "live")
+    assert db.crm_accounts.find_one({"_id": acc["_id"]})["deleted"] is False
+    sync.reconcile_object(db, live.crm, "subscription", "live")
+    assert subs <= {d["_id"] for d in db.crm_subscriptions.find({"deleted": False})}
+    assert sync.reconcile_object(db, live.crm, "subscription", "live")["reconcile"]["drift_pct"] == 0
 
 
 # ---- guide Phase 4: grants, Customer 360 and assignment on real CRM data ---------------------

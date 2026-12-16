@@ -106,10 +106,20 @@ def test_a_cell_refuses_records_of_unknown_accounts_until_the_account_syncs():
     assert db.crm_subscriptions.count_documents({"_id": "sub_new"}) == 0
 
 
+def _foreign_account(db) -> dict:
+    """Since contract 1.4.0 a cell's sync asks for its own region (CSP-D-125), so another region's account reaches
+    the cache only if the CRM sends one anyway: the safety net below is what still keeps it out."""
+    us = next(a for a in FakeCrmClient()._data["accounts"] if a["data_region"] == "us-east-1")
+    assert cache.upsert(db, "account", _item(us["id"], us["version"], us), "sync") == "other_region"
+    assert db.crm_accounts.count_documents({"_id": us["id"]}) == 0
+    return db.residency_foreign_accounts.find_one({"_id": us["id"]})
+
+
 def test_a_cell_tells_another_regions_account_from_one_not_synced_yet():
     db, _ = _cell_db("eu-west-1")
-    us = db.residency_foreign_accounts.find_one({"region": "us-east-1"})
-    assert us, "the account sync records the other region's account ids"
+    assert db.residency_foreign_accounts.count_documents({}) == 0  # the region-filtered sync sent none
+    us = _foreign_account(db)
+    assert us and us["region"] == "us-east-1", "an account of another region is recorded by id and region"
     assert set(db.residency_foreign_accounts.find_one({}, {"_id": 0}).keys()) == {"region"}  # no record content
     item = _item("sub_us", 1, {"id": "sub_us", "account_id": us["_id"]})
     assert cache.upsert(db, "subscription", item, "event") == "other_region"
@@ -136,7 +146,7 @@ def test_an_account_that_moves_region_leaves_the_cell_and_the_check_shows_what_i
 def test_a_contact_that_loses_its_last_link_to_the_cell_leaves_it():
     db, _ = _cell_db("eu-west-1")
     contact = db.crm_contacts.find_one({"deleted": False})
-    us = db.residency_foreign_accounts.find_one({"region": "us-east-1"})
+    us = _foreign_account(db)
     record = {**contact["record"], "accounts": [{"account_id": us["_id"]}]}
     assert cache.upsert(db, "contact", _item(contact["_id"], contact["version"] + 1, record), "event") \
         == "other_region"

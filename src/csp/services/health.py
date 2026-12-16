@@ -18,6 +18,7 @@ from datetime import datetime, timedelta
 
 from pymongo.database import Database
 
+from .. import residency
 from ..access import Grant
 from ..audit import audit
 from ..crm_client import CrmClient, integration
@@ -333,7 +334,7 @@ def import_legacy(db: Database, crm: CrmClient, user: CurrentUser | None) -> dic
         raise Forbidden("Only CS Ops can import the CRM's health history.")
     acting, cursor, n = integration(getattr(user, "id", None)), None, 0
     while True:
-        page = crm.sync_page(acting, "health_history", cursor=cursor, limit=200)
+        page = crm.sync_page(acting, "health_history", cursor=cursor, limit=200, region=residency.cell())
         for i in page["items"]:
             if i.get("deleted"):
                 continue
