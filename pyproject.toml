@@ -25,7 +25,13 @@ ignore = [
 pythonpath = ["src"]
 testpaths = ["tests"]
 addopts = "-q -p no:cacheprovider"
-filterwarnings = ["ignore::DeprecationWarning"]
+filterwarnings = [
+  "ignore::DeprecationWarning",
+  # Starlette and Authlib announce the httpx -> httpx2 move; the pins in requirements.txt still work.
+  # Matched by message: Starlette's is a UserWarning and Authlib forces its own to "always".
+  "ignore:Using `httpx` with `starlette.testclient` is deprecated",
+  "ignore:The httpx module is deprecated",
+]
 markers = [
   "real_mongo: needs a real MongoDB server at CSP_TEST_MONGODB_URI (skipped otherwise)",
   "performance: timed checks against a synthetic portfolio larger than the seed",
