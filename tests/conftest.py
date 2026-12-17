@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import re
 
+import authlib.deprecate  # noqa: F401  # sets Authlib's "always" filter now, so pyproject's httpx ignore can win
 import mongomock
 import pytest
 
