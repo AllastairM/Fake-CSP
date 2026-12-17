@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf_input with context %}
+{% from "_widgets.html" import widget with context %}
+{% block title %}{{ d.name }}{% endblock %}
+{% block content %}
+<p class="small"><a href="/dashboards">← Dashboards</a></p>
+<div class="page-head">
+  <div>
+    <h1>{{ d.name }}</h1>
+    {% if d.description %}<p class="muted">{{ d.description }}</p>{% endif %}
+    <p class="small">
+      {% if d.visibility == 'personal' %}<span class="badge"><span aria-hidden="true">🔒</span> Personal</span>{% else %}<span class="badge info"><span aria-hidden="true">⇆</span> Shared</span>{% endif %}
+      {% if d.archived %}<span class="badge warn"><span aria-hidden="true">⌫</span> Archived</span>{% endif %}
+      {% if is_default %}<span class="badge good"><span aria-hidden="true">★</span> Your default</span>{% endif %}
+      <span class="muted">Built by {{ owner }} · version {{ d.version.number }}, {{ fdt(d.version.created_at) }}</span>
+    </p>
+  </div>
+  <div class="actions">
+    {% if d.can_edit and home and not d.archived %}<a class="btn" href="/dashboards/{{ d.id }}/edit">Edit</a>{% endif %}
+    {% if can('dashboard', 'write') and home and not d.archived %}
+    <form method="post" action="/dashboards" class="inline">{{ csrf_input() }}<input type="hidden" name="copy_of" value="{{ d.id }}"><input type="hidden" name="name" value="Copy of {{ d.name[:70] }}"><button class="btn secondary" type="submit">Duplicate</button></form>
+    {% endif %}
+    {% if not d.archived %}
+    <form method="post" action="/dashboards/{{ d.id }}/default" class="inline">{{ csrf_input() }}{% if is_default %}<input type="hidden" name="clear" value="1">{% endif %}<button class="btn secondary" type="submit">{{ 'Clear my default' if is_default else 'Make my default' }}</button></form>
+    {% endif %}
+    {% if d.can_edit and home %}
+      {% if d.archived %}<form method="post" action="/dashboards/{{ d.id }}/restore" class="inline">{{ csrf_input() }}<button class="btn secondary" type="submit">Restore</button></form>
+      {% else %}<form method="post" action="/dashboards/{{ d.id }}/archive" class="inline" data-confirm="Archive this dashboard? Nobody sees it until it is restored.">{{ csrf_input() }}<button class="btn secondary" type="submit">Archive</button></form>{% endif %}
+    {% endif %}
+  </div>
+</div>
+
+{% if d.filters %}
+<p class="small"><strong>Filters:</strong>
+  {% for k, v in d.filters.items() %}<span class="badge">{{ {'segment': options.segment_label}.get(k, k | replace('_', ' ') | capitalize) }}: {{ v }}</span> {% endfor %}
+</p>
+{% endif %}
+<p class="small muted">Every figure is worked out with your own access{% if not commercial %}; your CRM access does not include commercial figures{% endif %}.</p>
+
+{% if results %}
+<div class="dash-grid">
+  {% for r in results %}{{ widget(r, d.id) }}{% endfor %}
+</div>
+{% else %}
+<section class="card"><p class="empty">This dashboard has no widgets yet.{% if d.can_edit and home %} <a href="/dashboards/{{ d.id }}/edit">Add some</a>.{% endif %}</p></section>
+{% endif %}
+{% endblock %}

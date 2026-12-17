@@ -208,10 +208,10 @@ def test_migration_step_records_that_old_checkpoints_cover_every_region():
     db = mongomock.MongoClient(tz_aware=True)["mig"]
     migrations.migrate(db, target=3)
     db.sync_checkpoints.insert_many([{"_id": "account", "cursor": "10"}, {"_id": "contact", "region": "eu-west-1"}])
-    assert migrations.migrate(db) == [4]
+    assert migrations.migrate(db, target=4) == [4]
     assert db.sync_checkpoints.find_one({"_id": "account"})["region"] is None
     assert db.sync_checkpoints.find_one({"_id": "contact"})["region"] == "eu-west-1"
-    assert migrations.migrate(db) == []
+    assert migrations.migrate(db, target=4) == []
 
 
 # ---- the other sync reads -----------------------------------------------------------------------------------

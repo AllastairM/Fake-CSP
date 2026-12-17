@@ -23,7 +23,8 @@ from .plan import ACCOUNT, DROP, REBUILD, UNROUTABLE
 from .v1 import FINDINGS_KEPT, Router, _jobs, _target, canonical, doc_hash, fingerprint, identity_of, job
 
 PROVISIONED = {"meta": {"tenant", "crm_connection"}}  # written by provisioning, not by the copy
-V2_ONLY = ("schema_migrations", "config_items", "config_versions", "config_activations", "config_publications")
+V2_ONLY = ("schema_migrations", "config_items", "config_versions", "config_activations", "config_publications",
+           "region_aggregates")
 REFERENCES = [  # (collection, field, target collection, target field)
     ("health_scores", "model_id", "health_models", "_id"),
     ("survey_responses", "version_id", "survey_versions", "_id"),

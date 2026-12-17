@@ -1,0 +1,130 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf_input with context %}
+{% block title %}Edit {{ d.name }}{% endblock %}
+{% block content %}
+<p class="small"><a href="/dashboards/{{ d.id }}">← Back to the dashboard</a></p>
+<div class="page-head">
+  <div><h1>Edit “{{ d.name }}”</h1>
+    <p class="muted">Each change is saved as a new version and reaches every region. Widgets show figures from the metric catalog only, and each person who opens the dashboard sees them with their own access.</p></div>
+</div>
+{% if not home %}<p class="flash warning" role="status">Dashboards are changed in the tenant's home region ({{ home_region }}).</p>{% endif %}
+
+{% macro option_select(name, label, values, current, id_prefix, fmt=None) %}
+<div class="field"><label for="{{ id_prefix }}-{{ name }}">{{ label }}</label>
+  <select id="{{ id_prefix }}-{{ name }}" name="{{ name }}"><option value="">Default</option>
+    {% for v in values %}<option value="{{ v }}"{% if current == v %} selected{% endif %}>{{ fmt[v] if fmt else v }}</option>{% endfor %}</select></div>
+{% endmacro %}
+
+{% macro widget_fields(w, id_prefix) %}
+<div class="field"><label for="{{ id_prefix }}-metric">Metric</label>
+  <select id="{{ id_prefix }}-metric" name="metric" required>
+    {% for fam, ms in catalog.items() %}<optgroup label="{{ fam }}">{% for m in ms %}<option value="{{ m.id }}"{% if w.metric == m.id %} selected{% endif %}>{{ m.title }}</option>{% endfor %}</optgroup>{% endfor %}
+  </select></div>
+<div class="field"><label for="{{ id_prefix }}-viz">Visualisation</label>
+  <select id="{{ id_prefix }}-viz" name="viz">{% for v in visualisations %}<option value="{{ v.key }}"{% if w.viz == v.key %} selected{% endif %}>{{ v.title }}</option>{% endfor %}</select></div>
+<div class="field"><label for="{{ id_prefix }}-size">Size</label>
+  <select id="{{ id_prefix }}-size" name="size">{% for k, label in sizes.items() %}<option value="{{ k }}"{% if w.size == k %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+<div class="field"><label for="{{ id_prefix }}-title">Title (optional)</label><input type="text" id="{{ id_prefix }}-title" name="title" maxlength="80" value="{{ w.title or '' }}"></div>
+<div class="field"><label for="{{ id_prefix }}-group">Group by</label>
+  <select id="{{ id_prefix }}-group" name="group_by"><option value="">No grouping</option>
+    {% for k in ('segment', 'product', 'csm', 'team', 'region', 'data_region') %}<option value="{{ k }}"{% if w.group_by == k %} selected{% endif %}>{{ dim_label(k, segment_label) }}</option>{% endfor %}</select></div>
+{% set o = w.options or {} %}
+{{ option_select('kind', option_labels.kind, option_values.kind, o.kind, id_prefix) }}
+{{ option_select('period', option_labels.period, option_values.period, o.period, id_prefix, {'current': 'The current period', 'previous': 'The previous period'}) }}
+{{ option_select('renewal_days', option_labels.renewal_days, option_values.renewal_days, o.renewal_days, id_prefix) }}
+{{ option_select('date_range', option_labels.date_range, option_values.date_range, o.date_range, id_prefix) }}
+{{ option_select('regions', option_labels.regions, option_values.regions, o.regions, id_prefix, {'here': 'This region only', 'all': 'All regions combined'}) }}
+{% endmacro %}
+
+<section class="card">
+  <h2>Details and filters</h2>
+  <form method="post" action="/dashboards/{{ d.id }}/details">{{ csrf_input() }}
+    <div class="filters">
+      <div class="field"><label for="d-name">Name</label><input type="text" id="d-name" name="name" maxlength="80" required value="{{ d.name }}"></div>
+      <div class="field"><label for="d-desc">Description</label><input type="text" id="d-desc" name="description" maxlength="300" value="{{ d.description }}"></div>
+    </div>
+    <fieldset><legend><h3>Who can open it</h3></legend>
+      <p><label><input type="radio" name="visibility" value="personal"{% if d.visibility == 'personal' %} checked{% endif %}> Personal: only you</label></p>
+      {% if may_share %}
+      <p><label><input type="radio" name="visibility" value="shared"{% if d.visibility == 'shared' %} checked{% endif %}> Shared with:</label></p>
+      <p><label class="inline-check"><input type="checkbox" name="everyone" value="1"{% if d.audience.everyone %} checked{% endif %}> Everyone in the tenant</label></p>
+      <p>Roles: {% for r, label in roles.items() %}<label class="inline-check"><input type="checkbox" name="roles" value="{{ r }}"{% if r in d.audience.roles %} checked{% endif %}> {{ label }}</label> {% endfor %}</p>
+      <p>CS teams: {% for tid, name in teams %}<label class="inline-check"><input type="checkbox" name="teams" value="{{ tid }}"{% if tid in d.audience.teams %} checked{% endif %}> {{ name }}</label> {% else %}<span class="muted">none</span>{% endfor %}</p>
+      <p class="small muted">Sharing never shares access: each person sees only the figures their own role and CRM access allow.</p>
+      {% else %}
+      <p class="small muted">Sharing a dashboard needs the dashboard library permission (CS leaders and CS Operations).{% if d.visibility == 'shared' %}<input type="hidden" name="visibility" value="shared">{% endif %}</p>
+      {% endif %}
+    </fieldset>
+    {% if options %}
+    <fieldset><legend><h3>Filters for every widget</h3></legend>
+      <div class="filters">
+        {% set f = d.filters %}
+        {% for key, label, choices in [('account', 'Account', options.accounts), ('parent', 'Parent account', options.parents), ('csm', 'CSM', options.csms), ('team', 'CS team', options.teams), ('product', 'Product', options.products), ('health_model', 'Health model', options.models)] %}
+        <div class="field"><label for="df-{{ key }}">{{ label }}</label>
+          <select id="df-{{ key }}" name="f_{{ key }}"><option value="">Any</option>{% for id, name in choices %}<option value="{{ id }}"{% if f.get(key) == id %} selected{% endif %}>{{ name }}</option>{% endfor %}</select></div>
+        {% endfor %}
+        {% for key, label, choices in [('segment', options.segment_label, options.segments), ('region', 'Region', options.regions), ('data_region', 'Data region', options.data_regions), ('health_status', 'Health status', options.statuses)] %}
+        <div class="field"><label for="df-{{ key }}">{{ label }}</label>
+          <select id="df-{{ key }}" name="f_{{ key }}"><option value="">Any</option>{% for v in choices %}<option value="{{ v }}"{% if f.get(key) == v %} selected{% endif %}>{{ v }}</option>{% endfor %}</select></div>
+        {% endfor %}
+      </div>
+      <p class="small muted">The choices come from the accounts you can see. Combined figures across regions are company-wide, so they are not shown while a filter is set.</p>
+    </fieldset>
+    {% else %}
+      {% for k, v in d.filters.items() %}<input type="hidden" name="f_{{ k }}" value="{{ v }}">{% endfor %}
+      <p class="small muted">Your CSP account is not linked to the CRM, so filters cannot be chosen here. The current filters are kept.</p>
+    {% endif %}
+    <p><button class="btn" type="submit"{{ ' disabled' if not home }}>Save details</button></p>
+  </form>
+</section>
+
+<section class="card">
+  <h2>Widgets ({{ d.widgets | length }} of {{ max_widgets }})</h2>
+  {% for w in d.widgets %}{% set m = metric_by_id[w.metric] %}
+  <details class="widget-edit">
+    <summary><strong>{{ w.title or m.title }}</strong> <span class="small muted">{{ m.title }} · {{ visualisations | selectattr('key', 'equalto', w.viz) | map(attribute='title') | first }} · {{ w.size }}{% if w.group_by %} · by {{ dim_label(w.group_by, segment_label) | lower }}{% endif %}</span></summary>
+    <form method="post" action="/dashboards/{{ d.id }}/widgets/{{ w.id }}">{{ csrf_input() }}
+      <div class="filters">{{ widget_fields(w, 'w' ~ loop.index) }}</div>
+      <p><button class="btn secondary" type="submit"{{ ' disabled' if not home }}>Save widget</button></p>
+    </form>
+    <div class="inline">
+      {% if not loop.first %}<form method="post" action="/dashboards/{{ d.id }}/widgets/{{ w.id }}/move">{{ csrf_input() }}<input type="hidden" name="direction" value="up"><button class="btn secondary small" type="submit">Move up</button></form>{% endif %}
+      {% if not loop.last %}<form method="post" action="/dashboards/{{ d.id }}/widgets/{{ w.id }}/move">{{ csrf_input() }}<input type="hidden" name="direction" value="down"><button class="btn secondary small" type="submit">Move down</button></form>{% endif %}
+      <form method="post" action="/dashboards/{{ d.id }}/widgets/{{ w.id }}/remove" data-confirm="Remove this widget?">{{ csrf_input() }}<button class="btn secondary small" type="submit">Remove</button></form>
+    </div>
+  </details>
+  {% else %}<p class="small muted">No widgets yet.</p>{% endfor %}
+
+  {% if d.widgets | length < max_widgets %}
+  <h3>Add a widget</h3>
+  <form method="post" action="/dashboards/{{ d.id }}/widgets">{{ csrf_input() }}
+    <div class="filters">{{ widget_fields({'viz': 'number', 'size': 'small'}, 'new') }}</div>
+    <p><button class="btn" type="submit"{{ ' disabled' if not home }}>Add widget</button></p>
+  </form>
+  {% endif %}
+</section>
+
+<details class="card">
+  <summary><h2 class="inline">The metric catalog</h2></summary>
+  <p class="small muted">The metrics your role may use. Each one is calculated as in the V1 reports.</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Metric</th><th scope="col">Definition</th><th scope="col">Shows as</th><th scope="col">Grouped by</th></tr></thead>
+    <tbody>{% for fam, ms in catalog.items() %}{% for m in ms %}<tr><td>{{ m.title }}<div class="small muted">{{ fam }}</div></td><td class="small">{{ m.definition }}</td>
+      <td class="small">{% for s in m.shapes %}{{ {'value': 'One figure', 'groups': 'Groups', 'series': 'Trend over periods', 'distribution': 'Health status mix'}[s] }}{{ ', ' if not loop.last }}{% endfor %}{% if m.cross_region %}; all regions combined{% endif %}</td>
+      <td class="small">{% for k in m.dimensions %}{{ dim_label(k, segment_label) }}{{ ', ' if not loop.last }}{% else %}—{% endfor %}</td></tr>{% endfor %}{% endfor %}</tbody>
+  </table></div>
+</details>
+
+<section class="card">
+  <h2>Versions</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Version</th><th scope="col">Saved</th><th scope="col">Change</th><th scope="col"></th></tr></thead>
+    <tbody>{% for v in hist.versions %}<tr>
+      <td>{{ v.number }}{% if v.active %} <span class="badge good"><span aria-hidden="true">●</span> In force</span>{% endif %}</td>
+      <td class="small">{{ fdt(v.created_at) }}{% if v.created_by_name %} by {{ v.created_by_name }}{% endif %}</td>
+      <td class="small">{{ v.note or '' }}</td>
+      <td>{% if not v.active and home %}<form method="post" action="/dashboards/{{ d.id }}/versions/{{ v._id }}/restore" data-confirm="Make version {{ v.number }} the one in force again?">{{ csrf_input() }}<button class="btn secondary small" type="submit">Restore this version</button></form>{% endif %}</td>
+    </tr>{% endfor %}</tbody>
+  </table></div>
+</section>
+{% endblock %}

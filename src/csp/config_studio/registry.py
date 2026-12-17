@@ -3,9 +3,14 @@
 A type says how its payload is read from a form, validated (field-level errors and warnings), previewed, migrated
 between schema versions and seeded. The lifecycle never interprets a payload itself, and a payload never holds code,
 queries or expressions: it is plain data that the type's validators accept or refuse.
+
+Most types have one tenant-wide configuration whose id is the type's key (revenue settings). A **multi-instance**
+type (V2 Phase 4: dashboards, CSP-D-135) has many, each with the id `<key>:<instance>`; each instance has its own
+versions and activations, can be archived and restored, and is edited on its own module pages, not in the studio.
 """
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
@@ -29,9 +34,18 @@ class ConfigType:
     migrations: dict[int, Callable[[dict], dict]] = field(default_factory=dict)  # from schema N to N+1
     page: str = ""  # the module page that uses it
     max_bytes: int = 32_000
+    multi: bool = False  # many configurations of this type, ids "<key>:<instance>" (CSP-D-135)
+    # instance-level check for a multi-instance type: (db, user, config id, action) -> None or raise Forbidden
+    authorize: Callable[[Database, object, str, str], None] | None = None
+
+    @property
+    def studio(self) -> bool:
+        """Listed and edited in the Configuration Studio (multi-instance types have their own pages)."""
+        return not self.multi
 
 
 _TYPES: dict[str, ConfigType] = {}
+_INSTANCE = re.compile(r"^[a-z0-9_]{4,40}$")
 
 
 def register(t: ConfigType) -> ConfigType:
@@ -40,14 +54,31 @@ def register(t: ConfigType) -> ConfigType:
 
 
 def _load() -> None:
-    from ..services import revenue  # noqa: F401  (registers the pilot type)
+    from ..services import dashboards, revenue  # noqa: F401  (register their types)
 
 
 def get(key: str) -> ConfigType:
+    """The type of configuration `key`: a single type's key, or `<key>:<instance>` of a multi-instance type."""
+    _load()
+    base, sep, instance = key.partition(":")
+    t = _TYPES.get(base)
+    if t is None or bool(sep) != t.multi or (sep and not _INSTANCE.match(instance)):
+        raise LookupError("No such configuration")
+    return t
+
+
+def get_type(key: str) -> ConfigType:
+    """A type by its key, multi-instance types included."""
     _load()
     if key not in _TYPES:
         raise LookupError("No such configuration")
     return _TYPES[key]
+
+
+def instance_id(t: ConfigType, instance: str) -> str:
+    if not t.multi or not _INSTANCE.match(instance or ""):
+        raise LookupError("No such configuration")
+    return f"{t.key}:{instance}"
 
 
 def all_types() -> list[ConfigType]:

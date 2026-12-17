@@ -15,6 +15,11 @@ action writes an audit entry in the database where it happened.
 Ids of versions created by the lifecycle come from `new_id`. The starting version that `bootstrap` makes from V1
 settings (or the type's defaults) has an id derived from its content, so every region that starts from the same
 settings starts from the same version id without talking to the others.
+
+A multi-instance type (dashboards, CSP-D-135) has one configuration per instance, `<type>:<instance>`: it has no
+starting version (it exists once its first version is published), its activations may mark it archived (`archive`
+and `restore` append an activation pointing at the version in force, so archiving never rewrites history), and its
+type may add an instance-level permission check (`ConfigType.authorize`).
 """
 from __future__ import annotations
 
@@ -55,6 +60,11 @@ def ensure_schema(db: Database) -> None:
     db.config_versions.create_index([("config_id", 1), ("number", -1)])
     db.config_activations.create_index([("config_id", 1), ("seq", -1)], unique=True)
     db.config_publications.create_index([("done", 1), ("created_at", 1)])
+
+
+def ensure_instance_schema(db: Database) -> None:
+    """Schema step 5 (V2 Phase 4): listing the instances of a multi-instance type."""
+    db.config_activations.create_index([("type", 1), ("config_id", 1), ("seq", -1)])
 
 
 def region_of(db: Database) -> str | None:
@@ -98,8 +108,8 @@ def _writable(db: Database) -> None:
 
 def bootstrap(db: Database, t: ConfigType) -> None:
     """Give a configuration its first version and activation if it has none. Safe to repeat and to run in each region
-    independently. Does nothing in a database without the lifecycle schema."""
-    if not lifecycle_ready(db) or db.config_activations.find_one({"config_id": t.key}, {"_id": 1}):
+    independently. Does nothing in a database without the lifecycle schema, or for a multi-instance type."""
+    if t.multi or not lifecycle_ready(db) or db.config_activations.find_one({"config_id": t.key}, {"_id": 1}):
         return
     version, activation = _starting(db, t)
     for coll, doc in ((db.config_versions, version), (db.config_activations, activation)):
@@ -123,9 +133,12 @@ def _usable(t: ConfigType, version: dict | None) -> dict | None:
 
 def active(db: Database, key: str) -> dict:
     """{"activation", "version", "payload"} in force in this database. An activation whose version is missing or
-    quarantined (cannot be migrated or fails validation) is skipped for the one before it, never applied."""
+    quarantined (cannot be migrated or fails validation) is skipped for the one before it, never applied.
+    An instance of a multi-instance type that has no usable version has the payload None."""
     t = registry.get(key)
     bootstrap(db, t)
+    if t.multi and not lifecycle_ready(db):
+        return {"activation": None, "version": None, "payload": None}
     if not lifecycle_ready(db):
         version, act = _starting(db, t)
         return {"activation": act, "version": version, "payload": _usable(t, version) or t.defaults()}
@@ -134,11 +147,18 @@ def active(db: Database, key: str) -> dict:
         payload = _usable(t, version)
         if payload is not None:
             return {"activation": act, "version": version, "payload": payload}
-    return {"activation": None, "version": None, "payload": t.defaults()}
+    return {"activation": None, "version": None, "payload": None if t.multi else t.defaults()}
 
 
 def active_payload(db: Database, key: str) -> dict:
     return active(db, key)["payload"]
+
+
+def _require(db: Database, user: CurrentUser, t: ConfigType, key: str, action: str = "write") -> None:
+    """The type's permission object, then the type's instance-level check (multi-instance types)."""
+    require(db, user, t.permission, action)
+    if t.authorize is not None:
+        t.authorize(db, user, key, action)
 
 
 # ---- validation ---------------------------------------------------------------------------------------
@@ -183,7 +203,7 @@ def draft(db: Database, key: str) -> dict | None:
 def save_draft(db: Database, user: CurrentUser, key: str, form: dict | None = None, payload: dict | None = None,
                source: str = "edit", source_version: int | None = None) -> dict:
     t = registry.get(key)
-    require(db, user, t.permission, "write")
+    _require(db, user, t, key)
     _writable(db)
     if payload is None:
         payload = t.from_form(form or {})
@@ -219,7 +239,7 @@ def draft_from_version(db: Database, user: CurrentUser, key: str, version_id: st
 
 def discard_draft(db: Database, user: CurrentUser, key: str) -> None:
     t = registry.get(key)
-    require(db, user, t.permission, "write")
+    _require(db, user, t, key)
     if not draft(db, key):
         raise Invalid("There is no draft to discard.")
     db.config_items.update_one({"_id": key}, {"$set": {"draft": None, "updated_at": utcnow()}})
@@ -235,7 +255,7 @@ def _need_draft(db: Database, key: str) -> dict:
 
 def validate(db: Database, user: CurrentUser, key: str) -> dict:
     t = registry.get(key)
-    require(db, user, t.permission, "write")
+    _require(db, user, t, key)
     d = _need_draft(db, key)
     errors, warnings = validate_payload(t, d["payload"])
     res = {"hash": d["hash"], "ok": not errors, "errors": errors, "warnings": warnings, "at": utcnow(),
@@ -250,7 +270,7 @@ def test(db: Database, user: CurrentUser, key: str, grant=None) -> dict:
     """Validate, then preview the draft against the active version: aggregate figures from this tenant's data
     that the person's CRM grant shows (no record content)."""
     t = registry.get(key)
-    require(db, user, t.permission, "write")
+    _require(db, user, t, key)
     d = _need_draft(db, key)
     val = validate(db, user, key)
     if not val["ok"]:
@@ -264,23 +284,25 @@ def test(db: Database, user: CurrentUser, key: str, grant=None) -> dict:
 
 # ---- publish, activate, roll back ---------------------------------------------------------------------
 
-def _activate(db: Database, user: CurrentUser | None, t: ConfigType, version: dict, kind: str,
-              reason: str | None) -> dict:
+def _activate(db: Database, user: CurrentUser | None, t: ConfigType, key: str, version: dict, kind: str,
+              reason: str | None, archived: bool = False) -> dict:
     """Append an activation (the next `seq`) and a publication record for the fan-out."""
     _writable(db)
     for _ in range(5):
-        last = next(_activations(db, t.key).limit(1), None)
+        last = next(_activations(db, key).limit(1), None)
         now = utcnow()
-        act = {"_id": new_id("cfa"), "config_id": t.key, "type": t.key, "seq": (last or {}).get("seq", 0) + 1,
+        act = {"_id": new_id("cfa"), "config_id": key, "type": t.key, "seq": (last or {}).get("seq", 0) + 1,
                "version_id": version["_id"], "number": version["number"], "hash": version["hash"], "kind": kind,
                "at": now, "by": user.id if user else None, "by_name": user.name if user else None,
                "reason": reason or None}
+        if t.multi:
+            act["archived"] = bool(archived)
         try:
             db.config_activations.insert_one(act)
         except DuplicateKeyError:
             continue  # someone activated at the same moment; take the next seq
         db.config_publications.insert_one({
-            "_id": act["_id"], "config_id": t.key, "activation_id": act["_id"], "version_id": version["_id"],
+            "_id": act["_id"], "config_id": key, "activation_id": act["_id"], "version_id": version["_id"],
             "home_region": region_of(db), "created_at": now, "delivered": {}, "failed": {}, "attempts": 0,
             "done": False})
         return act
@@ -291,11 +313,11 @@ def _refuse(db: Database, user: CurrentUser, key: str, why: str, errors: int = 0
     audit(db, user, "config_publish_refused", AUDIT_OBJECT, key, detail={"type": key, "why": why, "errors": errors})
 
 
-def _new_version(db: Database, user: CurrentUser, t: ConfigType, payload: dict, source: str, note: str | None,
-                 source_version: int | None = None) -> dict:
+def _new_version(db: Database, user: CurrentUser, t: ConfigType, key: str, payload: dict, source: str,
+                 note: str | None, source_version: int | None = None) -> dict:
     _writable(db)
-    last = db.config_versions.find_one({"config_id": t.key}, sort=[("number", -1)])
-    version = {"_id": new_id("cfv"), "config_id": t.key, "type": t.key, "number": (last or {}).get("number", 0) + 1,
+    last = db.config_versions.find_one({"config_id": key}, sort=[("number", -1)])
+    version = {"_id": new_id("cfv"), "config_id": key, "type": t.key, "number": (last or {}).get("number", 0) + 1,
                "schema_version": t.schema_version, "payload": payload, "hash": payload_hash(payload),
                "created_at": utcnow(), "created_by": user.id, "created_by_name": user.name, "source": source,
                "source_version": source_version, "note": (note or "").strip()[:REASON_MAX] or None}
@@ -308,7 +330,7 @@ def publish_payload(db: Database, user: CurrentUser, key: str, payload: dict, no
     """Validate, test and publish `payload` as the next version and activate it. Leaves any draft alone.
     Returns the new version."""
     t = registry.get(key)
-    require(db, user, t.permission, "write")
+    _require(db, user, t, key)
     errors, _ = validate_payload(t, payload)
     if errors:
         _refuse(db, user, key, "invalid", len(errors))
@@ -317,8 +339,8 @@ def publish_payload(db: Database, user: CurrentUser, key: str, payload: dict, no
     if payload_hash(payload) == (cur["version"] or {}).get("hash"):
         raise Invalid("Nothing has changed since the active version.")
     t.preview(db, payload, cur["payload"], grant)  # the test step: a preview that fails refuses the publish
-    version = _new_version(db, user, t, payload, source, note, source_version)
-    act = _activate(db, user, t, version, "publish", note)
+    version = _new_version(db, user, t, key, payload, source, note, source_version)
+    act = _activate(db, user, t, key, version, "publish", note, _archived(cur))
     diffs = changes(t, cur["payload"], payload)
     audit(db, user, "config_published", AUDIT_OBJECT, key, changes=_audit_changes(diffs),
           detail={"type": key, "version": version["number"], "activation": act["seq"], "source": source})
@@ -328,7 +350,7 @@ def publish_payload(db: Database, user: CurrentUser, key: str, payload: dict, no
 def publish(db: Database, user: CurrentUser, key: str, note: str | None = None) -> dict:
     """Publish the draft. Refused unless it validates now and was tested in exactly its current form."""
     t = registry.get(key)
-    require(db, user, t.permission, "write")
+    _require(db, user, t, key)
     d = _need_draft(db, key)
     errors, _ = validate_payload(t, d["payload"])
     if errors:
@@ -341,8 +363,8 @@ def publish(db: Database, user: CurrentUser, key: str, note: str | None = None) 
     if d["hash"] == (cur["version"] or {}).get("hash"):
         _refuse(db, user, key, "unchanged")
         raise Invalid("Nothing has changed since the active version.")
-    version = _new_version(db, user, t, d["payload"], d.get("source") or "edit", note, d.get("source_version"))
-    act = _activate(db, user, t, version, "publish", note)
+    version = _new_version(db, user, t, key, d["payload"], d.get("source") or "edit", note, d.get("source_version"))
+    act = _activate(db, user, t, key, version, "publish", note, _archived(cur))
     db.config_items.update_one({"_id": key, "draft.hash": d["hash"]}, {"$set": {"draft": None,
                                                                               "updated_at": utcnow()}})
     diffs = changes(t, cur["payload"], d["payload"])
@@ -355,7 +377,7 @@ def publish(db: Database, user: CurrentUser, key: str, note: str | None = None) 
 def rollback(db: Database, user: CurrentUser, key: str, version_id: str, reason: str | None = None) -> dict:
     """Activate an earlier version again, as a new activation. The version must still be valid."""
     t = registry.get(key)
-    require(db, user, t.permission, "write")
+    _require(db, user, t, key)
     version = db.config_versions.find_one({"_id": version_id, "config_id": key})
     if not version:
         raise LookupError("No such version")
@@ -367,12 +389,68 @@ def rollback(db: Database, user: CurrentUser, key: str, version_id: str, reason:
               detail={"type": key, "version": version["number"]})
         raise Invalid(f"Version {version['number']} is not valid under the current rules, so it cannot be "
                       "activated. Start a draft from it and correct it instead.")
-    act = _activate(db, user, t, version, "rollback", (reason or "").strip()[:REASON_MAX])
+    act = _activate(db, user, t, key, version, "rollback", (reason or "").strip()[:REASON_MAX], _archived(cur))
     audit(db, user, "config_rolled_back", AUDIT_OBJECT, key,
           changes=_audit_changes(changes(t, cur["payload"], _usable(t, version))),
           detail={"type": key, "version": version["number"], "from_version": (cur["version"] or {}).get("number"),
                   "activation": act["seq"]})
     return act
+
+
+def _archived(cur: dict) -> bool:
+    return bool((cur.get("activation") or {}).get("archived"))
+
+
+def set_archived(db: Database, user: CurrentUser, key: str, archived: bool, reason: str | None = None) -> dict:
+    """Archive or restore an instance of a multi-instance type: a new activation of the version in force, marked
+    archived or not. No version is created or changed."""
+    t = registry.get(key)
+    if not t.multi:
+        raise Invalid("Only configurations with many instances can be archived.")
+    _require(db, user, t, key)
+    cur = active(db, key)
+    if not cur["version"]:
+        raise LookupError("No such configuration")
+    if _archived(cur) == archived:
+        raise Invalid("It is already archived." if archived else "It is not archived.")
+    act = _activate(db, user, t, key, cur["version"], "archive" if archived else "restore",
+                    (reason or "").strip()[:REASON_MAX], archived)
+    audit(db, user, "config_archived" if archived else "config_restored", AUDIT_OBJECT, key,
+          detail={"type": t.key, "version": cur["version"]["number"], "activation": act["seq"]})
+    return act
+
+
+def instances(db: Database, type_key: str, limit: int) -> list[dict]:
+    """The instances of a multi-instance type in this database, each as `active` gives it (archived included),
+    at most `limit`. One aggregation for the latest activations and one read of their versions; an instance whose
+    latest version is quarantined falls back to `active`."""
+    t = registry.get_type(type_key)
+    if not t.multi or not lifecycle_ready(db):
+        return []
+    latest = [r["act"] for r in db.config_activations.aggregate([
+        {"$match": {"type": type_key}}, {"$sort": {"config_id": 1, "seq": -1}},
+        {"$group": {"_id": "$config_id", "act": {"$first": "$$ROOT"}}}, {"$sort": {"_id": 1}}, {"$limit": limit}])]
+    versions = {v["_id"]: v for v in db.config_versions.find({"_id": {"$in": [a["version_id"] for a in latest]}})}
+    out = []
+    for act in latest:
+        version = versions.get(act["version_id"])
+        payload = _usable(t, version)
+        cur = ({"activation": act, "version": version, "payload": payload} if payload is not None
+               else active(db, act["config_id"]))
+        if cur["payload"] is not None:
+            out.append({"config_id": act["config_id"], **cur})
+    return out
+
+
+def config_ids(db: Database, limit: int = 2000) -> list[str]:
+    """Every configuration in this database: each single type, and each instance of the multi-instance types."""
+    out = []
+    for t in registry.all_types():
+        if t.multi:
+            out += sorted(db.config_activations.distinct("config_id", {"type": t.key}))[:limit]
+        else:
+            out.append(t.key)
+    return out
 
 
 # ---- history -------------------------------------------------------------------------------------------

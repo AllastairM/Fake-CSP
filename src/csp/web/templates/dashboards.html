@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf_input with context %}
+{% block title %}Dashboards{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Dashboards</h1>
+    <p class="muted">Your own dashboards and those shared with you. Every figure is worked out with your own access, whoever built the dashboard.</p></div>
+  {% if default_id %}<div class="actions"><a class="btn secondary" href="/dashboards/{{ default_id }}">Open my default</a></div>{% endif %}
+</div>
+{% if default_id %}<p class="small"><span aria-hidden="true">★</span> {{ default_why }}: <a href="/dashboards/{{ default_id }}">{{ (lists.mine + lists.shared) | selectattr('id', 'equalto', default_id) | map(attribute='name') | first | default('your default dashboard') }}</a></p>{% endif %}
+
+{% macro dash_list(items, empty) %}
+{% if items %}
+<div class="table-wrap"><table>
+  <thead><tr><th scope="col">Name</th><th scope="col">Owner</th><th scope="col">Shared with</th><th scope="col" class="num">Widgets</th><th scope="col">Version</th></tr></thead>
+  <tbody>{% for d in items %}<tr>
+    <td><a href="/dashboards/{{ d.id }}">{{ d.name }}</a>{% if d.id == default_id %} <span class="badge good"><span aria-hidden="true">★</span> Default</span>{% endif %}{% if d.description %}<div class="small muted">{{ d.description }}</div>{% endif %}</td>
+    <td class="small">{{ 'You' if d.owner_id == user.id else owners[d.owner_id] }}</td>
+    <td class="small">{% if d.visibility == 'personal' %}<span class="badge"><span aria-hidden="true">🔒</span> Personal</span>
+      {% else %}<span class="badge info"><span aria-hidden="true">⇆</span> Shared</span>
+        {% if d.audience.everyone %}Everyone{% else %}{% for r in d.audience.roles %}{{ ROLES[r] }}{{ ', ' if not loop.last or d.audience.teams }}{% endfor %}{% if d.audience.teams %}{{ d.audience.teams | length }} CS team{{ '' if d.audience.teams | length == 1 else 's' }}{% endif %}{% endif %}{% endif %}</td>
+    <td class="num">{{ d.widgets | length }}</td>
+    <td class="small">{{ d.version.number }} · {{ fdt(d.version.created_at) }}</td>
+  </tr>{% endfor %}</tbody>
+</table></div>
+{% else %}<p class="small muted">{{ empty }}</p>{% endif %}
+{% endmacro %}
+
+<section class="card"><h2>My dashboards</h2>{{ dash_list(lists.mine, 'You have no dashboards yet.') }}</section>
+<section class="card"><h2>Shared with me</h2>{{ dash_list(lists.shared, 'Nothing has been shared with you yet.') }}</section>
+
+{% if can_create %}
+<section class="card">
+  <h2>New dashboard</h2>
+  {% if not home %}<p class="small"><span aria-hidden="true">!</span> Dashboards are created and changed in the tenant's home region ({{ home_region }}).</p>
+  {% else %}
+  <p class="small muted">A new dashboard is personal until you share it. Start from a blank page or a template.</p>
+  <form method="post" action="/dashboards" class="inline">{{ csrf_input() }}
+    <div class="field"><label for="nd-name">Name</label><input type="text" id="nd-name" name="name" maxlength="80"></div>
+    <div class="field"><label for="nd-starter">Start from</label>
+      <select id="nd-starter" name="starter"><option value="">A blank dashboard</option>{% for k, s in starters.items() %}<option value="{{ k }}">{{ s.name }}: {{ s.description }}</option>{% endfor %}</select></div>
+    <button class="btn" type="submit">Create</button>
+  </form>
+  {% endif %}
+</section>
+{% endif %}
+
+{% if lists.archived %}
+<details class="card"><summary><h2 class="inline">Archived</h2></summary>
+  <ul class="plain">{% for d in lists.archived %}<li><a href="/dashboards/{{ d.id }}">{{ d.name }}</a> <span class="badge"><span aria-hidden="true">⌫</span> Archived</span>
+    {% if d.can_edit and home %}<form method="post" action="/dashboards/{{ d.id }}/restore" class="inline">{{ csrf_input() }}<button class="btn link small" type="submit">Restore</button></form>{% endif %}</li>{% endfor %}</ul>
+</details>
+{% endif %}
+{% endblock %}

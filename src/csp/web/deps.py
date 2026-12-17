@@ -213,7 +213,7 @@ def _can_config(user: CurrentUser | None) -> bool:
     if user is None:
         return False
     from ..config_studio import registry
-    return any(can(user, t.permission) for t in registry.all_types())
+    return any(can(user, t.permission) for t in registry.all_types() if t.studio)
 
 
 def _tenant_count(request: Request, user: CurrentUser | None) -> int:

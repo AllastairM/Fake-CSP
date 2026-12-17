@@ -67,6 +67,8 @@ _MATRIX: dict[str, tuple] = {
     "survey_distribution":  (_,   "W",  "WT", "WA", "W",  _,    _,   _),
     "survey_response":      ("R", "R",  "R",  "R",  "R",  "R",  "R", _),
     "saved_view":           ("W", "W",  "W",  "W",  "W",  "W",  "W", "W"),
+    "dashboard":            ("W", "W",  "W",  "W",  "W",  "W",  "W", "W"),  # V2 Phase 4: own personal dashboards
+    "dashboard_library":    ("R", "W",  "R",  _,    "W",  _,    _,   _),    # share dashboards, set defaults
     "integration_health":   (_,   "R",  _,    _,    "W",  _,    _,   _),
 }
 

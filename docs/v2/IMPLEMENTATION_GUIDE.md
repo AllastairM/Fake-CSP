@@ -122,6 +122,10 @@ tenant; rollback creates a new activation, not a rewrite; every action is audite
 
 ### Phase 4 – Dashboard Builder and metric catalog
 
+**Status: built, at the acceptance gate** (report: [phase-4/PHASE_4_REPORT.md](phase-4/PHASE_4_REPORT.md); catalog:
+[phase-4/METRIC_CATALOG.md](phase-4/METRIC_CATALOG.md)). Decisions CSP-D-134 to CSP-D-138 are proposed for the project
+owner. Dashboards are multi-instance configurations on the Phase 3 lifecycle, which also gained archiving.
+
 Work: canonical metric registry with V1 definitions of ARR, GRR, NRR, churn, contraction and expansion; widget and
 visualisation catalog; personal and shared dashboards; approved cross-region aggregates (D-11).
 

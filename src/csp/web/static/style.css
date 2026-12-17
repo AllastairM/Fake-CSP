@@ -295,3 +295,28 @@ details.card.views > summary h2.inline { display: inline; margin: 0; font-size: 
 .views form.inline { display: inline; margin-left: 4px; }
 .views ul.plain li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .field-error { color: var(--bad); font-weight: 600; }
+
+/* V2 Phase 4: dashboards. Widget sizes are classes; bars and columns are SVG attributes (the CSP forbids inline styles). */
+.dash-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; align-items: start; }
+.dash-grid .widget { margin-bottom: 0; min-width: 0; }
+.widget.w-small { grid-column: span 1; }
+.widget.w-medium { grid-column: span 2; }
+.widget.w-large { grid-column: span 4; }
+@media (max-width: 1100px) { .dash-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .widget.w-large { grid-column: span 2; } }
+@media (max-width: 800px) { .dash-grid { grid-template-columns: 1fr; } .widget.w-small, .widget.w-medium, .widget.w-large { grid-column: auto; } }
+.widget-head h2 { font-size: 14px; margin: 0; }
+.widget-head p { margin: 2px 0 8px; }
+.widget-value { font-size: 28px; font-weight: 650; margin: 4px 0; font-variant-numeric: tabular-nums; }
+.widget-msg { margin: 8px 0; }
+.widget-foot { display: flex; gap: 12px; margin-top: 8px; }
+.widget .chart-table { max-width: none; }
+.widget .chart-table .hbar svg { width: 160px; }
+.trend-chart svg { width: 100%; height: 80px; display: block; margin-bottom: 8px; }
+.trend-chart rect.fill { fill: var(--seq); }
+.trend-chart rect.fill.open { fill: var(--surface-2); stroke: var(--seq); stroke-width: 1; vector-effect: non-scaling-stroke; }
+table.compact td, table.compact th { padding: 4px 8px; }
+ul.status-mix li { display: flex; align-items: center; gap: 8px; border-bottom: none; padding: 3px 0; }
+.region-parts summary { cursor: pointer; }
+details.widget-edit { border-bottom: 1px solid var(--border); padding: 8px 0; }
+details.widget-edit > summary { cursor: pointer; }
+label.inline-check { display: inline-flex; align-items: center; gap: 4px; margin-right: 12px; font-weight: 400; }

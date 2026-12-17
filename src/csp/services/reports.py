@@ -509,10 +509,15 @@ def revenue_figures(db: Database, grant: Grant, sc: Scope, f: dict, kind: str, p
     if not narrowed(f) and grant.object_scope("arr_movement") == "all":
         s = db.revenue_snapshots.find_one({"_id": f"{kind}:{period}:company:all"})
         return {k: s.get(k) for k, _, _ in REV_COLS} if s else None
-    ids = [a["id"] for a in sc.accounts if grant.sees(a["id"], "arr_movement")]
-    snaps = list(db.revenue_snapshots.find({"kind": kind, "period": period, "scope": "account",
-                                            "scope_id": {"$in": ids}}))
+    snaps = account_snapshots(db, grant, [a["id"] for a in sc.accounts], kind, period)
     return revenue.combine(snaps) if snaps else None
+
+
+def account_snapshots(db: Database, grant: Grant, ids: list[str], kind: str, period: str) -> list[dict]:
+    """The stored account snapshots of one period for the accounts in `ids` whose ARR movements the grant shows."""
+    ids = [a for a in ids if grant.sees(a, "arr_movement")]
+    return list(db.revenue_snapshots.find({"kind": kind, "period": period, "scope": "account",
+                                           "scope_id": {"$in": ids}}))
 
 
 def _revenue_trend(db, user, grant, sc, f, now, out):
@@ -775,7 +780,6 @@ def current_period(db: Database, kind: str, today: date) -> str | None:
 
 def dashboard(db: Database, user: CurrentUser, grant: Grant, f: dict, now: datetime | None = None) -> dict:
     """The PRD 4 portfolio metrics over the filtered scope. Each metric links to the filtered records."""
-    from . import survey_analytics
     now = now or utcnow()
     today = now.date()
     sc = scope(db, grant, f)
@@ -786,8 +790,7 @@ def dashboard(db: Database, user: CurrentUser, grant: Grant, f: dict, now: datet
                  "at_risk": sorted((a for a in sc.accounts if a["status"] in RISKY),
                                    key=lambda a: (a["score"] if a["score"] is not None else 101, a["name"]))[:8]}
     ren = _renewals(db, grant, ids, f["renewal_days"], today)
-    out["renewals"] = None if ren is None else {
-        "count": len(ren), "arr": _sum([{"v": r["current"]} for r in ren], "v") if sc.commercial else None}
+    out["renewals"] = None if ren is None else renewals_summary(ren, sc.commercial)
     out["revenue"] = None
     if can(user, "revenue") and sc.commercial and grant.object_scope("arr_movement") != "none":
         period = f["period"] if f["period"] and db.revenue_periods.find_one(
@@ -801,17 +804,38 @@ def dashboard(db: Database, user: CurrentUser, grant: Grant, f: dict, now: datet
         _, overdue = _task_counts(db, ids, today)
         out["overdue_tasks"] = sum(overdue.values())
     if can(user, "playbook_execution"):
-        out["open_playbooks"] = db.playbook_executions.count_documents(
-            {"account_id": {"$in": ids}, "status": {"$in": ["running", "waiting", "paused"]}})
+        out["open_playbooks"] = open_playbooks(db, ids)
     if can(user, "success_plan"):
-        out["open_plans"] = db.success_plans.count_documents(
-            {"account_id": {"$in": ids}, "status": {"$in": ["draft", "active", "at_risk"]}})
+        out["open_plans"] = open_plans(db, ids)
     if can(user, "survey_response"):
-        rows = [r for r in survey_analytics.responses(db, grant, "", f["start"], f["end"])
-                if r.get("account_id") in set(ids) or (r.get("account_id") is None and not narrowed(f))]
-        by = defaultdict(list)
-        for r in rows:
-            if r.get("score") is not None and r.get("metric"):
-                by[r["metric"]].append(r["score"])
-        out["surveys"] = {m: survey_analytics.metric_summary(m, by[m]) for m in ("nps", "csat") if by.get(m)}
+        out["surveys"] = survey_headlines(db, grant, ids, f)
     return out
+
+
+# The dashboard's figures, one function each, so the V2 metric catalog (services/metrics.py) uses the same code.
+
+def renewals_summary(ren: list[dict], commercial: bool) -> dict:
+    return {"count": len(ren), "arr": _sum([{"v": r["current"]} for r in ren], "v") if commercial else None}
+
+
+def open_playbooks(db: Database, ids: list[str]) -> int:
+    return db.playbook_executions.count_documents(
+        {"account_id": {"$in": ids}, "status": {"$in": ["running", "waiting", "paused"]}})
+
+
+def open_plans(db: Database, ids: list[str]) -> int:
+    return db.success_plans.count_documents(
+        {"account_id": {"$in": ids}, "status": {"$in": ["draft", "active", "at_risk"]}})
+
+
+def survey_headlines(db: Database, grant: Grant, ids: list[str], f: dict) -> dict:
+    """NPS and CSAT over the responses in the date range for the accounts in scope (and fully anonymous ones when
+    no account filter is set)."""
+    from . import survey_analytics
+    rows = [r for r in survey_analytics.responses(db, grant, "", f["start"], f["end"])
+            if r.get("account_id") in set(ids) or (r.get("account_id") is None and not narrowed(f))]
+    by = defaultdict(list)
+    for r in rows:
+        if r.get("score") is not None and r.get("metric"):
+            by[r["metric"]].append(r["score"])
+    return {m: survey_analytics.metric_summary(m, by[m]) for m in ("nps", "csat") if by.get(m)}
