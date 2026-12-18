@@ -10,7 +10,8 @@
   <thead><tr><th scope="col">{{ label }}</th><th scope="col" class="num">Responses</th><th scope="col" class="num">NPS</th><th scope="col" class="num">CSAT</th><th scope="col" class="num">CES</th><th scope="col" class="num">Negative</th><th scope="col">Latest</th></tr></thead>
   <tbody>{% for g in rows[:30] %}<tr>
     <th scope="row">{% if link %}<a href="{{ link }}{{ g.key }}?tab=surveys">{{ g.label }}</a>{% else %}{{ g.label }}{% endif %}</th>
-    <td class="num">{{ g.n }}</td>{{ metric_cells(g.metrics) }}<td class="num">{{ g.negative }}</td><td class="small nowrap">{{ fdate(g.last) }}</td></tr>{% endfor %}</tbody>
+    {% if g.suppressed %}<td class="num">{{ g.n }}</td><td colspan="5" class="small muted">Too few to show: fewer than 3 responses here hide the person, so no figures are given.</td>
+    {% else %}<td class="num">{{ g.n }}</td>{{ metric_cells(g.metrics) }}<td class="num">{{ g.negative }}</td><td class="small nowrap">{{ fdate(g.last) }}</td>{% endif %}</tr>{% endfor %}</tbody>
 </table></div>
 {% if rows | length > 30 %}<p class="small muted">Showing the 30 with the most responses of {{ rows | length }}.</p>{% endif %}
 {% else %}<p class="empty">No responses attributed to an account.</p>{% endif %}

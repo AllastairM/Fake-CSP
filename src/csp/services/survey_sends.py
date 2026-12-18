@@ -15,10 +15,16 @@ contact, has been answered.
 
 Email delivery and reminders are durable work items (`survey.message`, `survey.reminder`), so a restart loses
 neither. A **quiet period** (default 30 days) stops any contact being invited to surveys more often than that.
+
+V2 Phase 6: every channel applies the version's eligibility (`survey_logic.ineligible`); a version's schedule sends
+it again to each eligible account every N days (`run_schedules`, idempotent per account and cycle); a send made by
+a person is idempotent on the form's request key; email carries the tenant's sender name and reply-to through the
+one platform sender (D-09, `survey_branding.identity`).
 """
 from __future__ import annotations
 
 import hashlib
+import re
 import secrets
 from datetime import datetime, timedelta
 
@@ -29,12 +35,12 @@ from ..access import Grant
 from ..audit import audit
 from ..db import as_utc, new_id, utcnow
 from ..security import CurrentUser, Forbidden, can, require
-from . import Invalid, survey_mail, surveys, workflow, workqueue
+from . import Invalid, survey_branding, survey_logic, survey_mail, surveys, workflow, workqueue
 from .assignments import may_write
 
 CHANNELS = {"email": "Email", "link": "Shareable link", "in_app": "In-app", "playbook": "Playbook or automation"}
 AUDIENCES = {"contact": "One contact", "account": "Anyone at the account", "open": "Anyone (fully anonymous)"}
-STATUSES = {"pending": "Waiting to send", "sent": "Sent", "delivered": "Delivered", "opened": "Opened",
+STATUSES = {"pending": "Waiting to send", "sent": "Sent", "delivered": "Delivered", "invited": "Invited", "opened": "Opened",
             "responded": "Responded", "dismissed": "Dismissed", "expired": "Expired", "cancelled": "Cancelled",
             "failed": "Failed"}
 OPEN = ("pending", "sent", "delivered", "opened")
@@ -42,6 +48,8 @@ MAX_ACCOUNTS = 200
 MAX_RECIPIENTS = 1000
 DEFAULT_SETTINGS = {"quiet_days": 30, "max_account_link_responses": 50}
 LINK_NOTE = "[survey link]"
+MAX_SCHEDULED = 500  # accounts one scheduled survey reaches per pass; the rest follow on the next pass
+_REQUEST_KEY = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
 
 
 # ---- settings -----------------------------------------------------------------------------------------
@@ -190,7 +198,11 @@ def queue_message(db: Database, dist: dict, kind: str, now: datetime) -> str:
     subject = surveys.render_text(v["email_subject"], values)
     if kind == "reminder":
         subject = f"Reminder: {subject}"
+    brand, brand_version = survey_branding.active(db)
+    ident = survey_branding.identity(brand)
     msg = {"_id": new_id("smsg"), "distribution_id": dist["_id"], "send_id": dist.get("send_id"),
+           "from_name": ident["from_name"][:80], "reply_to": ident["reply_to"][:200],
+           "branding_version": (brand_version or {}).get("_id"),
            "survey_id": dist["survey_id"], "account_id": dist["account_id"], "kind": kind, "to": dist["to"],
            "subject": subject[:200], "body": surveys.render_text(v["email_body"], values)[:5000], "link": link,
            "status": "queued", "sender": survey_mail.sender().name, "created_at": now, "sent_at": None, "error": None,
@@ -240,10 +252,19 @@ def _new_send(db: Database, v: dict, channel: str, account_ids: list[str], rule:
 
 
 def send_email(db: Database, user: CurrentUser, grant: Grant, survey_id: str, account_ids: list[str], rule: str,
-               now: datetime | None = None) -> dict:
-    """A person emails a published survey to contacts at accounts they may survey."""
+               now: datetime | None = None, request_key: str = "") -> dict:
+    """A person emails a published survey to contacts at accounts they may survey. Idempotent on `request_key`
+    (the send form's one-time key): submitting the same form twice makes one send."""
     require(db, user, "survey_distribution", "write")
     now = now or utcnow()
+    source_key = None
+    if request_key:
+        if not _REQUEST_KEY.match(request_key):
+            raise Invalid("The form has expired. Open it again.")
+        source_key = f"manual:{user.id}:{request_key}"
+        existing = db.survey_sends.find_one({"source_key": source_key})
+        if existing:
+            return {**existing, "repeated": True}
     v = surveys.current(db, survey_id)
     if v is None:
         raise Invalid("Choose a published survey.")
@@ -254,7 +275,10 @@ def send_email(db: Database, user: CurrentUser, grant: Grant, survey_id: str, ac
     if len(account_ids) > MAX_ACCOUNTS:
         raise Invalid(f"Send to at most {MAX_ACCOUNTS} accounts at a time.")
     quiet = settings(db)["quiet_days"]
-    send = _new_send(db, v, "email", account_ids, rule, user.id, {"kind": "manual"}, now)
+    try:
+        send = _new_send(db, v, "email", account_ids, rule, user.id, {"kind": "manual"}, now, source_key)
+    except DuplicateKeyError:
+        return {**db.survey_sends.find_one({"source_key": source_key}), "repeated": True}
     out = {"invited": 0, "skipped": []}
     for aid in account_ids:
         acc = db.crm_accounts.find_one({"_id": aid, "deleted": False})
@@ -268,6 +292,10 @@ def send_email(db: Database, user: CurrentUser, grant: Grant, survey_id: str, ac
         if not may_write(db, user, "survey_distribution", {"id": aid, **acc["record"]}):
             audit(db, user, "permission_denied", "survey_distribution", aid, detail={"action": "send"})
             out["skipped"].append({"account_id": aid, "contact_id": None, "reason": "you cannot survey this account"})
+            continue
+        why = survey_logic.ineligible(db, v, aid)
+        if why:
+            out["skipped"].append({"account_id": aid, "contact_id": None, "reason": why})
             continue
         contacts = contacts_for(db, aid, rule)
         if not contacts:
@@ -301,8 +329,12 @@ def send_for_workflow(db: Database, config: dict, account_id: str, source: dict,
         existing = db.survey_sends.find_one({"source_key": source_key})
         return existing, f"Survey “{existing['survey_name']}” already sent to {existing['invited']}"
     out = {"invited": 0, "skipped": []}
-    _invite(db, v, send["_id"], "playbook", account_id, contacts_for(db, account_id, rule), None,
-            {**source, "send_id": send["_id"]}, now, settings(db)["quiet_days"], out)
+    why = survey_logic.ineligible(db, v, account_id)
+    if why:
+        out["skipped"].append({"account_id": account_id, "contact_id": None, "reason": why})
+    else:
+        _invite(db, v, send["_id"], "playbook", account_id, contacts_for(db, account_id, rule), None,
+                {**source, "send_id": send["_id"]}, now, settings(db)["quiet_days"], out)
     db.survey_sends.update_one({"_id": send["_id"]}, {"$set": {"invited": out["invited"], "skipped": out["skipped"]}})
     audit(db, None, "survey_sent", "survey", v["survey_id"], detail={"send_id": send["_id"], "version": v["version"],
                                                                       "invited": out["invited"], "source": source})
@@ -346,6 +378,9 @@ def create_link(db: Database, user: CurrentUser, grant: Grant, survey_id: str, a
         if not may_write(db, user, "survey_distribution", {"id": account_id, **acc["record"]}):
             audit(db, user, "permission_denied", "survey_distribution", account_id, detail={"action": "link"})
             raise Forbidden("You cannot survey this account.")
+        why = survey_logic.ineligible(db, v, account_id)
+        if why:
+            raise Invalid(f"This account is {why}.")
         if audience == "contact":
             if not grant.sees(account_id, "contact"):
                 raise Invalid("You cannot see this account's contacts.")
@@ -395,7 +430,8 @@ def _send_message(db: Database, item: dict, now: datetime) -> None:
                                                                      "error": f"invitation {dist.get('status')}"}})
         return
     try:
-        status = survey_mail.sender().send(survey_mail.Message(msg["to"], msg["subject"], msg["body"], msg["_id"]))
+        status = survey_mail.sender().send(survey_mail.Message(msg["to"], msg["subject"], msg["body"], msg["_id"],
+                                                               msg.get("from_name") or "", msg.get("reply_to") or ""))
     except survey_mail.Rejected as exc:
         db.survey_messages.update_one({"_id": msg["_id"]}, {"$set": {"status": "bounced", "error": str(exc)[:200],
                                                                      **_redact(msg)}})
@@ -436,6 +472,39 @@ def _on_dead(db: Database, item: dict, error: str, now: datetime) -> None:
 
 
 workqueue.DEAD_HOOKS.append(_on_dead)
+
+
+def new_request_key() -> str:
+    """A one-time key for a send form, so submitting it twice makes one send."""
+    return secrets.token_urlsafe(18)
+
+
+def run_schedules(db: Database, now: datetime | None = None) -> dict:
+    """Send each published survey whose current version has a schedule to every eligible customer account in this
+    database that has not had it in the current cycle. Idempotent: the send's key names the survey, account and
+    cycle, so a second pass (or a second worker) in the same cycle sends nothing."""
+    now = now or utcnow()
+    out = {"surveys": 0, "sent": 0, "skipped": 0}
+    for s in db.surveys.find({"status": "published"}, {"current_version": 1}):
+        v = surveys.current(db, s["_id"])
+        sched = (v or {}).get("schedule") or {}
+        days = int(sched.get("every_days") or 0)
+        if not days or v.get("anonymity") == "anonymous":
+            continue
+        out["surveys"] += 1
+        cycle = survey_logic.cycle(days, now.date())
+        n = 0
+        for a in db.crm_accounts.find({"deleted": False, "record.account_type": "Customer"}, {"_id": 1}).sort("_id", 1):
+            if n >= MAX_SCHEDULED:
+                break
+            key = f"schedule:{s['_id']}:{a['_id']}:{cycle}"
+            if db.survey_sends.find_one({"source_key": key}, {"_id": 1}) or survey_logic.ineligible(db, v, a["_id"]):
+                continue
+            n += 1
+            send, _ = send_for_workflow(db, {"survey_id": s["_id"], "audience": sched.get("audience") or "primary"},
+                                        a["_id"], {"kind": "schedule", "every_days": days, "cycle": cycle}, key, now)
+            out["sent" if send and send.get("invited") else "skipped"] += 1
+    return out
 
 
 def expire_due(db: Database, now: datetime | None = None) -> int:
@@ -501,8 +570,23 @@ def send_detail(db: Database, grant: Grant, send_id: str) -> dict:
     for d in dists:
         counts[d["status"]] = counts.get(d["status"], 0) + 1
     responded = sum(1 for d in dists if d.get("responded"))
-    return {"send": send, "distributions": dists, "messages": msgs, "counts": counts, "responded": responded,
-            "rate": responded / len(dists) if dists else None}
+    # Anonymous levels: who answered is never shown per person, and a send of fewer than MIN_GROUP invitations
+    # shows no response count either (CSP-D-148)
+    masked = any(d.get("anonymity", "none") != "none" for d in dists)
+    for d in dists:
+        d["shown_status"] = masked_status(d)
+    from .survey_analytics import MIN_GROUP
+    small = masked and len(dists) < MIN_GROUP
+    return {"send": send, "distributions": dists, "messages": msgs, "counts": counts, "masked": masked,
+            "responded": None if small else responded,
+            "rate": None if small or not dists else responded / len(dists)}
+
+
+def masked_status(d: dict) -> str:
+    """The status shown for one invitation: for the anonymous levels, opening and answering show as "invited"."""
+    if d.get("anonymity", "none") != "none" and d.get("status") in ("opened", "responded"):
+        return "invited"
+    return d.get("status")
 
 
 def for_account(db: Database, account_id: str, limit: int = 100) -> list[dict]:

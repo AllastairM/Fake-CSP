@@ -324,3 +324,20 @@ label.inline-check { display: inline-flex; align-items: center; gap: 4px; margin
 /* V2 Phase 5: Intelligence prompts */
 pre.prompt-block { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 24rem; overflow: auto; padding: .75rem;
   background: var(--surface-2, #f5f6f8); border: 1px solid var(--border, #d8dce3); border-radius: 6px; font-size: .85rem; }
+
+/* V2 Phase 6: survey branding themes (classes only: the CSP forbids inline styles), previews and studio pieces */
+body.public.theme-ocean { --brand: #0b6fa4; }
+body.public.theme-forest { --brand: #2f6b3a; }
+body.public.theme-plum { --brand: #6b2f63; }
+body.public.theme-slate { --brand: #3f4a5a; }
+body.public.theme-sunset { --brand: #b4531d; }
+body.public[class*="theme-"]:not(.theme-default) .public-main { border-top: 6px solid var(--brand); }
+body.public[class*="theme-"]:not(.theme-default) .btn:not(.link) { background: var(--brand); border-color: var(--brand); }
+body.public[class*="theme-"]:not(.theme-default) h1 { color: var(--brand); }
+.brand-name { font-weight: 600; margin: 0 0 .25rem; }
+.brand-footer { margin-top: 1.5rem; padding-top: .75rem; border-top: 1px solid #e3e6ea; }
+body.preview-mobile .public-main { max-width: 375px; padding: 1rem; margin: 1rem auto; }
+body.preview-mobile .scale-row { flex-wrap: wrap; }
+.preview-bar { max-width: 60rem; margin: 1rem auto 0; }
+.survey-q[hidden] { display: none; }
+.rule-list { margin: .25rem 0 .5rem 1rem; }

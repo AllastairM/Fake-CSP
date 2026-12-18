@@ -1,0 +1,22 @@
+{# Survey branding for the Configuration Studio draft form (V2 Phase 6, CSP-D-147). `p` is the payload. #}
+{% macro err(fe, path) %}{% if fe.get(path) %}<span class="small field-error" id="err-{{ path }}"><span aria-hidden="true">✗</span> {{ fe[path] }}</span>{% endif %}{% endmacro %}
+{% macro text(p, fe, name, label, limit, hint='') %}
+<div class="field"><label for="sb-{{ name }}">{{ label }}</label>
+  <input id="sb-{{ name }}" name="{{ name }}" value="{{ p.get(name, '') }}" maxlength="{{ limit }}"{% if fe.get(name) %} aria-invalid="true" aria-describedby="err-{{ name }}"{% endif %}>
+  {% if hint %}<span class="small muted">{{ hint }}</span>{% endif %}{{ err(fe, name) }}</div>
+{% endmacro %}
+{% macro fields(p, fe, themes) %}
+<p class="small muted">What respondents see on every survey page of this tenant, and how survey email is signed. Email always leaves through the platform's one sender; you choose only the sender name and where replies go.</p>
+<fieldset><legend>Pages</legend>
+  {{ text(p, fe, 'display_name', 'Organisation name shown', 80) }}
+  <div class="field"><label for="sb-theme">Accent theme</label><select id="sb-theme" name="theme">{% for k, l in themes.items() %}<option value="{{ k }}"{% if p.get('theme') == k %} selected{% endif %}>{{ l }}</option>{% endfor %}</select>{{ err(fe, 'theme') }}</div>
+  <div class="field"><label for="sb-intro">Default introduction (when a survey has none)</label><textarea id="sb-intro" name="intro" rows="2" maxlength="1000">{{ p.get('intro', '') }}</textarea>{{ err(fe, 'intro') }}</div>
+  {{ text(p, fe, 'thanks', 'Default thank-you message', 500) }}
+  {{ text(p, fe, 'footer', 'Footer', 300) }}
+  {{ text(p, fe, 'privacy_url', 'Privacy notice link', 300, 'An https:// address.') }}
+</fieldset>
+<fieldset><legend>Email</legend>
+  {{ text(p, fe, 'sender_name', 'Sender name', 80, 'Shown as the sender; the address is the platform\'s. Empty: the organisation name.') }}
+  {{ text(p, fe, 'reply_to', 'Reply-to address', 200, 'Where respondents\' replies go.') }}
+</fieldset>
+{% endmacro %}

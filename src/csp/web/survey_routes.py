@@ -1,6 +1,10 @@
 """Surveys and customer feedback (guide Phase 9): the survey list, builder, sending, results, in-app apps and the
 account tab. Permissions are enforced in the services; routes check the role-level permission first so a refusal
-is audited before any record is read. The public response pages are in `survey_public`."""
+is audited before any record is read. The public response pages are in `survey_public`.
+
+V2 Phase 6 (Survey Studio): the question library, branching, eligibility and schedule, templates, retiring versions,
+branding (a lifecycle configuration edited in the Configuration Studio) and desktop and mobile previews. Surveys
+change only in the tenant's home region; each change is then delivered to the other regions (CSP-D-144)."""
 from __future__ import annotations
 
 from datetime import date
@@ -8,24 +12,46 @@ from datetime import date
 from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse
 
+from ..config_studio import fanout
 from ..security import can, require
 from ..services import (
     Invalid,
     conditions,
     playbooks,
     survey_analytics,
+    survey_branding,
     survey_inapp,
+    survey_logic,
     survey_mail,
+    survey_questions,
     survey_responses,
     survey_sends,
     surveys,
 )
 from ..services.assignments import may_write, names
 from .customer_routes import _grant
-from .deps import current_user, flash, form_data, render, tdb
+from .deps import current_user, flash, form_data, render, tdb, tenant
 
 router = APIRouter()
-VIEWS = ("surveys", "sends", "inapp", "outbox", "requests", "settings")
+VIEWS = ("surveys", "library", "branding", "sends", "inapp", "outbox", "requests", "settings")
+
+
+def _home(request: Request) -> None:
+    ctx = tenant(request)
+    if not ctx.is_home:
+        raise Invalid(f"Surveys are changed in the tenant's home region ({ctx.home_region}). This region uses the "
+                      "versions published there.")
+
+
+def _deliver(request: Request) -> None:
+    """Send a survey change on to the tenant's other regions now; the worker retries any that fail."""
+    fanout.deliver_surveys(request.app.state.platform, tenant(request).tenant_id)
+
+
+def _other_regions(request: Request) -> bool:
+    """Whether the tenant has regions besides this one (only then can a change still be on its way)."""
+    t = request.app.state.platform.control.tenant(tenant(request).tenant_id) or {}
+    return len(t.get("regions") or {}) > 1
 
 
 def _survey(db, survey_id: str) -> dict:
@@ -69,12 +95,21 @@ async def surveys_home(request: Request, view: str = "surveys", status: str = ""
     ctx: dict = {"view": view, "views": VIEWS, "types": surveys.TYPES, "can_edit": can(user, "survey_template", "write"),
                  "can_send": can(user, "survey_distribution", "write"), "status": status,
                  "pending_requests": db.survey_requests.count_documents({"status": "awaiting_phase_9"})}
+    ctx["home"] = tenant(request).is_home
     if view == "surveys":
         rows = surveys.listing(db, status)
         counts = {}
         for row in db.survey_responses.aggregate([{"$group": {"_id": "$survey_id", "n": {"$sum": 1}}}]):
             counts[row["_id"]] = row["n"]
-        ctx.update(rows=rows, response_counts=counts)
+        ctx.update(rows=rows, response_counts=counts, templates=surveys.templates(db))
+    elif view == "library":
+        if ctx["home"] and ctx["can_edit"]:
+            survey_questions.ensure_starters(db)
+        ctx.update(questions=survey_questions.listing(db, include_archived=True), kinds=surveys.KINDS,
+                   metrics=surveys.METRIC_CHOICES, max_options=surveys.MAX_OPTIONS)
+    elif view == "branding":
+        ctx.update(branding=survey_branding.for_page(db), themes=survey_branding.THEMES,
+                   identity=survey_branding.identity(survey_branding.active(db)[0]), sender=survey_mail.sender())
     elif view == "sends":
         grant = _grant(request, user)
         ctx.update(sends=survey_sends.visible_sends(db, grant), names=names(db))
@@ -130,7 +165,11 @@ async def survey_new(request: Request):
     user = current_user(request)
     db = tdb(request)
     require(db, user, "survey_template", "write")
-    sid = surveys.create(db, user, form)
+    _home(request)
+    if form.get("template"):
+        sid = surveys.create_from_template(db, user, form)
+    else:
+        sid = surveys.create(db, user, form)
     flash(request, "Survey created as a draft. Add questions, then publish.", "success")
     return RedirectResponse(f"/surveys/{sid}", status_code=303)
 
@@ -221,19 +260,31 @@ async def survey_detail(request: Request, survey_id: str, q: str = ""):
     db = tdb(request)
     require(db, user, "survey_template", record_id=survey_id)
     s = _survey(db, survey_id)
-    can_edit = can(user, "survey_template", "write") and s["status"] != "archived"
-    return render(request, "survey_builder.html", user, s=s, d=s["draft"], selected=q, can_edit=can_edit,
-                  can_manage=can(user, "survey_template", "write"), versions=surveys.versions(db, survey_id),
-                  problems=surveys.problems(s), types=surveys.TYPES, kinds=surveys.KINDS, anonymity=surveys.ANONYMITY,
-                  metrics=surveys.METRIC_CHOICES, placeholders=surveys.PLACEHOLDERS, names=names(db),
+    home = tenant(request).is_home
+    can_edit = can(user, "survey_template", "write") and s["status"] != "archived" and home and bool(s.get("draft"))
+    d = s.get("draft") or {}
+    labels = {x["key"]: f"question {i + 1}" for i, x in enumerate(d.get("questions") or [])}
+    return render(request, "survey_builder.html", user, s=s, d=d, selected=q, can_edit=can_edit,
+                  can_manage=can(user, "survey_template", "write") and home, versions=surveys.versions(db, survey_id),
+                  problems=surveys.problems(s) if s.get("draft") else [], types=surveys.TYPES, kinds=surveys.KINDS,
+                  anonymity=surveys.ANONYMITY, metrics=surveys.METRIC_CHOICES, placeholders=surveys.PLACEHOLDERS,
+                  names=names(db), home=home, home_region=tenant(request).home_region,
                   can_send=can(user, "survey_distribution", "write") and s["status"] == "published",
-                  n_responses=db.survey_responses.count_documents({"survey_id": survey_id}))
+                  n_responses=db.survey_responses.count_documents({"survey_id": survey_id}),
+                  ops=survey_logic.OPS, max_branches=survey_logic.MAX_BRANCHES, labels=labels,
+                  describe_rule=survey_logic.describe, retired=surveys.retired(s),
+                  library=survey_questions.listing(db) if can_edit else [],
+                  segment_fields=playbooks.SEGMENT_FIELDS, filter_values=survey_logic.filter_values(db),
+                  describe_eligibility=survey_logic.describe_eligibility, schedule_days=survey_logic.SCHEDULE_DAYS,
+                  audiences=survey_sends.audience_options(db),
+                  pending=len(fanout.survey_pending(db, survey_id)) if home and _other_regions(request) else 0)
 
 
 def _for_write(request: Request, survey_id: str):
     user = current_user(request)
     db = tdb(request)
     require(db, user, "survey_template", "write", record_id=survey_id)
+    _home(request)
     return user, db, _survey(db, survey_id)
 
 
@@ -246,7 +297,37 @@ async def survey_details(request: Request, survey_id: str):
     form = await form_data(request)
     user, db, s = _for_write(request, survey_id)
     surveys.update_details(db, user, survey_id, form)
+    _deliver(request)
     flash(request, "Details saved.", "success")
+    return _back(survey_id)
+
+
+@router.post("/surveys/{survey_id}/distribution")
+async def survey_distribution(request: Request, survey_id: str):
+    form = await form_data(request)
+    user, db, s = _for_write(request, survey_id)
+    surveys.update_distribution(db, user, survey_id, form, [r for r, _ in survey_sends.audience_options(db)])
+    flash(request, "Eligibility and schedule saved to the draft.", "success")
+    return _back(survey_id)
+
+
+@router.post("/surveys/{survey_id}/library-question")
+async def question_from_library(request: Request, survey_id: str):
+    form = await form_data(request)
+    user, db, s = _for_write(request, survey_id)
+    key = survey_questions.add_to_survey(db, user, survey_id, form.get("question_id") or "", form.get("version"))
+    flash(request, "Question added from the library.", "success")
+    return _back(survey_id, key)
+
+
+@router.post("/surveys/{survey_id}/versions/{number}/retire")
+async def version_retire(request: Request, survey_id: str, number: int):
+    await form_data(request)
+    user, db, s = _for_write(request, survey_id)
+    closed = surveys.retire_version(db, user, survey_id, number)
+    _deliver(request)
+    flash(request, f"Version {number} retired. {closed} open invitation{'s' if closed != 1 else ''} closed here; "
+                   "other regions close theirs when the change reaches them.", "success")
     return _back(survey_id)
 
 
@@ -299,6 +380,7 @@ async def survey_publish(request: Request, survey_id: str):
     form = await form_data(request)
     user, db, s = _for_write(request, survey_id)
     n = surveys.publish(db, user, survey_id, form.get("version"))
+    _deliver(request)
     flash(request, f"Version {n} published. New invitations use it; earlier ones keep their version.", "success")
     return _back(survey_id)
 
@@ -318,12 +400,15 @@ async def survey_archive(request: Request, survey_id: str):
     user, db, s = _for_write(request, survey_id)
     archive = form.get("archive") == "1"
     surveys.set_archived(db, user, survey_id, archive)
+    _deliver(request)
     flash(request, "Survey archived: it can no longer be sent." if archive else "Survey restored.", "success")
     return _back(survey_id)
 
 
 @router.get("/surveys/{survey_id}/preview")
-async def survey_preview(request: Request, survey_id: str, version: int = 0):
+async def survey_preview(request: Request, survey_id: str, version: int = 0, device: str = "desktop"):
+    """What respondents see, on a desktop or a phone width, with the tenant's branding and live branching.
+    Nothing entered is recorded: the form cannot be sent."""
     user = current_user(request)
     db = tdb(request)
     require(db, user, "survey_template", record_id=survey_id)
@@ -333,9 +418,50 @@ async def survey_preview(request: Request, survey_id: str, version: int = 0):
         if v is None:
             raise LookupError(version)
     else:
+        if not s.get("draft"):
+            raise LookupError(survey_id)
         v = {**s["draft"], "name": s["name"], "survey_id": s["_id"], "version": None}
     from .survey_public import page
-    return page(request, "form", v, preview=True, back=f"/surveys/{survey_id}")
+    return page(request, "form", v, preview=True, back=f"/surveys/{survey_id}",
+                device="mobile" if device == "mobile" else "desktop", brand=survey_branding.for_page(db))
+
+
+# ---- question library -----------------------------------------------------------------------------------
+
+def _library_write(request: Request):
+    user = current_user(request)
+    db = tdb(request)
+    require(db, user, "survey_template", "write")
+    _home(request)
+    return user, db
+
+
+@router.post("/surveys/library")
+async def library_create(request: Request):
+    form = await form_data(request)
+    user, db = _library_write(request)
+    survey_questions.create(db, user, form)
+    flash(request, "Question added to the library.", "success")
+    return RedirectResponse("/surveys?view=library", status_code=303)
+
+
+@router.post("/surveys/library/{question_id}")
+async def library_update(request: Request, question_id: str):
+    form = await form_data(request)
+    user, db = _library_write(request)
+    survey_questions.update(db, user, question_id, form)
+    flash(request, "Library question saved. Surveys that already use it keep their copy.", "success")
+    return RedirectResponse(f"/surveys?view=library#lq-{question_id}", status_code=303)
+
+
+@router.post("/surveys/library/{question_id}/archive")
+async def library_archive(request: Request, question_id: str):
+    form = await form_data(request)
+    user, db = _library_write(request)
+    archive = form.get("archive") == "1"
+    survey_questions.set_archived(db, user, question_id, archive)
+    flash(request, "Question archived." if archive else "Question restored.", "success")
+    return RedirectResponse("/surveys?view=library", status_code=303)
 
 
 # ---- sending --------------------------------------------------------------------------------------------
@@ -368,7 +494,9 @@ async def send_form(request: Request, survey_id: str, account: str = ""):
     return render(request, "survey_send.html", user, s=s, v=v, accounts=accounts, account=account, contacts=contacts,
                   audiences=survey_sends.audience_options(db), link_audiences=survey_sends.AUDIENCES,
                   can_open=can(user, "survey_template", "write") and v["anonymity"] == "anonymous",
-                  survey_settings=survey_sends.settings(db), sender=survey_mail.sender(), anonymity=surveys.ANONYMITY)
+                  survey_settings=survey_sends.settings(db), sender=survey_mail.sender(), anonymity=surveys.ANONYMITY,
+                  request_key=survey_sends.new_request_key(),
+                  eligibility=survey_logic.describe_eligibility(v.get("eligibility")))
 
 
 @router.post("/surveys/{survey_id}/send/email")
@@ -379,7 +507,11 @@ async def send_email(request: Request, survey_id: str):
     require(db, user, "survey_distribution", "write", record_id=survey_id)
     ids = form.get("account_ids") or []
     ids = [ids] if isinstance(ids, str) else ids
-    out = survey_sends.send_email(db, user, _grant(request, user), survey_id, ids, form.get("audience") or "primary")
+    out = survey_sends.send_email(db, user, _grant(request, user), survey_id, ids, form.get("audience") or "primary",
+                                  request_key=str(form.get("request_key") or ""))
+    if out.get("repeated"):
+        flash(request, "This form was already sent; nothing was sent again.", "warning")
+        return RedirectResponse(f"/surveys/sends/{out['_id']}", status_code=303)
     msg = f"{out['invited']} invitation{'s' if out['invited'] != 1 else ''} queued"
     if out["skipped"]:
         msg += f"; {len(out['skipped'])} skipped (see below)"
@@ -398,7 +530,7 @@ async def send_link(request: Request, survey_id: str):
         form.get("contact_id") or "", form.get("expires_in_days") or 14, form.get("max_responses"))
     # shown once, on this response only: the CSP stores only the token's hash
     return render(request, "survey_link.html", user, s=_survey(db, survey_id), dist=dist,
-                  link=survey_sends.link_for(token), audiences=survey_sends.AUDIENCES,
+                  link=survey_sends.link_for(token, db=db), audiences=survey_sends.AUDIENCES,
                   account_name=_account_names(db, [dist.get("account_id")]).get(dist.get("account_id")),
                   contact=survey_sends.contact_name(db, dist.get("contact_id")) if dist.get("contact_id") else None)
 
@@ -454,6 +586,8 @@ async def placement_active(request: Request, placement_id: str):
 def surveys_tab(db, user, grant, account: dict) -> dict:
     aid = account["id"]
     dists = survey_sends.for_account(db, aid)
+    for d in dists:
+        d["shown_status"] = survey_sends.masked_status(d)
     resps = survey_responses.for_account(db, aid)
     sees = survey_responses.sees_identity(user) and grant.sees(aid, "contact")
     contact_ids = [d.get("contact_id") for d in dists] + [r.get("contact_id") for r in resps]

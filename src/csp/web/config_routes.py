@@ -108,6 +108,9 @@ def _type_context(t, db) -> dict:
         return {"roles": ROLES, "shared_dashboards": dashboards.shared_dashboards(db),
                 "teams": [(x["_id"], x["name"]) for x in db.cs_teams.find({}, {"name": 1}).sort("name", 1).limit(200)],
                 "value_labels": {}}
+    if t.key == "survey_branding":
+        from ..services import survey_branding
+        return {"themes": survey_branding.THEMES, "value_labels": survey_branding.THEMES}
     if t.key == "revenue_settings":
         from ..services import expansion, revenue
         return {"segment_fields": revenue.SEGMENT_FIELDS, "components": expansion.COMPONENTS,

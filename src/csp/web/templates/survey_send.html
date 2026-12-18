@@ -13,9 +13,11 @@
   {% if not sender.external %}<p class="small muted">No email provider is approved: invitations go to the CSP's email outbox and nothing leaves the CSP.</p>{% endif %}
   {% if accounts %}
   <form method="post" action="/surveys/{{ s._id }}/send/email" class="stack">{{ csrf_input() }}
+    <input type="hidden" name="request_key" value="{{ request_key }}">
     <div class="field"><label for="se-acc">Accounts (hold Ctrl or ⌘ to choose several; up to 200)</label>
       <select id="se-acc" name="account_ids" multiple size="10" required>{% for a in accounts %}<option value="{{ a.id }}"{{ ' selected' if a.id == account }}>{{ a.name }}</option>{% endfor %}</select></div>
     <div class="field"><label for="se-aud">Send to</label><select id="se-aud" name="audience">{% for k, l in audiences %}<option value="{{ k }}">{{ l }}</option>{% endfor %}</select></div>
+    <p class="small muted">Eligible: {{ eligibility }}. Accounts outside it are skipped on every channel.</p>
     <p class="small muted">Skipped automatically: contacts with no email address, contacts who already have an open invitation to this survey, and anyone invited to a survey in the last {{ survey_settings.quiet_days }} days.</p>
     <button class="btn" type="submit">Queue invitations</button>
   </form>

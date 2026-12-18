@@ -25,7 +25,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from ..db import as_utc, utcnow
-from ..services import Invalid, survey_inapp, survey_responses, survey_sends, surveys
+from ..services import Invalid, survey_branding, survey_inapp, survey_responses, survey_sends, surveys
 from ..tenancy.provider import TenantUnavailable
 from .deps import TEMPLATES, current_user, render, tdb
 
@@ -42,12 +42,17 @@ CLOSED = {"expired": ("This survey has closed", "The link has expired. Thank you
 
 def page(request: Request, state: str, v: dict | None = None, *, token: str = "", embed: bool = False,
          preview: bool = False, frame: list[str] | None = None, error: str = "", answers: dict | None = None,
-         dist: dict | None = None, thanks: str = "", back: str = "", status_code: int = 200):
-    """Render the standalone respondent page without touching the session."""
+         dist: dict | None = None, thanks: str = "", back: str = "", status_code: int = 200,
+         brand: dict | None = None, device: str = "desktop"):
+    """Render the standalone respondent page without touching the session. `brand` is the tenant's survey branding
+    (`survey_branding.for_page`); `device` sets the preview width (V2 Phase 6)."""
     title, message = CLOSED.get(state, ("", ""))
+    brand = brand or {**survey_branding.DEFAULTS, "theme_class": "theme-default"}
+    rules = {q["key"]: q.get("branches") or [] for q in (v or {}).get("questions") or []}
     ctx = {"request": request, "state": state, "v": v, "token": token, "embed": embed, "preview": preview,
            "error": error, "answers": answers or {}, "title": title, "message": thanks or message, "dist": dist,
-           "back": back, "anonymity": surveys.ANONYMITY,
+           "back": back, "anonymity": surveys.ANONYMITY, "brand": brand, "device": device,
+           "rules_json": {k: json.dumps(r) for k, r in rules.items()},
            "expires": as_utc(dist["expires_at"]).strftime("%d %b %Y") if dist and dist.get("expires_at") else None}
     resp = TEMPLATES.TemplateResponse(request, "survey_public.html", ctx, status_code=status_code)
     ancestors = " ".join(frame) if frame else "'none'"
@@ -130,7 +135,8 @@ async def respond_form(request: Request, tenant_id: str, token: str, embed: int 
         return page(request, exc.state, embed=bool(embed), status_code=410)
     except LookupError:
         return page(request, "missing", status_code=404)
-    return page(request, "form", v, token=token, embed=bool(embed), frame=_frame(db, dist, bool(embed)), dist=dist)
+    return page(request, "form", v, token=token, embed=bool(embed), frame=_frame(db, dist, bool(embed)), dist=dist,
+                brand=survey_branding.for_page(db))
 
 
 @router.post("/t/{tenant_id}/s/{token}")
@@ -147,14 +153,17 @@ async def respond_submit(request: Request, tenant_id: str, token: str, embed: in
         except (survey_responses.Closed, LookupError):
             return page(request, "missing", status_code=404)
         return page(request, "form", v, token=token, embed=bool(embed), frame=_frame(db, dist, bool(embed)),
-                    error=exc.message, answers=_answers_back(form), dist=dist, status_code=422)
+                    error=exc.message, answers=_answers_back(form), dist=dist, status_code=422,
+                    brand=survey_branding.for_page(db))
     except survey_responses.Closed as exc:
         return page(request, exc.state, embed=bool(embed), status_code=410)
     except LookupError:
         return page(request, "missing", status_code=404)
     v = surveys.version_by_id(db, resp["version_id"]) or {}
     dist = db.survey_distributions.find_one({"_id": resp["distribution_id"]}) if resp.get("distribution_id") else None
-    return page(request, "thanks", v, embed=bool(embed), thanks=v.get("thanks") or "Thank you for your feedback.",
+    brand = survey_branding.for_page(db)
+    return page(request, "thanks", v, embed=bool(embed), brand=brand,
+                thanks=v.get("thanks") or brand.get("thanks") or "Thank you for your feedback.",
                 frame=_frame(db, dist, bool(embed)) if dist else None)
 
 

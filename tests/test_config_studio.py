@@ -235,7 +235,9 @@ def test_the_studio_pages_enforce_permissions(app_factory):
                     follow_redirects=False)
     assert r.status_code == 403
     assert "Configuration" in leader.get("/config").text
-    assert 'href="/config"' not in sign_in(app, CSM).get("/").text
+    # V2 Phase 6: CSMs read survey templates, so they may read the survey branding (read-only); support reads no
+    # configuration type at all
+    assert 'href="/config"' not in sign_in(app, "csu_sup1").get("/").text
 
 
 def test_the_studio_flow_through_the_pages(app_factory, db):

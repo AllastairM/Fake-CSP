@@ -183,6 +183,23 @@ Prompts are configuration, not a collection of their own: six single-instance ty
 | `intelligence_insights` | Adds `capability` and `prompt_version` |
 | `ai_requests` | Adds `capabilities`, `prompt_versions` [{`capability`, `number`, `template_hash`}] and `documents_flagged`; `status` may also be `timeout` or `invalid_output`; `purpose` may be `prompt_test` or `prompt_preview`. Still metadata only. Index `(capabilities, processed_at desc)` (step 6) |
 
+## Changed in V2 Phase 6 (Survey Studio)
+
+Rules: `src/csp/services/survey_logic.py`, `survey_questions.py`, `survey_branding.py`, `surveys.py` and CSP-D-144 to CSP-D-149. Schema step 7 adds the indexes. The tenant marker (`meta` `{_id: "tenant"}`) gains `home_region`, written at provisioning and, for older databases, by the schema runner (`migrations.mark_home_region`).
+
+| Collection | Change |
+|---|---|
+| `survey_questions` (new, home region) | The question library: `_id` (`sq_*`), `kind`, `metric`, `text`, `options`, `scale`, `tags`, `status` (`active`, `archived`), `version` (edit lock), `starter_key`, `used`, created and updated by and at. Indexes `(status, text)`, `starter_key` (sparse) |
+| `survey_publications` (new, home region) | Survey changes waiting to reach the other regions: `_id` (`spub_*`), `survey_id`, `seq`, `version_id` (none for a status-only change), `header` (the survey without its draft), `delivered` {region: time}, `failed` {region: {error, at}}, `done`, `attempts`, `created_at`, `finished_at`. Indexes `(done, created_at)`, `(survey_id, done)` |
+| `surveys` | `draft` adds `eligibility` {`filters` {segment field: [values]}} and `schedule` {`every_days`, `audience`}; questions add `branches` [{`op`, `value`, `goto`}], `library_id`, `library_version`. Adds `retired_versions` [numbers]. In a non-home region the copy has no editable draft and adds `replica` and `fanout_seq` |
+| `survey_versions` | New versions carry `eligibility`, `schedule` and each question's `branches`. Earlier versions are unchanged and read as every customer account, no schedule and no branching |
+| `survey_sends` | `source_key` may be `manual:<user>:<request key>` or `schedule:<survey>:<account>:<period>`; `source.kind` may be `schedule` |
+| `survey_distributions` | `status` `cancelled` may carry `cancelled_reason` ("version retired"). For the hidden levels `opened_at` keeps only the day and `responded_on` is no longer set |
+| `survey_messages` | Adds `from_name`, `reply_to` and `branding_version` |
+| `survey_responses` | Adds `branding_version`; `answers` keeps only answers on the respondent's route |
+
+`survey_branding` is a single-instance configuration type in `config_items`, `config_versions` and `config_activations`: `display_name`, `theme`, `footer`, `privacy_url`, `intro`, `thanks`, `sender_name`, `reply_to`.
+
 ## Identity
 
 - CSP user ids are `csu_*`. CRM user ids are `usr_*`. `crm_user_id` is set only by `csp.identity` at sign-in, from the verified email; it is never typed in.

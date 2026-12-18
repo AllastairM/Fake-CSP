@@ -10,6 +10,10 @@ the tests read those cases.
 
 Scope: a person sees responses on accounts their CRM grant shows, plus fully anonymous responses (which carry no
 account). Anonymous responses count in survey-wide figures only, never by account, segment or product.
+
+V2 Phase 6 (CSP-D-148): a group (account, segment or product) holding "hide the person" responses shows its figures
+only when it holds at least `MIN_GROUP` of them; below that it says "too few to show", so a breakdown cannot point
+at the one or two people who answered there.
 """
 from __future__ import annotations
 
@@ -25,6 +29,7 @@ from .playbooks import SEGMENT_FIELDS
 
 SENT = ("sent", "delivered", "opened", "responded", "dismissed", "expired")
 SNIPPET = 200
+MIN_GROUP = 3
 
 
 def metric_summary(metric: str, scores: list[int]) -> dict:
@@ -139,6 +144,11 @@ def _group(rows: list[dict], key_of) -> list[dict]:
             groups[k].append(r)
     out = []
     for k, rs in groups.items():
+        hidden = sum(1 for r in rs if r.get("anonymity") == "hide_person")
+        if 0 < hidden < MIN_GROUP:  # too few unattributed answers to show without pointing at someone
+            out.append({"key": k, "n": len(rs), "negative": None, "metrics": {}, "suppressed": True,
+                        "last": None})
+            continue
         m = _by_metric(rs)
         out.append({"key": k, "n": len(rs), "negative": sum(1 for r in rs if r.get("negative")),
                     "metrics": {mk: metric_summary(mk, m[mk]) for mk in ("nps", "csat", "ces") if m.get(mk)},
