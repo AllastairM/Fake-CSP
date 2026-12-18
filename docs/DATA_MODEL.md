@@ -171,6 +171,18 @@ Rules: `src/csp/services/metrics.py`, `src/csp/services/dashboards.py`, `docs/v2
 
 Dashboards are configuration, not a collection of their own: each is an instance of the multi-instance type `dashboard` in `config_versions` and `config_activations` (`config_id` `dashboard:<dsh_id>`, `type` `dashboard`). Their activations add `archived` (bool) and the kinds `archive` and `restore`; schema step 5 adds the index `(type, config_id, seq desc)` to list instances. The payload is `name`, `description`, `owner_id`, `visibility` (`personal`, `shared`), `audience` {`everyone`, `roles`, `teams`}, `filters` (account filters only) and `widgets` [{`id` (`w_*`), `metric`, `viz`, `size`, `title`, `group_by`, `options`}]. Dashboards have no draft in `config_items`. The role and CS team defaults are the single-instance type `dashboard_defaults` ({`roles`: {role: dashboard id}, `teams`: {team id: dashboard id}}). `user_preferences` gained `default_dashboard` (a dashboard id; kept in the region where it was set, like saved-view defaults). `jobs` gained `region_aggregates` (every 15 minutes).
 
+## Changed in V2 Phase 5 (Customer Intelligence prompts)
+
+Rules: `src/csp/services/prompts.py` and CSP-D-139 to CSP-D-143. Schema step 6 adds the index.
+
+Prompts are configuration, not a collection of their own: six single-instance types `prompt_account_summary`, `prompt_sentiment`, `prompt_topics`, `prompt_renewal_risk`, `prompt_expansion_signals` and `prompt_next_actions` in `config_items`, `config_versions` and `config_activations`, each starting from its default version on first use. The payload is `enabled`, `purpose`, `instructions`, `provider`, `model`, `sources` (catalog keys), `max_items`, `sections` (account summary) or `actions` (next actions), and `tests` [{`name`, `account_id`, `sample_notes`, `expect` {`status`, `min_items`, `max_items`, `includes`, `excludes`, `cites`, `not_cites`}}]. Test results in `config_items.draft.test` hold short texts only.
+
+| Collection | Change |
+|---|---|
+| `intelligence_runs` | Adds `prompts` [{`capability`, `config_id`, `version_id`, `number`, `template_hash`, `status` (`ok`, `off`, `ai_off`, `failed`, `timeout`, `invalid_output`), `reason`, `error`}] and `flagged` [{`ref`, `reason`}]. A run with some capabilities not produced is `ok` with a `reason` |
+| `intelligence_insights` | Adds `capability` and `prompt_version` |
+| `ai_requests` | Adds `capabilities`, `prompt_versions` [{`capability`, `number`, `template_hash`}] and `documents_flagged`; `status` may also be `timeout` or `invalid_output`; `purpose` may be `prompt_test` or `prompt_preview`. Still metadata only. Index `(capabilities, processed_at desc)` (step 6) |
+
 ## Identity
 
 - CSP user ids are `csu_*`. CRM user ids are `usr_*`. `crm_user_id` is set only by `csp.identity` at sign-in, from the verified email; it is never typed in.

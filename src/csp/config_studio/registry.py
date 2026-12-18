@@ -54,7 +54,7 @@ def register(t: ConfigType) -> ConfigType:
 
 
 def _load() -> None:
-    from ..services import dashboards, revenue  # noqa: F401  (register their types)
+    from ..services import dashboards, prompts, revenue  # noqa: F401  (register their types)
 
 
 def get(key: str) -> ConfigType:

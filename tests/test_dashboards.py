@@ -545,7 +545,7 @@ def test_dashboards_reach_every_region_and_change_only_at_home(platform, two_reg
 def test_schema_step_5_is_registered_and_dashboards_are_v2_only():
     from csp.migration import reconcile
     steps = {s.number: s.name for s in migrations.STEPS}
-    assert steps[5] == "dashboards" and max(steps) == 5
+    assert steps[5] == "dashboards" and max(steps) >= 5
     assert "region_aggregates" in reconcile.V2_ONLY
     assert registry.get_type("dashboard").multi and not registry.get_type("dashboard").studio
     with pytest.raises(LookupError):

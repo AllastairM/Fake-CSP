@@ -10,7 +10,11 @@ Every AI call goes through `process`:
 
 Providers are adapters behind `Provider`, so one can be replaced without redesigning the CSP (guide Phase 6).
 No external provider is connected: OI-06 (which provider, and regional processing) is still open. The
-built-in `LocalRulesProvider` runs inside the CSP process, so nothing leaves the CSP or its region."""
+built-in `LocalRulesProvider` runs inside the CSP process, so nothing leaves the CSP or its region.
+
+V2 Phase 5 (`services/prompts.py`) runs each Customer Intelligence capability through here with its published
+prompt: `prepare` also drops classes the provider is not approved for, and `process` checks the output against the
+capability's schema before the citation check, logging an invalid output or a timeout as such."""
 from __future__ import annotations
 
 import re
@@ -22,12 +26,20 @@ from typing import Protocol
 from pymongo.database import Database
 
 from ..db import new_id, utcnow
+from ..log import get_logger
 from . import sensitive
+
+logger = get_logger("ai")
 
 SENTIMENTS = ("positive", "neutral", "negative")
 INTERNAL, CS_INTERNAL, COMMERCIAL, CONTACT = "INTERNAL", "CS_INTERNAL", "COMMERCIAL", "CONTACT"
 CUSTOMER_SUBMITTED = "CUSTOMER_SUBMITTED"  # survey free text (SECURITY_AND_DATA_BOUNDARIES section 1)
+COMMERCIAL_BANDED = "COMMERCIAL_BANDED"  # how a COMMERCIAL fact is sent: its band, never its value
 REGIONS = ("us-east-1", "eu-west-1")
+# The classes an in-process provider may read, and the most an external provider may ever read: no CS notes, no
+# customer-submitted text, no contact identity (SECURITY_AND_DATA_BOUNDARIES section 8; PRD 5.5).
+IN_PROCESS_CLASSES = (INTERNAL, CS_INTERNAL, COMMERCIAL_BANDED, CUSTOMER_SUBMITTED)
+EXTERNAL_CLASSES = (INTERNAL, COMMERCIAL_BANDED)
 
 
 @dataclass(frozen=True)
@@ -78,6 +90,8 @@ class AIRequest:
     documents: list[dict]            # {"ref", "kind", "text", "at"}
     topics: dict[str, dict]          # key -> {"label", "keywords"}
     period_days: int
+    capabilities: tuple[str, ...] = ()   # V2 Phase 5: the capabilities this request serves (empty: all, V1)
+    prompts: dict[str, str] = field(default_factory=dict)  # capability -> composed prompt (never stored or logged)
 
 
 @dataclass
@@ -101,6 +115,18 @@ class AIUnavailable(Exception):
     """AI processing is off for this account (settings, provider or region). The reason is user-facing."""
 
 
+class InvalidOutput(ValueError):
+    """The provider's output does not match the capability's output schema. The message names the rule broken,
+    never the output's content."""
+
+
+def provider_classes(provider) -> tuple[str, ...]:
+    """The data classes `provider` is approved to read: its own declaration, never more than the platform allows."""
+    ceiling = EXTERNAL_CLASSES if getattr(provider, "external", True) else IN_PROCESS_CLASSES
+    declared = getattr(provider, "classes", None)
+    return tuple(c for c in (declared if declared is not None else ceiling) if c in ceiling)
+
+
 # ---- policy -----------------------------------------------------------------------------------------
 
 def fact_ref(key: str) -> str:
@@ -109,7 +135,10 @@ def fact_ref(key: str) -> str:
 
 
 def prepare(account_id: str, region: str, facts: list[Fact], documents: list[Document], settings: dict,
-            purpose: str = "account_intelligence") -> Prepared:
+            purpose: str = "account_intelligence", provider_classes: tuple[str, ...] | None = None) -> Prepared:
+    """The request: only classes the settings allow (and, when given, the provider is approved for), commercial
+    facts banded, free text screened. Records what was sent and what was left out."""
+    approved = set(provider_classes) if provider_classes is not None else None
     allowed = {INTERNAL}
     if settings.get("send_cs_internal", True):
         allowed.add(CS_INTERNAL)
@@ -119,11 +148,13 @@ def prepare(account_id: str, region: str, facts: list[Fact], documents: list[Doc
     withheld = []
     for f in facts:
         if f.cls == COMMERCIAL:
-            if not send_commercial or f.band is None:
+            if not send_commercial or f.band is None or (approved is not None and COMMERCIAL_BANDED not in approved):
                 withheld.append(f.key)
                 continue
             out_facts[f.key] = {"value": f.band, "ref": fact_ref(f.key)}
-            sent.add("COMMERCIAL_BANDED")
+            sent.add(COMMERCIAL_BANDED)
+        elif approved is not None and f.cls not in approved:
+            withheld.append(f.key)
         elif f.cls in allowed:
             out_facts[f.key] = {"value": f.value, "ref": fact_ref(f.key)}
             sent.add(f.cls)
@@ -142,6 +173,9 @@ def prepare(account_id: str, region: str, facts: list[Fact], documents: list[Doc
             continue
         if d.cls not in allowed and not (d.kind == "survey" and d.cls == CUSTOMER_SUBMITTED):
             excluded.append({"ref": d.ref.key, "reason": "Class not approved for AI processing"})
+            continue
+        if approved is not None and d.cls not in approved:
+            excluded.append({"ref": d.ref.key, "reason": "Class not approved for this AI provider"})
             continue
         found = sensitive.scan(d.text)
         if found:
@@ -203,21 +237,38 @@ def overall_sentiment(labels: list[str]) -> str | None:
     return "positive" if pos > neg else "negative" if neg > pos else "neutral"
 
 
+def _status_of(exc: Exception) -> str:
+    if isinstance(exc, InvalidOutput):
+        return "invalid_output"
+    if isinstance(exc, TimeoutError):
+        return "timeout"
+    return "failed"
+
+
 def process(db: Database, provider: Provider, prepared: Prepared, now: datetime | None = None,
-            run_id: str | None = None) -> dict:
-    """Run the provider and log the request's metadata. Raises on provider failure (logged)."""
+            run_id: str | None = None, check=None, meta: dict | None = None) -> dict:
+    """Run the provider and log the request's metadata. Raises on provider failure, timeout or (with `check`, the
+    capability's output schema) invalid output, each logged with its status and error type only. `meta` adds
+    metadata to the log (capabilities, prompt versions), never text."""
     started = time.perf_counter()
     log = {"_id": new_id("air"), "run_id": run_id, "account_id": prepared.request.account_id,
            "purpose": prepared.request.purpose,
            "provider": provider.name, "model_version": provider.version, "region": prepared.request.region,
            "external": provider.external, "field_classes_sent": prepared.classes_sent,
            "documents_sent": len(prepared.request.documents), "facts_sent": len(prepared.request.facts),
-           "documents_excluded": len(prepared.excluded), "processed_at": now or utcnow()}
+           "documents_excluded": len(prepared.excluded), "processed_at": now or utcnow(), **(meta or {})}
     try:
-        out = validate(provider.analyze(prepared.request), prepared.request)
+        raw = provider.analyze(prepared.request)
+        if check is not None:
+            check(raw)
+        out = validate(raw, prepared.request)
     except Exception as exc:
-        db.ai_requests.insert_one({**log, "status": "failed", "error": type(exc).__name__,
+        status = _status_of(exc)
+        db.ai_requests.insert_one({**log, "status": status, "error": type(exc).__name__,
                                    "latency_ms": int((time.perf_counter() - started) * 1000)})
+        logger.warning("AI request not completed", extra={
+            "event": "ai_request_" + status, "code": status, "error": type(exc).__name__, "run_id": run_id,
+            "region": prepared.request.region, "object": prepared.request.purpose})
         raise
     db.ai_requests.insert_one({**log, "status": "ok", "latency_ms": int((time.perf_counter() - started) * 1000)})
     return out
@@ -263,11 +314,14 @@ def _snip(s: str, n: int = 220) -> str:
 
 class LocalRulesProvider:
     """Deterministic lexicon and rule based analysis, run inside the CSP. It is labelled AI interpretation
-    like any provider's output: it reads and interprets, it does not verify."""
+    like any provider's output: it reads and interprets, it does not verify. It reads structured settings only:
+    a prompt's free-text instructions are composed for it (V2 Phase 5) but never interpreted."""
     name = "csp-local-rules"
     version = "1.0.0"
     regions = REGIONS
     external = False
+    classes = IN_PROCESS_CLASSES
+    combined = True  # one analysis serves every capability, so capabilities with the same sources share a request
 
     def analyze(self, req: AIRequest) -> dict:
         docs = [self._document(d) for d in req.documents]

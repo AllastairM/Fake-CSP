@@ -1,0 +1,51 @@
+{# An Intelligence prompt for the Configuration Studio draft form (V2 Phase 5, CSP-D-139). `p` is the payload. #}
+{% macro err(fe, path) %}{% if fe.get(path) %}<span class="small field-error" id="err-{{ path | replace('.', '-') }}"><span aria-hidden="true">✗</span> {{ fe[path] }}</span>{% endif %}{% endmacro %}
+{% macro inv(fe, path) %}{% if fe.get(path) %} aria-invalid="true" aria-describedby="err-{{ path | replace('.', '-') }}"{% endif %}{% endmacro %}
+{% macro fields(p, fe, cap, sources, never, sections, actions, variables, providers) %}
+<p class="small muted">The platform's rules always come first and cannot be changed here. Your instructions are sent after them in their own block, and record content is always sent as data, never as instructions. Every request still follows the AI settings (regions, classes, sources) and each person's own access.</p>
+<p><label class="inline-check"><input type="checkbox" name="enabled" value="1"{% if p.enabled %} checked{% endif %}> {{ cap.title }} runs</label> {{ err(fe, 'enabled') }}</p>
+<p><label>Purpose <input type="text" name="purpose" maxlength="200" value="{{ p.purpose or '' }}" required{{ inv(fe, 'purpose') }}></label> {{ err(fe, 'purpose') }}</p>
+<p><label>Instructions (optional)
+  <textarea name="instructions" rows="6" maxlength="2000"{{ inv(fe, 'instructions') }}>{{ p.instructions or '' }}</textarea></label> {{ err(fe, 'instructions') }}</p>
+<p class="small muted">Variables: {% for k, label in variables.items() %}<code>{{ '{{' }}{{ k }}{{ '}}' }}</code> ({{ label | lower }}){{ ', ' if not loop.last }}{% endfor %}. Nothing else is filled in: no code, queries or expressions.</p>
+<p><label>Provider and model
+  <select name="provider_model"{{ inv(fe, 'provider') }}>
+    {% for (name, model), label in providers.items() %}<option value="{{ name }}|{{ model }}"{% if p.provider == name and (p.model or '') == model %} selected{% endif %}>{{ label }}</option>{% endfor %}
+  </select></label> {{ err(fe, 'provider') }}</p>
+<fieldset>
+  <legend><h3>Sources it may read</h3></legend>
+  {{ err(fe, 'sources') }}
+  {% for k, s in sources.items() %}<p><label class="inline-check"><input type="checkbox" name="sources" value="{{ k }}"{% if k in (p.sources or []) %} checked{% endif %}> {{ s.label }}</label></p>{% endfor %}
+  <p class="small muted">Never sent, whatever is chosen: {{ never | join('; ') }}.</p>
+</fieldset>
+<fieldset>
+  <legend><h3>Output</h3></legend>
+  <p><label>Most items{% if cap.key == 'account_summary' %} per section{% endif %} <input type="number" name="max_items" min="1" max="{{ cap.max_items[1] }}" value="{{ p.max_items }}"{{ inv(fe, 'max_items') }}></label> {{ err(fe, 'max_items') }}</p>
+  {% if cap.key == 'account_summary' %}{{ err(fe, 'sections') }}
+  {% for k, label in sections.items() %}<p><label class="inline-check"><input type="checkbox" name="sections" value="{{ k }}"{% if k in (p.sections or []) %} checked{% endif %}> {{ label }}</label></p>{% endfor %}{% endif %}
+  {% if cap.key == 'next_actions' %}{{ err(fe, 'actions') }}
+  {% for k, label in actions.items() %}<p><label class="inline-check"><input type="checkbox" name="actions" value="{{ k }}"{% if k in (p.actions or []) %} checked{% endif %}> {{ label }} <code>{{ k }}</code></label></p>{% endfor %}{% endif %}
+</fieldset>
+<fieldset>
+  <legend><h3>Test cases</h3></legend>
+  <p class="small muted">Testing runs each case with the draft and with the active version; a failing case stops the draft being published. Name an account you can see, give synthetic sample notes (separate notes with a line holding only <code>---</code>), or both. Expected keys are output keys: a summary section, a sentiment (positive, neutral, negative), a topic, a signal kind (renewal, expansion) or an action. Sources are catalog keys, such as <code>activity_notes</code> or <code>health</code>.</p>
+  {{ err(fe, 'tests') }}
+  {% set tests = p.tests or [] %}
+  {% for i in range(1, 6) %}{% set t = tests[i - 1] if tests | length >= i else {} %}{% set e = t.expect or {} %}
+  <details class="widget-edit"{% if t or fe.get('tests.' ~ i) %} open{% endif %}>
+    <summary>Test case {{ i }}{% if t.name %}: {{ t.name }}{% endif %}</summary>
+    {{ err(fe, 'tests.' ~ i) }}
+    <p><label>Name <input type="text" name="test{{ i }}_name" maxlength="80" value="{{ t.name or '' }}"></label>
+       <label>Account id <input type="text" name="test{{ i }}_account" maxlength="40" value="{{ t.account_id or '' }}"></label></p>
+    <p><label>Sample notes <textarea name="test{{ i }}_notes" rows="3">{{ (t.sample_notes or []) | join('\n---\n') }}</textarea></label></p>
+    <p><label>Expected status <select name="test{{ i }}_status">{% for s in ('ok', 'ai_off', 'off') %}<option value="{{ s }}"{% if (e.status or 'ok') == s %} selected{% endif %}>{{ s }}</option>{% endfor %}</select></label>
+       <label>At least <input type="number" name="test{{ i }}_min_items" min="0" max="200" value="{{ e.min_items if e.min_items is not none else '' }}"></label>
+       <label>At most <input type="number" name="test{{ i }}_max_items" min="0" max="200" value="{{ e.max_items if e.max_items is not none else '' }}"></label> items</p>
+    <p><label>Includes <input type="text" name="test{{ i }}_includes" value="{{ (e.includes or []) | join(', ') }}"></label>
+       <label>Excludes <input type="text" name="test{{ i }}_excludes" value="{{ (e.excludes or []) | join(', ') }}"></label></p>
+    <p><label>Cites <input type="text" name="test{{ i }}_cites" value="{{ (e.cites or []) | join(', ') }}"></label>
+       <label>Does not cite <input type="text" name="test{{ i }}_not_cites" value="{{ (e.not_cites or []) | join(', ') }}"></label></p>
+  </details>
+  {% endfor %}
+</fieldset>
+{% endmacro %}

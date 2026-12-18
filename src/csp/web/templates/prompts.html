@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Intelligence prompts{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Intelligence prompts</h1>
+    <p class="muted">One prompt for each Customer Intelligence capability. Each is a configuration: drafted, validated, tested and published in the Configuration Studio, with its version history and rollback. Every request also follows the AI settings and each person's own access.</p></div>
+  <div class="inline"><a class="btn secondary" href="/intelligence">Back to Customer Intelligence</a> <a class="btn secondary" href="/intelligence/settings">AI settings</a></div>
+</div>
+
+<div class="card">
+  <h2>Capabilities</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Capability</th><th scope="col">Runs</th><th scope="col">Active version</th><th scope="col">Sources</th><th scope="col">Requests (30 days)</th><th scope="col">Not completed</th><th scope="col"></th></tr></thead>
+    <tbody>{% for r in rows %}{% set p = r.payload %}{% set s = r.stats %}<tr>
+      <td><strong>{{ r.cap.title }}</strong><br><span class="small muted">{{ p.purpose }}</span></td>
+      <td>{% if p.enabled %}<span class="badge good"><span aria-hidden="true">✓</span> On</span>{% else %}<span class="badge"><span aria-hidden="true">–</span> Off</span>{% endif %}</td>
+      <td>{{ r.version.number or '—' }}{% if r.version.source == 'default' %} <span class="small muted">default</span>{% endif %}{% if r.draft %}<br><span class="badge warn"><span aria-hidden="true">✎</span> Draft</span>{% endif %}</td>
+      <td class="small">{{ p.sources | length }} of {{ sources | length }}</td>
+      <td>{{ s.total }}</td>
+      <td class="small">{% if s.failed or s.timeout or s.invalid_output %}<span class="badge bad"><span aria-hidden="true">✗</span> {{ s.failed }} failed · {{ s.timeout }} timed out · {{ s.invalid_output }} invalid output</span>{% else %}<span class="badge good"><span aria-hidden="true">✓</span> None</span>{% endif %}</td>
+      <td class="inline"><a class="btn secondary small" href="/config/{{ r.cap.config_key }}">{{ 'Edit' if can_edit else 'Open' }}</a> <a class="btn secondary small" href="/intelligence/prompts/{{ r.cap.key }}/preview">Preview</a></td>
+    </tr>{% endfor %}</tbody>
+  </table></div>
+  <p class="small muted">Requests are counted from the AI request log (metadata only, kept 30 days). A request can serve several capabilities.</p>
+</div>
+
+<div class="card">
+  <h2>Platform rules</h2>
+  <p class="small muted">Sent first in every request, before the tenant's instructions and the data. They are part of the platform and cannot be edited or removed here.</p>
+  <pre class="prompt-block">{{ rules }}</pre>
+</div>
+
+<div class="card">
+  <h2>Providers and sources</h2>
+  <dl class="kv">
+    <dt>Running here</dt><dd>{% if provider %}{{ provider.name }} {{ provider.version }} · {{ 'external' if provider.external else 'inside the CSP; nothing leaves it' }}{% else %}None (<span class="mono">AI_PROVIDER=off</span>){% endif %}</dd>
+    <dt>Approved options</dt><dd>{% for k, label in providers.items() %}{{ label }}{{ '; ' if not loop.last }}{% endfor %}. External providers need approval first (open item OI-06).</dd>
+    <dt>Approved sources</dt><dd>{% for k, s in sources.items() %}{{ s.label }}{{ '; ' if not loop.last }}{% endfor %}.</dd>
+    <dt>Never sent</dt><dd>{{ never | join('; ') }}.</dd>
+  </dl>
+</div>
+{% endblock %}

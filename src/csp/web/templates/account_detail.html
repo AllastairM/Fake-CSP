@@ -674,6 +674,7 @@
       <dt>Data classes used</dt><dd>{{ run.classes_sent | join(', ') or 'None' }}{% if 'COMMERCIAL_BANDED' in run.classes_sent %} <span class="small muted">(commercial values as bands only, never amounts)</span>{% endif %}</dd>
       <dt>Never used</dt><dd class="small">Restricted data (patient information, support ticket content, call recordings), contact names and email addresses.</dd>
       {% if run.withheld_facts %}<dt>Facts withheld</dt><dd class="small">{{ run.withheld_facts | join(', ') }}</dd>{% endif %}
+      {% if run.prompts %}<dt>Prompts</dt><dd class="small">{% for p in run.prompts %}{{ p.capability | replace('_', ' ') | capitalize }} {% if p.number %}version {{ p.number }}{% endif %} {% if p.status == 'ok' %}<span class="badge good"><span aria-hidden="true">✓</span> produced</span>{% elif p.status in ('off', 'ai_off') %}<span class="badge"><span aria-hidden="true">–</span> {{ 'switched off' if p.status == 'off' else 'not available' }}</span>{% else %}<span class="badge bad"><span aria-hidden="true">✗</span> {{ {'invalid_output': 'invalid output', 'timeout': 'timed out'}.get(p.status, 'failed') }}</span>{% endif %}{{ '; ' if not loop.last }}{% endfor %}</dd>{% endif %}
       <dt>Not available yet</dt><dd class="small">{% for name, ph in iv.future_sources %}{{ name }} (guide Phase {{ ph }}){{ ', ' if not loop.last }}{% endfor %}</dd>
     </dl>
     <h3>CS notes in the period</h3>
@@ -681,9 +682,10 @@
     <ul class="plain small">{% for k, d in iv.documents.items() %}<li id="doc-{{ d.ref.id }}">
       {{ iv.cite[k].label }}: {{ d.title }}
       {% if k in iv.excluded %}<span class="badge warn"><span aria-hidden="true">!</span> {{ iv.excluded[k] }}</span>{% else %}<span class="badge">Used</span>{% endif %}
+      {% if k in iv.flagged %}<span class="badge warn"><span aria-hidden="true">!</span> {{ iv.flagged[k] }}</span>{% endif %}
       {% if d.link %}<a href="{{ d.link }}">Response</a>{% else %}<a href="/accounts/{{ account.id }}?tab=timeline">Timeline</a>{% endif %}</li>{% endfor %}</ul>
     {% else %}<p class="empty">No CS notes in the period.</p>{% endif %}
-    <p class="source">Notes that look like they contain patient, government-ID, contact or payment details are left out of AI processing entirely and listed here.</p>
+    <p class="source">Notes that look like they contain patient, government-ID, contact or payment details are left out of AI processing entirely and listed here. Text that looks like instructions to the AI is read as data only, never followed.</p>
   </div>
   {% endif %}
   {% endif %}
