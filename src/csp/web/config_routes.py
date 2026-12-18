@@ -112,6 +112,13 @@ def _type_context(t, db) -> dict:
         from ..services import expansion, revenue
         return {"segment_fields": revenue.SEGMENT_FIELDS, "components": expansion.COMPONENTS,
                 "value_labels": {**revenue.SEGMENT_FIELDS, **expansion.COMPONENTS}}
+    if t.key.startswith("prompt_"):
+        from ..services import prompts
+        cap = prompts.capability(t.key.removeprefix("prompt_"))
+        labels = {k: v["label"] for k, v in prompts.SOURCES.items()} | prompts.SUMMARY_SECTIONS | prompts.ACTIONS
+        return {"cap": cap, "sources": prompts.SOURCES, "never_sources": prompts.NEVER_SOURCES,
+                "sections": prompts.SUMMARY_SECTIONS, "actions": prompts.ACTIONS, "variables": prompts.VARIABLES,
+                "providers": prompts.PROVIDER_OPTIONS, "value_labels": {**labels, "default": "Configured provider"}}
     return {"value_labels": {}}
 
 

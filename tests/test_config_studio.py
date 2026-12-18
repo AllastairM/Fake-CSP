@@ -253,10 +253,10 @@ def test_the_studio_flow_through_the_pages(app_factory, db):
     assert "Test preview" in page and "Revenue segments" in page and "Draft CSQLs that would qualify" in page
     post(c, "/config/revenue_settings/publish", {"note": "Review"})
     assert revenue.settings(db)["version"] == 2
-    v1 = db.config_versions.find_one({"number": 1})["_id"]
+    v1 = db.config_versions.find_one({"config_id": KEY, "number": 1})["_id"]
     post(c, f"/config/revenue_settings/versions/{v1}/rollback", {"reason": "Back out"})
     assert revenue.settings(db)["version"] == 1
-    exported = c.get(f"/config/revenue_settings/export?version={db.config_versions.find_one({'number': 2})['_id']}")
+    exported = c.get(f"/config/revenue_settings/export?version={db.config_versions.find_one({'config_id': KEY, 'number': 2})['_id']}")
     assert exported.status_code == 200 and "attachment" in exported.headers["content-disposition"]
     r = post(c, "/config/revenue_settings/import", files={"package": ("p.json", exported.content, "application/json")})
     assert r.status_code == 303 and lifecycle.draft(db, KEY)["source"] == "import"

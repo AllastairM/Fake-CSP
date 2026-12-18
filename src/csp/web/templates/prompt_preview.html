@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf_input with context %}
+{% block title %}Preview: {{ cap.title }} · Intelligence prompts{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Preview: {{ cap.title }}</h1>
+    <p class="muted">Runs the prompt through the real pipeline (policy, regions, data classes, the composed prompt, the output checks) on an account you can see and/or synthetic sample notes. Nothing is saved except the request's metadata, and only what your access allows is shown.</p></div>
+  <div class="inline"><a class="btn secondary" href="/intelligence/prompts">All prompts</a> <a class="btn secondary" href="/config/{{ cap.config_key }}">Configuration</a></div>
+</div>
+
+{% if error %}<p class="flash error" role="alert"><span aria-hidden="true">✗</span> {{ error }}</p>{% endif %}
+
+<form method="post" action="/intelligence/prompts/{{ cap.key }}/preview" class="card">{{ csrf_input() }}
+  <h2>Run</h2>
+  <p><label>Version <select name="version">
+    <option value="active"{% if form.version != 'draft' %} selected{% endif %}>Active version</option>
+    {% if has_draft %}<option value="draft"{% if form.version == 'draft' %} selected{% endif %}>Draft</option>{% endif %}
+  </select></label>
+  <label>Account <select name="account_id">
+    <option value="">No account (sample notes only)</option>
+    {% for aid, name in accounts %}<option value="{{ aid }}"{% if form.account_id == aid %} selected{% endif %}>{{ name }}</option>{% endfor %}
+  </select></label></p>
+  <p><label>Sample notes (optional, synthetic; separate notes with a line holding only <code>---</code>)
+    <textarea name="sample_notes" rows="4" maxlength="6000">{{ form.sample_notes or '' }}</textarea></label></p>
+  <p><button class="btn" type="submit">Run the preview</button></p>
+</form>
+
+{% if result %}{% set rec = result.record %}
+<div class="card">
+  <h2>Result: {% if rec.status == 'ok' %}<span class="badge good"><span aria-hidden="true">✓</span> Produced</span>{% elif rec.status in ('ai_off', 'off') %}<span class="badge"><span aria-hidden="true">–</span> Not run</span>{% else %}<span class="badge bad"><span aria-hidden="true">✗</span> {{ {'invalid_output': 'Invalid output', 'timeout': 'Timed out', 'failed': 'Failed'}.get(rec.status, rec.status) }}</span>{% endif %}</h2>
+  <p class="small muted">{{ 'Draft' if result.which == 'draft' else 'Active version ' ~ (result.number or '—') }}. {% if rec.reason %}{{ rec.reason }}{% endif %}</p>
+  {% set o = result.outcome %}
+  {% if o %}<dl class="kv">
+    <dt>Classes sent</dt><dd>{{ o.classes_sent | join(', ') or 'None' }}</dd>
+    <dt>Facts withheld</dt><dd>{{ o.withheld | length }}</dd>
+    <dt>Documents left out</dt><dd>{% for e in o.excluded %}{{ e.ref }}: {{ e.reason }}{{ '; ' if not loop.last }}{% else %}None{% endfor %}</dd>
+    <dt>Read as data only</dt><dd>{% for f in o.flagged %}<span class="badge warn"><span aria-hidden="true">!</span> {{ f.ref }}</span> {{ f.reason }}{{ '; ' if not loop.last }}{% else %}Nothing looked like instructions{% endfor %}</dd>
+    <dt>Prompt template</dt><dd class="mono">{{ rec.template_hash or '—' }}</dd>
+  </dl>{% endif %}
+</div>
+
+{% if result.out_items or result.hidden_items %}
+<div class="card">
+  <h2>Output <span class="small muted">AI interpretation</span></h2>
+  <div class="table-wrap"><table class="compact">
+    <thead><tr><th scope="col">Kind</th><th scope="col">Key</th><th scope="col">Text</th><th scope="col">Cites</th></tr></thead>
+    <tbody>{% for i in result.out_items %}<tr><td>{{ i.kind }}</td><td><code>{{ i.key }}</code></td><td>{{ i.text }}</td><td class="small">{{ i.refs | join(', ') }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% if result.hidden_items %}<p class="small muted">{{ result.hidden_items }} item{{ 's' if result.hidden_items != 1 }} hidden: they rest on data your access does not show.</p>{% endif %}
+</div>
+{% endif %}
+
+{% if result.composed %}{% set c = result.composed %}
+<div class="card">
+  <h2>The composed prompt</h2>
+  <p class="small muted">In the order it is sent. The source data block is listed below as references, not shown in full.</p>
+  {% for part in ('platform_rules', 'task', 'output_schema', 'tenant_instructions') %}
+  <h3><code>&lt;{{ part }}&gt;</code></h3><pre class="prompt-block">{{ c[part] }}</pre>
+  {% endfor %}
+  <h3><code>&lt;source_data&gt;</code></h3>
+  <div class="table-wrap"><table class="compact">
+    <thead><tr><th scope="col">Fact</th><th scope="col">Value</th><th scope="col">Source</th></tr></thead>
+    <tbody>{% for f in result.facts %}<tr><td>{{ f.label }}</td><td>{{ f.display }}</td><td class="small">{{ sources[f.source].label if f.source in sources else '—' }}</td></tr>{% else %}<tr><td colspan="3" class="muted">No facts.</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% if result.hidden_facts %}<p class="small muted">{{ result.hidden_facts }} fact{{ 's' if result.hidden_facts != 1 }} hidden from you.</p>{% endif %}
+  <div class="table-wrap"><table class="compact">
+    <thead><tr><th scope="col">Document</th><th scope="col">Source</th><th scope="col">Text</th></tr></thead>
+    <tbody>{% for d in result.docs %}<tr><td class="small">{{ d.ref }}</td><td class="small">{{ sources[d.source].label }}</td><td>{% if d.text %}{{ d.text }}{% else %}<span class="small muted">On the account's timeline or surveys</span>{% endif %}</td></tr>{% else %}<tr><td colspan="3" class="muted">No documents.</td></tr>{% endfor %}</tbody>
+  </table></div>
+  <p class="small muted">Only documents the prompt's sources and the AI settings allow, and that pass screening, are sent. The facts and documents above are everything the request could draw on before that.</p>
+</div>
+{% endif %}
+{% endif %}
+{% endblock %}

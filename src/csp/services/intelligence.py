@@ -9,7 +9,10 @@ Two kinds of content, never mixed:
 
 Insights never change CRM records or verified CSP data and never act on their own (PRD 8.4). People can mark
 insights helpful or not, correct a sentiment, dismiss a topic and close or reject a recommended action; the
-original output is kept and every change is audited."""
+original output is kept and every change is audited.
+
+V2 Phase 5: each capability runs with its published prompt (`services/prompts.py`). A run records, per capability,
+the prompt version and template hash it used and its status; each insight names its capability and prompt version."""
 from __future__ import annotations
 
 import copy
@@ -23,7 +26,7 @@ from ..db import as_utc, new_id, utcnow
 from ..integration import cache
 from ..integration.cache import CACHE
 from ..security import CurrentUser, Forbidden, can, require
-from . import Invalid, ai
+from . import Invalid, ai, prompts
 from .ai import COMMERCIAL, CS_INTERNAL, CUSTOMER_SUBMITTED, INTERNAL, Document, Fact, Ref
 from .assignments import may_write
 from .health_signals import collect
@@ -335,20 +338,21 @@ def generate(db: Database, account_id: str, trigger: str, by: str | None = None,
     meta_of = {ai.fact_ref(f.key): (f.cls, f.obj) for f in facts} | {d.ref.key: (d.cls, d.obj) for d in docs}
     insights: list[dict] = []
     try:
-        ai.check_available(st, provider, region)
-        prepared = ai.prepare(account_id, region, facts, docs, st)
-        out = ai.process(db, provider, prepared, now, run["_id"])
+        outcome = prompts.run(db, provider, account_id, region, facts, docs, st, prompts.active_configs(db), now,
+                              run["_id"])
     except ai.AIUnavailable as exc:
         run.update(status="ai_off", reason=str(exc), provider=getattr(provider, "name", None),
-                   model_version=getattr(provider, "version", None), classes_sent=[], excluded=[])
-    except Exception as exc:  # noqa: BLE001 - a provider failure must not break the page; it is recorded
+                   model_version=getattr(provider, "version", None), classes_sent=[], excluded=[], prompts=[])
+    except Exception as exc:  # noqa: BLE001 - a failure must not break the page; it is recorded
         run.update(status="failed", reason=f"The AI service failed ({type(exc).__name__}). Facts are still shown.",
-                   provider=provider.name, model_version=provider.version, classes_sent=[], excluded=[])
+                   provider=provider.name, model_version=provider.version, classes_sent=[], excluded=[], prompts=[])
     else:
-        run.update(status="ok", reason=None, provider=provider.name, model_version=provider.version,
-                   external=provider.external, classes_sent=prepared.classes_sent, excluded=prepared.excluded,
-                   withheld_facts=prepared.withheld_facts)
-        insights = _insights(run, out, meta_of)
+        run.update(status=outcome.status, reason=outcome.reason, provider=provider.name,
+                   model_version=provider.version, external=provider.external, classes_sent=outcome.classes_sent,
+                   excluded=outcome.excluded, withheld_facts=outcome.withheld, flagged=outcome.flagged,
+                   prompts=outcome.prompts)
+        if outcome.status == "ok":
+            insights = _insights(run, outcome.out, meta_of)
     db.intelligence_runs.insert_one(run)
     if insights:
         db.intelligence_insights.insert_many(insights)
@@ -370,6 +374,7 @@ def _classes(refs: list[str], meta_of: dict) -> tuple[list[str], list[str]]:
 
 
 def _insights(run: dict, out: dict, meta_of: dict) -> list[dict]:
+    versions = {p["capability"]: p.get("number") for p in run.get("prompts") or []}
     base = {"run_id": run["_id"], "account_id": run["account_id"], "label": "ai_interpretation",
             "provider": run["provider"], "model_version": run["model_version"], "processed_at": run["processed_at"],
             "processing_region": run["region"], "period_from": run["period_from"], "period_to": run["period_to"],
@@ -377,8 +382,9 @@ def _insights(run: dict, out: dict, meta_of: dict) -> list[dict]:
 
     def doc(kind, key, content, refs, **extra):
         cls, objs = _classes(refs, meta_of)
+        cap = prompts.KIND_CAPABILITY[f"signal:{extra['signal_kind']}" if kind == "signal" else kind]
         return {"_id": new_id("ins"), **base, "kind": kind, "key": key, "content": content, "refs": refs,
-                "classes": cls, "objects": objs, **extra}
+                "classes": cls, "objects": objs, "capability": cap, "prompt_version": versions.get(cap), **extra}
 
     items = []
     for sec in out["summary"]:
@@ -534,7 +540,8 @@ def view(db: Database, grant: Grant, user: CurrentUser, account: dict) -> dict:
     out = {"run": run, "current": cur, "facts": [], "hidden_facts": 0, "summary": [], "sentiment": [],
            "topics": [], "signals": [], "actions": [], "hidden_insights": 0, "overall": None,
            "can_feedback": can(user, "ai_feedback", "write") and may_write(db, user, "ai_feedback", account),
-           "future_sources": FUTURE_SOURCES, "settings": settings(db), "documents": {}, "excluded": {}, "cite": {}}
+           "future_sources": FUTURE_SOURCES, "settings": settings(db), "documents": {}, "excluded": {}, "flagged": {},
+           "cite": {}}
     if run is None:
         return out
     for f in run["facts"]:
@@ -562,6 +569,7 @@ def view(db: Database, grant: Grant, user: CurrentUser, account: dict) -> dict:
         out["cite"][k] = {"label": f"{d['kind'].capitalize()} {as_utc(d['at']).strftime('%d %b')}",
                           "anchor": f"doc-{d['ref']['id']}", "title": f"CSP {d['kind']}: {subject}"}
     out["excluded"] = {e["ref"]: e["reason"] for e in run.get("excluded") or []}
+    out["flagged"] = {e["ref"]: e["reason"] for e in run.get("flagged") or []}
     corr = _corrections(db, aid)
     states = _action_states(db, aid)
     labels = []

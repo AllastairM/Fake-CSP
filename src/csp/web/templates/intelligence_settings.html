@@ -14,6 +14,7 @@
     <dt>Configured</dt><dd>{% if provider %}{{ provider.name }} version {{ provider.version }} · {{ 'external' if provider.external else 'built into the CSP; nothing leaves it' }} · regions {{ provider.regions | join(', ') }}{% else %}None (<span class="mono">AI_PROVIDER=off</span>){% endif %}</dd>
     <dt>External services</dt><dd>Not approved (open item OI-06). An external provider can only be added by a deployment change after approval; it cannot be switched on here.</dd>
     <dt>Never sent</dt><dd>Restricted data (patient information, support ticket content, call and meeting recordings, quota), contact names and email addresses. Notes that look like they contain patient, government-ID, contact or payment details are left out entirely.</dd>
+    <dt>Prompts</dt><dd>Each capability's prompt (instructions, sources, output, test cases) is a configuration with its own versions: <a href="/intelligence/prompts">Intelligence prompts</a>. These settings apply to every prompt.</dd>
     <dt>Version</dt><dd>{{ settings.version }}{% if settings.updated_at %} · changed {{ fdt(settings.updated_at) }}{% endif %}</dd>
   </dl>
 </div>

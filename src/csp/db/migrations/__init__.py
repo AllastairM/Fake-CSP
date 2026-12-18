@@ -68,12 +68,20 @@ def _dashboards(db: Database) -> None:
     aggregates_schema(db)
 
 
+def _prompt_studio(db: Database) -> None:
+    """V2 Phase 5 (CSP-D-139, CSP-D-142): AI requests now name the capabilities they served, and the prompts page
+    counts them by capability and status. Index only; each prompt's first version is made on first use, like the
+    other configuration types."""
+    db.ai_requests.create_index([("capabilities", 1), ("processed_at", -1)])
+
+
 STEPS: list[Step] = [
     Step(1, "v1_baseline", _v1_baseline),
     Step(2, "schema_migrations_index", _migrations_index),
     Step(3, "config_lifecycle", _config_lifecycle),
     Step(4, "sync_checkpoint_region", _sync_checkpoint_region),
     Step(5, "dashboards", _dashboards),
+    Step(6, "prompt_studio", _prompt_studio),
 ]
 
 LATEST = STEPS[-1].number
