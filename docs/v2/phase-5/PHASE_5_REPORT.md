@@ -7,7 +7,7 @@ Date: 2026-12-18.
 |---|---|---|
 | Fake-CSP | `feature/v2-phase-5-prompt-studio` | `main` at 93b6153 (Phase 4 merged, PR #33) |
 
-Fake-CRM and the contract are unchanged.
+Pull request: AllastairM/Fake-CSP#34. Fake-CRM and the contract are unchanged.
 
 ## 1. Phase name and status
 
@@ -94,17 +94,20 @@ failure handling in tests.
 
 ## 8. Tests passed and failed
 
-**Full runs still in progress when this was committed.** The results of `pytest` and `CSP_TEST_VIA_MIGRATION=1 pytest`
-will replace this section in a follow-up commit on this branch. Until then the phase is not complete (guide §6).
+Run with `FAKE_CRM_SRC` and `CSP_TEST_MONGODB_URI=mongodb://localhost:27017` set, so no test skips.
 
-Run so far (plain mode):
-- `tests/test_prompts.py`: 36 passed.
-- `tests/test_config_studio.py`, `tests/test_dashboards.py`, `tests/test_config.py`: 128 passed.
-- `tests/test_ai.py`, `tests/test_intelligence.py` (V1): all passed.
-- `ruff check src tests scripts`: all checks passed. `pip_audit -r requirements.txt`: no known vulnerabilities.
+| Run | Tests | Passed | Failed | Errors | Skipped |
+|---|---|---|---|---|---|
+| `pytest` | 933 | 933 | 0 | 0 | 0 |
+| `CSP_TEST_VIA_MIGRATION=1 pytest` | 933 | 933 | 0 | 0 | 0 |
 
-Two existing tests changed (section 4): both had assumed this phase's additions did not exist (a version lookup without
-the configuration's id; step 5 as the last step).
+- `tests/test_prompts.py`: 36 tests, all passed in both modes (897 tests at the end of Phase 4, plus these 36).
+- `ruff check src tests scripts`: all checks passed.
+- `pip_audit -r requirements.txt`: no known vulnerabilities found.
+
+Two existing tests changed (section 4), both because they assumed this phase's additions did not exist: a version
+lookup in `test_config_studio.py` that did not name its configuration, and the Phase 4 step test that took step 5 as the
+last. No test was skipped or marked as an expected failure.
 
 ## 9. Security and data-residency implications
 
