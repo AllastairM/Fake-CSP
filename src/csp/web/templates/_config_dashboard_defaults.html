@@ -1,0 +1,24 @@
+{# Dashboard defaults for the Configuration Studio draft form (V2 Phase 4, CSP-D-136). `p` is the payload. #}
+{% macro err(fe, path) %}{% if fe.get(path) %}<span class="small field-error" id="err-{{ path | replace('.', '-') }}"><span aria-hidden="true">✗</span> {{ fe[path] }}</span>{% endif %}{% endmacro %}
+{% macro pick(name, current, shared, fe, path) %}
+<select name="{{ name }}"{% if fe.get(path) %} aria-invalid="true" aria-describedby="err-{{ path | replace('.', '-') }}"{% endif %}>
+  <option value="">No default</option>
+  {% for d in shared %}<option value="{{ d.id }}"{% if current == d.id %} selected{% endif %}>{{ d.name }}</option>{% endfor %}
+</select>
+{% endmacro %}
+{% macro fields(p, fe, roles, teams, shared) %}
+<p class="small muted">The dashboard someone sees first when they have not chosen their own. A CS team's default comes before the role's. Only shared dashboards whose audience includes that role or team can be chosen, and each person still sees only what their own access allows.</p>
+{% if not shared %}<p class="small"><span aria-hidden="true">!</span> There are no shared dashboards yet. Share one from the Dashboards page first.</p>{% endif %}
+<fieldset>
+  <legend><h3>By role</h3></legend>
+  {% for r, label in roles.items() %}
+  <p><label>{{ label }} {{ pick('role.' ~ r, (p.roles or {}).get(r), shared, fe, 'roles.' ~ r) }}</label> {{ err(fe, 'roles.' ~ r) }}</p>
+  {% endfor %}
+</fieldset>
+<fieldset>
+  <legend><h3>By CS team</h3></legend>
+  {% for tid, name in teams %}
+  <p><label>{{ name }} {{ pick('team.' ~ tid, (p.teams or {}).get(tid), shared, fe, 'teams.' ~ tid) }}</label> {{ err(fe, 'teams.' ~ tid) }}</p>
+  {% else %}<p class="small muted">No CS teams.</p>{% endfor %}
+</fieldset>
+{% endmacro %}

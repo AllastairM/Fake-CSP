@@ -112,6 +112,7 @@ R = read, W = create and change, A = only for assigned accounts, T = only for th
 | Survey distribution | — | W | W(T) | W(A) | W | — | — | — |
 | Survey responses and analytics | R | R | R | R | R | R | R | — |
 | Dashboards and saved views (own) | W | W | W | W | W | W | W | W |
+| Dashboard library: share dashboards, role and team defaults (V2 Phase 4, CSP-D-136) | R | W | R | — | W | — | — | — |
 | Integration health (view, retry errors) | — | R | — | — | W | — | — | — |
 | Configuration, users, audit log | admin | admin | admin | admin | admin | admin | admin | admin |
 

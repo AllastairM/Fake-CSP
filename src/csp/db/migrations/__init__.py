@@ -59,11 +59,21 @@ def _sync_checkpoint_region(db: Database) -> None:
     db.sync_checkpoints.update_many({"region": {"$exists": False}}, {"$set": {"region": None}})
 
 
+def _dashboards(db: Database) -> None:
+    """V2 Phase 4 (CSP-D-135, CSP-D-137): listing dashboards (instances of a multi-instance configuration type) and
+    the aggregate-only documents behind combined cross-region figures. Indexes only; no data is changed."""
+    from ...config_studio.lifecycle import ensure_instance_schema
+    from ...services.region_aggregates import ensure_schema as aggregates_schema
+    ensure_instance_schema(db)
+    aggregates_schema(db)
+
+
 STEPS: list[Step] = [
     Step(1, "v1_baseline", _v1_baseline),
     Step(2, "schema_migrations_index", _migrations_index),
     Step(3, "config_lifecycle", _config_lifecycle),
     Step(4, "sync_checkpoint_region", _sync_checkpoint_region),
+    Step(5, "dashboards", _dashboards),
 ]
 
 LATEST = STEPS[-1].number

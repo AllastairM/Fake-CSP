@@ -74,6 +74,14 @@ def _revenue(db, crm, worker, now_fn):
     return revenue.run(db, now_fn)
 
 
+def _region_aggregates(db, crm, worker, now_fn):
+    from ..db import migrations
+    from ..services import region_aggregates
+    if migrations.version(db) < 5:  # a V1 database (no V2 schema) keeps no aggregates
+        return {"skipped": "no V2 schema"}
+    return region_aggregates.refresh(db, now_fn())
+
+
 def _automation(db, crm, worker, now_fn):
     """Guide Phase 8: workflow events into automation runs and playbook launches, then due work."""
     from ..services import events, executions, workqueue
@@ -121,6 +129,8 @@ JOBS: dict[str, tuple[timedelta, Callable, str]] = {
     "intelligence_events": (timedelta(minutes=1), _intelligence_events, "Refresh customer intelligence after changes"),
     "intelligence_daily": (timedelta(hours=1), _intelligence_daily, "Daily customer intelligence refresh"),
     "revenue": (timedelta(minutes=15), _revenue, "Revenue snapshots, period close and CSQL status"),
+    "region_aggregates": (timedelta(minutes=15), _region_aggregates,
+                          "Aggregate-only figures for combined cross-region dashboards"),
     "automation": (timedelta(seconds=10), _automation, "Playbooks and automations: events, steps and retries"),
     "automation_hourly": (timedelta(hours=1), _automation_hourly,
                           "Renewal-approaching events, overdue task escalation and survey expiry"),
@@ -184,10 +194,12 @@ def run_due_all(platform, worker: str | None = None, now_fn=utcnow) -> dict[str,
     the control plane on every pass, so a suspended tenant's jobs stop at the next pass, and a job only ever sees
     the database and CRM connection of the tenant it runs for: job state lives in that tenant's `jobs`."""
     from ..config_studio import fanout
+    from ..services import region_aggregates
     out: dict[str, list[str]] = {}
     for ctx in platform.background_contexts():
         try:
             out[ctx.tenant_id] = run_due(ctx.db, ctx.crm, worker, now_fn)
+            region_aggregates.deliver(platform, ctx.tenant_id, ctx.db, now_fn())  # D-11 aggregates (CSP-D-137)
         except Exception:  # noqa: BLE001 - one tenant's failure must not stop the others
             logger.exception("worker_tenant_error", extra={"tenant_id": ctx.tenant_id})
     fanout.deliver_all(platform, now_fn())  # published configuration still to reach other regions (CSP-D-113)

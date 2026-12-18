@@ -369,6 +369,7 @@ def create_app(settings: Settings | None = None, platform: Platform | None = Non
         automation_routes,
         config_routes,
         customer_routes,
+        dashboard_routes,
         health_routes,
         integration_routes,
         intelligence_routes,
@@ -387,6 +388,7 @@ def create_app(settings: Settings | None = None, platform: Platform | None = Non
     app.include_router(automation_routes.router)
     app.include_router(survey_routes.router)
     app.include_router(report_routes.router)
+    app.include_router(dashboard_routes.router)
     app.include_router(config_routes.router)
     app.include_router(survey_public.router)
     app.include_router(routes.router)

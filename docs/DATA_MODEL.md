@@ -161,6 +161,16 @@ Rules: `src/csp/config_studio/` and CSP-D-129 to CSP-D-133. Schema step 3 create
 
 `revenue_settings` (Phase 7) is now read only to start a tenant's first revenue settings version.
 
+## Collections built in V2 Phase 4 (dashboards and metric catalog)
+
+Rules: `src/csp/services/metrics.py`, `src/csp/services/dashboards.py`, `docs/v2/phase-4/METRIC_CATALOG.md` and CSP-D-134 to CSP-D-138. Schema step 5 creates the indexes.
+
+| Collection | Holds | Key fields | Indexes |
+|---|---|---|---|
+| `region_aggregates` | Every region: aggregate-only figures of each region of the tenant (D-11), its own and those copied from the others | `_id` (`{region}:revenue:{kind}:{period}` or `{region}:health`), `region`, `family` (`revenue`, `health`), `kind`, `period`, `values` (revenue: the engine's components and counts; health: `accounts` and the count per status), `complete`, `frozen`, `in_progress`, `as_of_day`, `computed_at`, `hash`; the source region's own copy also has `delivered` {region: time}. No account, person or record id | `(family, kind, period)`; `region` |
+
+Dashboards are configuration, not a collection of their own: each is an instance of the multi-instance type `dashboard` in `config_versions` and `config_activations` (`config_id` `dashboard:<dsh_id>`, `type` `dashboard`). Their activations add `archived` (bool) and the kinds `archive` and `restore`; schema step 5 adds the index `(type, config_id, seq desc)` to list instances. The payload is `name`, `description`, `owner_id`, `visibility` (`personal`, `shared`), `audience` {`everyone`, `roles`, `teams`}, `filters` (account filters only) and `widgets` [{`id` (`w_*`), `metric`, `viz`, `size`, `title`, `group_by`, `options`}]. Dashboards have no draft in `config_items`. The role and CS team defaults are the single-instance type `dashboard_defaults` ({`roles`: {role: dashboard id}, `teams`: {team id: dashboard id}}). `user_preferences` gained `default_dashboard` (a dashboard id; kept in the region where it was set, like saved-view defaults). `jobs` gained `region_aggregates` (every 15 minutes).
+
 ## Identity
 
 - CSP user ids are `csu_*`. CRM user ids are `usr_*`. `crm_user_id` is set only by `csp.identity` at sign-in, from the verified email; it is never typed in.

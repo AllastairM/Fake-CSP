@@ -1,0 +1,133 @@
+{# V2 Phase 4: dashboard widgets. Each result is computed as the person viewing it (services/dashboards.render).
+   No inline styles (the Content-Security-Policy blocks them): sizes are classes, bars are SVG attributes. Status is
+   never shown by colour alone: every badge carries an icon and a word. #}
+{% from "_reports.html" import status_badge with context %}
+
+{% macro fmt(v, unit, data={}) -%}
+{%- if unit == 'survey' -%}{{ data.display if data.display is not none else '—' }}
+{%- elif v is none -%}{{ 'Not applicable' if unit == 'ratio' else '—' }}
+{%- elif unit == 'money' -%}{{ v | money }}
+{%- elif unit == 'ratio' -%}{{ v | pct }}
+{%- else -%}{{ v }}{%- endif -%}
+{%- endmacro %}
+
+{% macro bar_width(v, top) -%}
+{{- ((100 * v / top) | round | int) if (v is number and v > 0 and top > 0) else 0 -}}
+{%- endmacro %}
+
+{% macro row_label(row) -%}
+{%- if row.link -%}<a href="{{ row.link }}">{{ row.label or '—' }}</a>{%- else -%}{{ row.label or '—' }}{%- endif -%}
+{%- endmacro %}
+
+{% macro bars(rows, unit, caption, statuses=False) -%}
+{% set nums = rows | map(attribute='value') | select('number') | list %}
+{% set top = (nums | max) if nums else 0 %}
+<table class="rules-table chart-table">
+  <caption class="sr-only">{{ caption }}</caption>
+  <thead><tr><th scope="col"><span class="sr-only">Group</span></th><th scope="col" class="num">Value</th><th scope="col"><span class="sr-only">Bar</span></th></tr></thead>
+  <tbody>{% for row in rows %}
+  <tr><th scope="row">{{ status_badge(row.label) if statuses else row_label(row) }}</th>
+    <td class="num">{{ fmt(row.value, unit if unit != 'distribution' else 'count') }}</td>
+    <td><span class="hbar"><svg viewBox="0 0 100 10" width="160" height="10" aria-hidden="true" focusable="false"><rect x="0" y="0" width="100" height="10" rx="3" class="track"/><rect x="0" y="0" width="{{ bar_width(row.value, top) }}" height="10" rx="3" class="fill"/></svg></span></td></tr>
+  {% endfor %}</tbody>
+</table>
+{%- endmacro %}
+
+{% macro columns(rows, unit, caption) -%}
+{% set nums = rows | map(attribute='value') | select('number') | list %}
+{% set top = (nums | max) if nums else 0 %}
+<div class="trend-chart"><svg viewBox="0 0 {{ rows | length * 20 }} 60" preserveAspectRatio="none" role="img" aria-label="{{ caption }}: a column for each period, oldest first. The values are in the table below." focusable="false">
+  {% for row in rows %}{% set h = ((56 * row.value / top) | round | int) if (row.value is number and row.value > 0 and top > 0) else 0 %}
+  <rect x="{{ loop.index0 * 20 + 3 }}" y="{{ 60 - h }}" width="14" height="{{ h }}" class="{{ 'fill' if row.status == 'Closed' else 'fill open' }}"/>
+  {% endfor %}
+</svg></div>
+<div class="table-wrap"><table class="compact">
+  <caption class="sr-only">{{ caption }}</caption>
+  <thead><tr><th scope="col">Period</th><th scope="col" class="num">Value</th><th scope="col">State</th></tr></thead>
+  <tbody>{% for row in rows %}<tr><td>{{ row.label }}</td><td class="num">{{ fmt(row.value, unit) }}</td>
+    <td class="small">{% if row.status == 'Closed' %}<span aria-hidden="true">■</span> Closed{% else %}<span aria-hidden="true">□</span> Open{% endif %}</td></tr>{% endfor %}</tbody>
+</table></div>
+{%- endmacro %}
+
+{% macro rows_table(rows, unit, caption, counts=False, statuses=False) -%}
+<div class="table-wrap"><table class="compact">
+  <caption class="sr-only">{{ caption }}</caption>
+  <thead><tr><th scope="col"><span class="sr-only">Group</span></th><th scope="col" class="num">{{ 'Accounts' if unit == 'distribution' else 'Value' }}</th>
+    {% if counts %}{% for s in ('Healthy', 'Monitor', 'At Risk', 'Critical', 'Not scored') %}<th scope="col" class="num">{{ status_badge(s) }}</th>{% endfor %}{% endif %}</tr></thead>
+  <tbody>{% for row in rows %}<tr>
+    <th scope="row">{{ status_badge(row.label) if statuses else row_label(row) }}</th>
+    <td class="num">{{ fmt(row.value, unit if unit != 'distribution' else 'count') }}</td>
+    {% if counts %}{% for s in ('Healthy', 'Monitor', 'At Risk', 'Critical', 'Not scored') %}<td class="num">{{ (row.counts or {}).get(s, 0) }}</td>{% endfor %}{% endif %}
+  </tr>{% else %}<tr><td colspan="{{ 7 if counts else 2 }}" class="empty">Nothing in scope.</td></tr>{% endfor %}</tbody>
+</table></div>
+{%- endmacro %}
+
+{% macro status_mix(rows) -%}
+<ul class="plain status-mix">
+  {% for row in rows %}<li>{{ status_badge(row.label) }} <strong>{{ row.value }}</strong>{% if row.link %} <a class="small" href="{{ row.link }}">Accounts</a>{% endif %}</li>{% endfor %}
+</ul>
+{%- endmacro %}
+
+{% macro region_parts(data, unit) -%}
+{% if data.regions or data.missing %}
+<details class="small region-parts"><summary>By region</summary>
+  <ul class="plain">
+    {% for p in data.regions %}<li>{{ p.region }}: {{ fmt(p.value, unit if unit != 'distribution' else 'count') }} <span class="muted">(as of {{ fdt(p.computed_at) }})</span></li>{% endfor %}
+    {% for r in data.missing %}<li>{{ r }}: <span class="badge warn"><span aria-hidden="true">!</span> No recent figure</span></li>{% endfor %}
+  </ul>
+</details>
+{% endif %}
+{%- endmacro %}
+
+{% macro widget(r, did, export=True) -%}
+{% set m = r.metric %}{% set data = r.data or {} %}{% set w = r.widget %}
+<article class="card widget w-{{ w.size }}" aria-labelledby="wt-{{ w.id }}">
+  <header class="widget-head">
+    <h2 id="wt-{{ w.id }}">{{ r.title }}</h2>
+    <p class="small muted">{% if data.label %}{{ data.label }}{% endif %}{% if data.combined %}{{ ' · ' if data.label }}<span class="badge info"><span aria-hidden="true">⊕</span> All regions</span>{% endif %}</p>
+  </header>
+  {% if r.status == 'denied' %}
+    <p class="widget-msg"><span class="badge"><span aria-hidden="true">🔒</span> Not available to you</span> <span class="small">{{ r.message }}</span></p>
+  {% elif r.status == 'empty' %}
+    <p class="widget-msg"><span class="badge"><span aria-hidden="true">–</span> No data</span> <span class="small">{{ r.message }}</span></p>
+  {% elif r.status == 'too_broad' %}
+    <p class="widget-msg"><span class="badge warn"><span aria-hidden="true">!</span> Too broad</span> <span class="small">{{ r.message }}</span></p>
+  {% elif r.status == 'error' %}
+    <p class="widget-msg"><span class="badge bad"><span aria-hidden="true">✕</span> Not loaded</span> <span class="small">{{ r.message }}</span></p>
+  {% elif r.status == 'incomplete' %}
+    <p class="widget-msg"><span class="badge warn"><span aria-hidden="true">!</span> Incomplete</span> <span class="small">{{ r.message }}</span></p>
+    {{ region_parts(data, m.unit) }}
+  {% else %}
+    {% set viz = r.viz.key %}
+    {% if r.shape == 'value' %}
+      {% if viz == 'number' %}
+        <p class="widget-value">{{ fmt(data.value, m.unit, data) }}</p>
+        {% if m.unit == 'survey' and data.n is not none %}<p class="small muted">{{ data.n }} response{{ '' if data.n == 1 else 's' }}</p>{% endif %}
+      {% else %}
+        {{ rows_table([{'label': data.label or m.title, 'value': data.value}], m.unit, r.title) }}
+      {% endif %}
+      {{ region_parts(data, m.unit) }}
+    {% elif r.shape == 'distribution' %}
+      {% if viz == 'status_mix' %}{{ status_mix(data.rows) }}
+      {% elif viz == 'bar' %}{{ bars(data.rows, 'distribution', r.title, statuses=True) }}
+      {% else %}{{ rows_table(data.rows, 'distribution', r.title, statuses=True) }}{% endif %}
+      <p class="small muted">{{ data.value }} customer account{{ '' if data.value == 1 else 's' }}</p>
+      {{ region_parts(data, m.unit) }}
+    {% elif r.shape == 'series' %}
+      {% if viz == 'trend' %}{{ columns(data.rows, m.unit, r.title) }}
+      {% elif viz == 'bar' %}{{ bars(data.rows, m.unit, r.title) }}
+      {% else %}{{ rows_table(data.rows, m.unit, r.title) }}{% endif %}
+    {% else %}{# groups #}
+      {% set counts = data.rows and data.rows[0].counts is defined %}
+      {% if viz == 'bar' %}{{ bars(data.rows, m.unit, r.title) }}
+      {% else %}{{ rows_table(data.rows, m.unit, r.title, counts) }}{% endif %}
+    {% endif %}
+    {% for n in data.notes or [] %}<p class="small muted">{{ n }}</p>{% endfor %}
+    {% if data.more %}<p class="small muted">{{ data.more }} more group{{ '' if data.more == 1 else 's' }} not shown.</p>{% endif %}
+  {% endif %}
+  <footer class="widget-foot small">
+    {% if r.link %}<a href="{{ r.link }}">Open the report</a>{% endif %}
+    {% if export and r.link and r.status == 'ok' %}<a href="/dashboards/{{ did }}/widgets/{{ w.id }}/export?format=csv" download>CSV</a> <a href="/dashboards/{{ did }}/widgets/{{ w.id }}/export?format=xlsx" download>Excel</a>{% endif %}
+  </footer>
+</article>
+{%- endmacro %}

@@ -20,7 +20,6 @@ from pymongo.errors import DuplicateKeyError
 
 from ..db import utcnow
 from ..log import get_logger
-from . import registry
 
 logger = get_logger("csp.config_studio.fanout")
 
@@ -135,23 +134,23 @@ def check(platform, tenant_id: str) -> dict:
     home_db = _home_db(platform, tenant)
     if home_db is None:
         return {}
-    from .lifecycle import active
+    from .lifecycle import active, config_ids
     out: dict[str, dict] = {}
-    for t in registry.all_types():
-        home = active(home_db, t.key)["activation"] or {}
+    for key in config_ids(home_db):
+        home = active(home_db, key)["activation"] or {}
         regions = {tenant["home_region"]: {"activation_id": home.get("_id"), "number": home.get("number"),
                                            "matches": True, "error": None}}
         for region in tenant.get("regions") or {}:
             if region == tenant["home_region"]:
                 continue
             try:
-                act = replica(platform, tenant, region).latest(t.key) or {}
+                act = replica(platform, tenant, region).latest(key) or {}
                 regions[region] = {"activation_id": act.get("_id"), "number": act.get("number"),
                                    "matches": act.get("_id") == home.get("_id"), "error": None}
             except Exception as exc:  # noqa: BLE001 - report the region as unreachable
                 regions[region] = {"activation_id": None, "number": None, "matches": False,
                                    "error": type(exc).__name__}
-        out[t.key] = {"ok": all(r["matches"] for r in regions.values()), "regions": regions}
+        out[key] = {"ok": all(r["matches"] for r in regions.values()), "regions": regions}
     return out
 
 

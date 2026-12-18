@@ -25,6 +25,8 @@ router = APIRouter()
 
 def _type(user, db, key: str, action: str = "read"):
     t = registry.get(key)
+    if not t.studio:  # multi-instance types (dashboards) have their own pages and instance-level checks
+        raise LookupError("No such configuration")
     require(db, user, t.permission, action)
     return t
 
@@ -67,7 +69,7 @@ async def config_home(request: Request):
     db = tdb(request)
     rows = []
     for t in registry.all_types():
-        if not can(user, t.permission):
+        if not t.studio or not can(user, t.permission):
             continue
         cur = lifecycle.active(db, t.key)
         rows.append({"type": t, "active": cur, "draft": lifecycle.draft(db, t.key) if tenant(request).is_home else None,
@@ -96,10 +98,16 @@ async def config_studio(request: Request, key: str, a: str = "", b: str = ""):
                   region=ctx.region, can_edit=can(user, t.permission, "write") and ctx.is_home,
                   pending=fanout.pending(db, key) if ctx.is_home else [], regions=regions.get(key),
                   diff=lifecycle.changes(t, hist["active"]["payload"], d["payload"]) if d else [],
-                  getp=registry.get_path, **_type_context(t))
+                  getp=registry.get_path, **_type_context(t, db))
 
 
-def _type_context(t) -> dict:
+def _type_context(t, db) -> dict:
+    if t.key == "dashboard_defaults":
+        from ..security import ROLES
+        from ..services import dashboards
+        return {"roles": ROLES, "shared_dashboards": dashboards.shared_dashboards(db),
+                "teams": [(x["_id"], x["name"]) for x in db.cs_teams.find({}, {"name": 1}).sort("name", 1).limit(200)],
+                "value_labels": {}}
     if t.key == "revenue_settings":
         from ..services import expansion, revenue
         return {"segment_fields": revenue.SEGMENT_FIELDS, "components": expansion.COMPONENTS,
@@ -126,6 +134,7 @@ async def config_discard(request: Request, key: str):
     await form_data(request)
     user = current_user(request)
     db = tdb(request)
+    _type(user, db, key, "write")
     _home(request)
     lifecycle.discard_draft(db, user, key)
     flash(request, "Draft discarded.", "success")
@@ -137,6 +146,7 @@ async def config_validate(request: Request, key: str):
     await form_data(request)
     user = current_user(request)
     db = tdb(request)
+    _type(user, db, key, "write")
     _home(request)
     res = lifecycle.validate(db, user, key)
     flash(request, "The draft is valid." if res["ok"] else f"The draft has {len(res['errors'])} error(s).",
@@ -149,6 +159,7 @@ async def config_test(request: Request, key: str):
     await form_data(request)
     user = current_user(request)
     db = tdb(request)
+    _type(user, db, key, "write")
     _home(request)
     try:
         lifecycle.test(db, user, key, preview_grant(request, user))
@@ -164,6 +175,7 @@ async def config_publish(request: Request, key: str):
     form = await form_data(request)
     user = current_user(request)
     db = tdb(request)
+    _type(user, db, key, "write")
     _home(request)
     try:
         version = lifecycle.publish(db, user, key, form.get("note"))
@@ -180,6 +192,7 @@ async def config_rollback(request: Request, key: str, version_id: str):
     form = await form_data(request)
     user = current_user(request)
     db = tdb(request)
+    _type(user, db, key, "write")
     _home(request)
     act = lifecycle.rollback(db, user, key, version_id, form.get("reason"))
     flash(request, f"Version {act['number']} is active again (activation {act['seq']}).", "success")
@@ -192,6 +205,7 @@ async def config_draft_from(request: Request, key: str, version_id: str):
     await form_data(request)
     user = current_user(request)
     db = tdb(request)
+    _type(user, db, key, "write")
     _home(request)
     d = lifecycle.draft_from_version(db, user, key, version_id)
     flash(request, f"Draft started from version {d['source_version']}.", "success")
