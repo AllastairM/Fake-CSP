@@ -122,9 +122,11 @@ tenant; rollback creates a new activation, not a rewrite; every action is audite
 
 ### Phase 4 – Dashboard Builder and metric catalog
 
-**Status: built, at the acceptance gate** (report: [phase-4/PHASE_4_REPORT.md](phase-4/PHASE_4_REPORT.md); catalog:
-[phase-4/METRIC_CATALOG.md](phase-4/METRIC_CATALOG.md)). Decisions CSP-D-134 to CSP-D-138 are proposed for the project
-owner. Dashboards are multi-instance configurations on the Phase 3 lifecycle, which also gained archiving.
+**Status: complete and accepted** (report: [phase-4/PHASE_4_REPORT.md](phase-4/PHASE_4_REPORT.md); catalog:
+[phase-4/METRIC_CATALOG.md](phase-4/METRIC_CATALOG.md)). Decisions CSP-D-134 to CSP-D-138 accepted on 2026-12-19.
+Dashboards are multi-instance configurations on the Phase 3 lifecycle, which also gained archiving. Carried forward:
+aggregate delivery and dashboard fan-out between real AWS regions are unverified; aggregates have no minimum cohort
+size.
 
 Work: canonical metric registry with V1 definitions of ARR, GRR, NRR, churn, contraction and expansion; widget and
 visualisation catalog; personal and shared dashboards; approved cross-region aggregates (D-11).
@@ -134,9 +136,10 @@ reports; queries are bounded. **STOP and report.**
 
 ### Phase 5 – Customer Intelligence Prompt Studio
 
-**Status: built, at the acceptance gate** (report: [phase-5/PHASE_5_REPORT.md](phase-5/PHASE_5_REPORT.md)).
-Decisions CSP-D-139 to CSP-D-143 are proposed for the project owner. Each capability's prompt is a configuration type
-on the Phase 3 lifecycle; the built-in provider remains the only one (OI-06).
+**Status: complete and accepted** (report: [phase-5/PHASE_5_REPORT.md](phase-5/PHASE_5_REPORT.md)).
+Decisions CSP-D-139 to CSP-D-143 accepted on 2026-12-19. Each capability's prompt is a configuration type on the
+Phase 3 lifecycle; the built-in provider remains the only one (OI-06). Carried forward: the controls for an external
+provider are tested only with fake providers; choosing one still needs its own approval (OI-06).
 
 Work: prompt versions within platform guardrails, source allowlists, output schemas, test cases and preview; the V1
 local provider stays the fallback until an external provider is approved (OI-06).
