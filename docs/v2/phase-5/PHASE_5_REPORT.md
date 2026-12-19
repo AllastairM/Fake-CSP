@@ -13,8 +13,8 @@ Pull request: AllastairM/Fake-CSP#34. Fake-CRM and the contract are unchanged.
 
 V2 Phase 5, Customer Intelligence Prompt Studio (V2 guide §5).
 
-**Built; stopped at the acceptance gate.** Every gate criterion passes in the test suite (section 12). Decisions
-CSP-D-139 to CSP-D-143 are proposed for the project owner. As before, it ran on the mock database (and the local
+**Complete and accepted.** The project owner accepted decisions CSP-D-139 to CSP-D-143 on 2026-12-19. Every gate
+criterion passes in the test suite (section 12). As before, it ran on the mock database (and the local
 MongoDB for the real-database tests). The only AI provider is still the built-in rules engine (OI-06 open), so the
 controls an external provider would need are built and tested with fake providers, not against a real model.
 
@@ -180,3 +180,5 @@ None.
   leaves its region. Runs, insights and `ai_requests` stay in the account's region database, as in V1.
 - The preview and test cases run where the editor is; test cases on an account run only where that account's data is
   (the account must be in this cell's database and visible to the editor).
+
+**Phase 5 is accepted.** Decisions CSP-D-139 to CSP-D-143 were accepted on 2026-12-19.

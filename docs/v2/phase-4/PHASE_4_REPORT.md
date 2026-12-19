@@ -14,8 +14,8 @@ unchanged.
 
 V2 Phase 4, Dashboard Builder and metric catalog (V2 guide §5).
 
-**Built; stopped at the acceptance gate.** Every gate criterion passes in the test suite (section 12). Decisions
-CSP-D-134 to CSP-D-138 are proposed for the project owner. It ran on the mock database (and the local MongoDB for the
+**Complete and accepted.** The project owner accepted decisions CSP-D-134 to CSP-D-138 on 2026-12-19. Every gate
+criterion passes in the test suite (section 12). It ran on the mock database (and the local MongoDB for the
 real-database tests) only; cross-region delivery was tested between tenant-region databases on one cluster, not between
 AWS regions (guide §3 rule 9).
 
@@ -194,3 +194,5 @@ so a V1 database is never written to.
 | A person's own default dashboard | Where they set it | Not copied |
 | `region_aggregates` | Its own figures, plus the other regions' copies | The same |
 | Account, person or record data | Stays in its region | Never copied by this phase |
+
+**Phase 4 is accepted.** Decisions CSP-D-134 to CSP-D-138 were accepted on 2026-12-19.
