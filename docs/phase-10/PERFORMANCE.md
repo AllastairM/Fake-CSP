@@ -25,6 +25,10 @@ database.
 page p95 and the full export. It runs on the mock in every test run. In CI's real-MongoDB job, and wherever
 `CSP_TEST_MONGODB_URI` is set, it also runs on the server with the production budgets.
 
+Each timed section first collects and freezes the test process's heap (`gc.freeze`). After the rest of the
+suite the process holds millions of objects, and a full garbage collection over them during a timed request
+paused it for over 2 seconds in a full migration-mode run: a cost of the test process, not of the page.
+
 ## Results
 
 Recorded in the release readiness report.

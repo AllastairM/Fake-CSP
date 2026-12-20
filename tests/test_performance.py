@@ -4,13 +4,19 @@ Budgets are in docs/phase-10/PERFORMANCE.md. On the in-memory mock database they
 catch a report going quadratic. With CSP_TEST_MONGODB_URI set, the same checks run on a real MongoDB with the
 production budget (p95 page time under 1.5 seconds). Production load at real data volumes is not covered:
 the release readiness report lists it as not verified.
+
+Each timed section runs inside `_timed()`, which collects and freezes the test process's heap first. By the
+time these tests run, the full suite has left millions of objects in the process, and one full garbage
+collection over them can pause a request for seconds: a cost of the test run, not of the page.
 """
 from __future__ import annotations
 
+import gc
 import os
 import sys
 import time
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 from statistics import quantiles
 
@@ -30,6 +36,18 @@ import synthetic_volume  # noqa: E402
 pytestmark = pytest.mark.performance
 FACTOR = 25
 URI = os.environ.get("CSP_TEST_MONGODB_URI")
+
+
+@contextmanager
+def _timed():
+    """Time the app, not the test process: the objects left by earlier tests move out of the collector's reach
+    (`gc.freeze`), so a full collection during the timed requests scans only what they allocate."""
+    gc.collect()
+    gc.freeze()
+    try:
+        yield
+    finally:
+        gc.unfreeze()
 
 
 def _budget(real: bool) -> tuple[float, float]:
@@ -66,22 +84,24 @@ def test_dashboard_and_every_report_stay_within_budget(big):
     user = CurrentUser.from_doc(db.users.find_one({"_id": "csu_ceo"}))
     grant = grant_for(db, crm, user)
     f = reports.parse_filters({})
-    t = time.perf_counter()
-    m = reports.dashboard(db, user, grant, f)
-    assert time.perf_counter() - t < per_report
-    assert m["accounts"] >= 39 * FACTOR * 0.9
     slow = {}
-    for rep in reports.REPORTS:
-        if not can(user, rep.permission):
-            continue
+    with _timed():
         t = time.perf_counter()
-        try:
-            reports.run(db, user, grant, rep.key, f)
-        except reports.ReportDenied:
-            pass
-        took = time.perf_counter() - t
-        if took >= per_report:
-            slow[rep.key] = round(took, 2)
+        m = reports.dashboard(db, user, grant, f)
+        took_dashboard = time.perf_counter() - t
+        for rep in reports.REPORTS:
+            if not can(user, rep.permission):
+                continue
+            t = time.perf_counter()
+            try:
+                reports.run(db, user, grant, rep.key, f)
+            except reports.ReportDenied:
+                pass
+            took = time.perf_counter() - t
+            if took >= per_report:
+                slow[rep.key] = round(took, 2)
+    assert took_dashboard < per_report, round(took_dashboard, 2)
+    assert m["accounts"] >= 39 * FACTOR * 0.9
     assert not slow, slow
 
 
@@ -95,11 +115,12 @@ def test_page_p95_within_budget(big):
     pages = ["/", "/reports", "/reports/portfolio", "/reports/health_by_group", "/reports/arr_at_risk",
              "/reports/renewal_forecast", "/accounts"]
     times = []
-    for _ in range(3):
-        for p in pages:
-            t = time.perf_counter()
-            assert c.get(p).status_code == 200, p
-            times.append(time.perf_counter() - t)
+    with _timed():
+        for _ in range(3):
+            for p in pages:
+                t = time.perf_counter()
+                assert c.get(p).status_code == 200, p
+                times.append(time.perf_counter() - t)
     p95 = quantiles(times, n=20)[-1]
     assert p95 < p95_budget, round(p95, 2)
 
@@ -110,7 +131,9 @@ def test_export_of_the_whole_portfolio_is_bounded(big):
     app = app_for(db.platform, db, sync_cache=False)
     c = TestClient(app)
     c.post("/auth/dev", data={"csrf_token": csrf_of(c), "user_id": "csu_ceo"})
-    t = time.perf_counter()
-    r = c.get("/reports/portfolio/export?format=xlsx")
+    with _timed():
+        t = time.perf_counter()
+        r = c.get("/reports/portfolio/export?format=xlsx")
+        took = time.perf_counter() - t
     assert r.status_code == 200 and len(r.content) < 5_000_000
-    assert time.perf_counter() - t < (5.0 if real else 15.0)
+    assert took < (5.0 if real else 15.0), round(took, 2)
