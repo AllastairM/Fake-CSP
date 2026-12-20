@@ -7,14 +7,16 @@ Date: 2026-12-18.
 |---|---|---|
 | Fake-CSP | `feature/v2-phase-6-survey-studio` | `main` at 48ebdde (Phases 4 and 5 accepted, PR #35; PRs #36 and #37) |
 
-Not pushed; no pull request yet. Fake-CRM and the contract are unchanged.
+Pull request: AllastairM/Fake-CSP#38 (merged). Fake-CRM and the contract are unchanged.
 
 ## 1. Phase name and status
 
 V2 Phase 6, Survey Studio (V2 guide §6).
 
-**Built; stopped at the acceptance gate.** Every gate criterion passes in the test suite (section 12). Decisions
-CSP-D-144 to CSP-D-149 are proposed for the project owner. It ran on the mock database (and the local MongoDB for the
+**Complete and accepted.** The project owner accepted decisions CSP-D-144, CSP-D-145, CSP-D-146, CSP-D-148 and
+CSP-D-149, and CSP-D-147 for branding, on 2026-12-20 (merged as PR #38). The sender model of CSP-D-147 is replaced by
+CSP-D-150: a tenant uses its own email provider, or Gmail as the platform's internal provider; that is not built.
+Every gate criterion passes in the test suite (section 12). It ran on the mock database (and the local MongoDB for the
 real-database tests). No email provider is approved, so survey email still goes to the CSP outbox; the sender model
 (D-09) is built and tested with a fake SMTP server.
 
@@ -34,7 +36,7 @@ real-database tests). No email provider is approved, so survey email still goes 
 | Each response references its version | V1's `version` and `version_id`, plus `branding_version` |
 | Anonymous behaviour explicit; no re-identification | Builder explains each level; hidden levels keep only the day, no response id in the audit, masked per-person status, small groups suppressed (CSP-D-148) |
 | Distribution idempotent and auditable | Request key on the send form; schedule key per account and period; V1 source keys for playbooks and automations (CSP-D-149) |
-| Survey email sender model (D-09) | One platform sender; tenant display name and reply-to from branding (CSP-D-147) |
+| Survey email sender model (D-09) | Built as one platform sender with the tenant's display name and reply-to (CSP-D-147); replaced at the gate by CSP-D-150 (tenant's own provider, or Gmail), not built |
 
 ## 3. Files created
 
@@ -139,7 +141,8 @@ None.
 
 ## 11. Outstanding issues and risks
 
-- **Email provider** still to choose (open item). The sender model is ready for it.
+- **Email providers** (CSP-D-150, decided at the gate): a tenant's own provider, or Gmail as the platform's internal
+  provider. Not built; survey email stays in the outbox until it is.
 - **Fan-out infrastructure.** As for the Phase 3 configuration fan-out, the cross-region access the survey copy uses is
   not provisioned in the AWS templates; in a multi-region deployment a survey published in the home region reaches the
   others only once that access exists. Until then the builder shows the change as pending.
