@@ -36,7 +36,8 @@ Recorded in the release readiness report.
 ## Not verified
 
 * **Load from many users at once.** The tests time one user's requests in sequence. Concurrency at
-  production traffic needs a load test against a staging cell. No load-testing tool is approved, so that is
-  an open item.
+  production traffic needs a load test against a staging cell. No load-testing tool was approved in V1; the
+  project owner has since chosen Locust, with a target of 50,000 customers, for V2 Phase 9 (CSP-D-153,
+  CSP-D-156).
 * **Production data volume and Atlas instance sizes.** The cluster specs start at M30 with autoscaling to
   M50. Check this against real volumes before go-live.

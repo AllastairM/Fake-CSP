@@ -282,7 +282,8 @@ UX:
 | 5 | Customer Intelligence Prompt Studio | Prompt versions, source allowlists, testing and AI policy enforcement |
 | 6 | Survey Studio | Authoring, publishing, distribution and analytics |
 | 7 | Health Score Studio | Builder, simulation, controlled signals, publishing and rollback |
-| 8 | Tenant administration and hardening | Lifecycle, export/restore, monitoring, security, regional and performance gates |
+| 8 | Tenant integrations | Tenants' own email providers (or Gmail as the platform's) and their own AI engines (added 2026-12-20, CSP-D-155) |
+| 9 | Tenant administration and hardening | Lifecycle, export/restore, monitoring, security, regional and performance gates |
 
 This sequence is proposed and may change after the Phase 0 audit. Broad feature implementation must not begin before tenant architecture and V1 migration are approved.
 
@@ -318,11 +319,11 @@ This sequence is proposed and may change after the Phase 0 audit. Broad feature 
 ## 12. Open product decisions
 
 1. ~~CRM connection model~~ **Decided:** a separate CRM deployment per tenant through an adapter (V2-AD-005, §7). A future tenant-aware shared CRM service would need its own architecture decision.
-2. Regional placement implementation details. **Partly decided:** one database per tenant-region (V2-AD-004); one shared application deployment per region with a global control plane holding identity, membership and routing metadata only (CSP-D-111); the CRM account's `data_region` is the routing key and a missing region fails closed (CSP-D-112); tenant-wide data in the home region with published configuration copied to each region (CSP-D-113). Still open: the permitted cross-region aggregates.
-3. Configuration approval: direct publish by tenant admins or second approver for selected types.
+2. Regional placement implementation details. **Partly decided:** one database per tenant-region (V2-AD-004); one shared application deployment per region with a global control plane holding identity, membership and routing metadata only (CSP-D-111); the CRM account's `data_region` is the routing key and a missing region fails closed (CSP-D-112); tenant-wide data in the home region with published configuration copied to each region (CSP-D-113). The permitted cross-region aggregates are decided too: revenue and health aggregates only (CSP-D-137), each covering at least 10 customer accounts (CSP-D-157).
+3. ~~Configuration approval~~ **Decided:** direct publish, no second approver (CSP-D-158).
 4. Team-level configuration: required at launch or tenant-wide configuration only.
-5. AI providers: approved providers, regions and data classifications.
-6. Tenant deletion and retention: retention periods, export obligations and deletion approvals.
+5. AI providers: approved providers, regions and data classifications. **Partly decided:** tenants may integrate their own AI engines alongside the built-in one (CSP-D-151, V2 Phase 8); each engine's approval, regions and data classes are still open (OI-06).
+6. Tenant deletion and retention: retention periods, export obligations and deletion approvals. **Partly decided:** retention is configurable per tenant by industry (CSP-D-152); the periods, export obligations and deletion approvals are still open.
 7. SaaS service objectives: availability, provisioning time, performance, RPO and RTO.
 
 ## 13. Relationship to V1

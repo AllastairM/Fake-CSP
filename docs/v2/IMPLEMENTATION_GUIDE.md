@@ -149,10 +149,11 @@ injection in source content is treated as data; failures are safe and observable
 
 ### Phase 6 – Survey Studio
 
-**Status: built, at the acceptance gate** (report: [phase-6/PHASE_6_REPORT.md](phase-6/PHASE_6_REPORT.md)).
-Decisions CSP-D-144 to CSP-D-149 are proposed for the project owner. Surveys keep V1's own immutable versions,
-authored in the home region and copied to the others; branding is a configuration type and the email provider is still
-to choose (D-09 sender model settled).
+**Status: complete and accepted** (report: [phase-6/PHASE_6_REPORT.md](phase-6/PHASE_6_REPORT.md)). Decisions
+CSP-D-144 to CSP-D-149 accepted on 2026-12-20, CSP-D-147 for branding only. Surveys keep V1's own immutable versions,
+authored in the home region and copied to the others; branding is a configuration type. Carried forward: the project
+owner replaced the sender model (CSP-D-150: the tenant's own email provider, or Gmail as the platform's), which is not
+built and is now Phase 8 (CSP-D-155); the survey fan-out between real AWS regions is unverified (CSP-D-154).
 
 Work: question library, branching and skip logic, branding, distribution triggers, previews, on top of V1's immutable
 survey versions; survey email sender model (D-09).
@@ -168,11 +169,36 @@ lifecycle scoping, publish and rollback.
 Acceptance gate: simulations are deterministic; historical scores keep their model version; no arbitrary code or
 queries in rules. **STOP and report.**
 
-### Phase 8 – Tenant administration and hardening
+### Phase 8 – Tenant integrations: email providers and AI engines
+
+Added by the project owner on 2026-12-20 (CSP-D-155), before hardening, so that Phase 9's security sweep, load test
+and release readiness report cover it.
+
+Work: a secret store for each tenant's credentials (CSP-D-119 accepts only `env:` references today); survey email
+through the tenant's own provider, or Gmail as the platform's internal provider, with the tenant's branding
+(CSP-D-150); tenants' own AI engines alongside the built-in engine, each behind an adapter and reached only through
+`services/prompts.run` (CSP-D-151); tenant administration pages to connect, test, switch and disconnect a provider or
+engine, with audit.
+
+To decide before this phase starts: the provider types a tenant can connect, the Gmail account for the platform
+sender, and the AI engine types a tenant can connect (each needs its own processing approval, OI-06).
+
+Acceptance gate: credentials stay in the secret store and never appear in pages, logs, audit entries, exports or
+configuration packages; one tenant's provider or engine is never used for another tenant (cross-tenant tests); every
+request to a tenant's engine passes the approved sources, data classes and regional checks (CSP-D-140 to CSP-D-142); a
+failing provider or engine fails safe and visibly (mail stays queued and is retried; an AI request fails as in
+CSP-D-142); the built-in engine and the outbox keep working for tenants that connect nothing. **STOP and report.**
+
+### Phase 9 – Tenant administration and hardening
 
 Work: tenant lifecycle (suspend, restore, export, deprovision), platform support grants, per-tenant backup and
 restore, monitoring dimensions, security sweep (architecture §15, §19), performance with many small and a few large
 tenants.
+
+Project owner requirements for this phase (2026-12-20): retention configurable per tenant by industry (CSP-D-152); a
+load test with up to 50,000 customers, written with Locust (CSP-D-153, CSP-D-156); a minimum of 10 customer accounts
+behind any cross-region figure (CSP-D-157); the cross-region access that copying uses in the AWS templates
+(CSP-D-154).
 
 Acceptance gate: PRD §11 passes in full, with production security, regional, backup, recovery, monitoring and
 performance evidence verified rather than assumed. Items that need eu-west-1 or an Atlas project are reported as

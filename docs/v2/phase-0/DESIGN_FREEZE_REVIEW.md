@@ -133,7 +133,7 @@ PRD §10 is kept, with these additions:
 | 1 | Include the migration runner (D-05), the request-scoped database handle replacing `get_db()` (G1), per-tenant CRM connections (G2, G3), tenant-bound jobs (G6) and test fixtures that stop setting `csp_db._db`. Run the existing suite in a single fixture tenant before adding a second |
 | 1 | Build a second synthetic CRM fixture, so isolation tests can run two tenants with overlapping CRM ids (inventory finding 6) |
 | 2 | Migrate the synthetic V1 baseline as a rehearsal, with the reconciliation in the migration plan |
-| 8 | Regional gates need eu-west-1. The current AWS project cannot create resources there, so Phase 8's regional and recovery evidence needs a different AWS account, or stays deferred as in V1 |
+| 8 | Regional gates need eu-west-1. The current AWS project cannot create resources there, so Phase 8's (now Phase 9, CSP-D-155) regional and recovery evidence needs a different AWS account, or stays deferred as in V1 |
 
 ## 6. Freeze status
 
