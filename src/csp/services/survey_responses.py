@@ -9,8 +9,15 @@ What a response keeps depends on the version's anonymity (see `surveys`):
 | ``hide_person``| yes    | no      | no (playbook run kept) | the day only  | yes                          |
 | ``anonymous`` | no      | no      | no                    | the day only   | no                           |
 
-The invitation itself still records that the contact responded (participation and reminders need it), but for
-anonymous levels only the day, never the time, so the two cannot be matched by timestamp.
+The invitation itself still records that the contact responded (participation and reminders need it). For the
+anonymous levels it keeps no time at all (V2 Phase 6, CSP-D-148): not when the link was opened (only the day), not
+when it was answered, and the audit entry for such a response names the survey, not the response. So a response
+cannot be matched to an invitation by time, and analytics never break results down into groups small enough to
+point at one respondent (`survey_analytics.MIN_GROUP`).
+
+Branching (V2 Phase 6): only the questions on the respondent's path (`survey_logic.path`) are kept and can be
+required; answers to skipped questions are dropped. Each response records the survey version and the branding
+version it was shown with.
 
 Free text is screened like CSP notes: text that looks like it contains health, government-id, contact or payment
 details is refused with a request to remove it, so it is never stored.
@@ -25,7 +32,7 @@ from pymongo.database import Database
 from .. import log
 from ..audit import audit
 from ..db import as_utc, new_id, utcnow
-from . import Invalid, ai, events, sensitive, survey_sends, surveys, workflow
+from . import Invalid, ai, events, sensitive, survey_branding, survey_logic, survey_sends, surveys, workflow
 
 logger = log.get_logger("csp_surveys")
 
@@ -64,14 +71,29 @@ def open_link(db: Database, token: str, now: datetime | None = None) -> tuple[di
         raise LookupError("survey link")
     if state != "open":
         raise Closed(state)
+    if dist["version"] in surveys.retired(surveys.get(db, dist["survey_id"])):
+        raise Closed("cancelled")  # a retired version takes no more responses, wherever the change has reached
     if not dist.get("opened_at"):
-        db.survey_distributions.update_one({"_id": dist["_id"], "opened_at": None}, {"$set": {"opened_at": now}})
+        when = now if dist.get("anonymity", "none") == "none" else _day(now)
+        db.survey_distributions.update_one({"_id": dist["_id"], "opened_at": None}, {"$set": {"opened_at": when}})
         db.survey_distributions.update_one({"_id": dist["_id"], "status": {"$in": ["pending", "sent", "delivered"]}},
                                            {"$set": {"status": "opened"}})
     return dist, surveys.version_by_id(db, dist["version_id"])
 
 
 def _answers(version: dict, form: dict) -> dict:
+    out = _parsed(version, form)
+    on_path = set(survey_logic.path(version["questions"], out))
+    out = {k: v for k, v in out.items() if k in on_path}  # answers to skipped questions are not kept
+    for q in version["questions"]:
+        if q["key"] in on_path and q.get("required") and q["key"] not in out:
+            raise Invalid(f"Please answer “{q['text']}”.")
+    if not out:
+        raise Invalid("Please answer at least one question.")
+    return out
+
+
+def _parsed(version: dict, form: dict) -> dict:
     out: dict = {}
     for q in version["questions"]:
         key = f"a_{q['key']}"
@@ -109,10 +131,6 @@ def _answers(version: dict, form: dict) -> dict:
                               "we do not collect personal details in surveys.")
             if text:
                 out[q["key"]] = text
-        if q.get("required") and q["key"] not in out:
-            raise Invalid(f"Please answer “{q['text']}”.")
-    if not out:
-        raise Invalid("Please answer at least one question.")
     return out
 
 
@@ -152,7 +170,7 @@ def submit(db: Database, token: str, form: dict, now: datetime | None = None) ->
         guard["response_count"] = {"$lt": dist["max_responses"]}
     named = v["anonymity"] == "none"
     upd = {"$inc": {"response_count": 1}, "$set": {"responded": True,
-                                                   "responded_on": now.date().isoformat(),
+                                                   "responded_on": now.date().isoformat() if named else None,
                                                    "responded_at": now if named else None}}
     if dist["audience"] == "contact":
         upd["$set"]["status"] = "responded"
@@ -168,11 +186,15 @@ def submit(db: Database, token: str, form: dict, now: datetime | None = None) ->
             "distribution_id": dist["_id"] if named else None, "send_id": dist.get("send_id") if named else None,
             "execution_id": source.get("execution_id") if attributed else None,
             "answers": answers, "score": score, "category": cat, "negative": negative, "text_sentiment": sentiment,
-            "submitted_at": now if named else _day(now), "data_region": dist.get("data_region")}
+            "submitted_at": now if named else _day(now), "data_region": dist.get("data_region"),
+            "branding_version": survey_branding.for_page(db)["version_id"]}
     db.survey_responses.insert_one(resp)
-    audit(db, None, "survey_response_received", "survey_response", resp["_id"],
-          detail={"survey_id": v["survey_id"], "version": v["version"], "channel": dist["channel"],
-                  "anonymity": v["anonymity"]})
+    detail = {"survey_id": v["survey_id"], "version": v["version"], "channel": dist["channel"],
+              "anonymity": v["anonymity"]}
+    if named:
+        audit(db, None, "survey_response_received", "survey_response", resp["_id"], detail=detail)
+    else:  # the audit time must not point at the response (CSP-D-148)
+        audit(db, None, "survey_response_received", "survey", v["survey_id"], detail=detail)
     after_response(db, got, resp, now)
     return resp
 
@@ -185,9 +207,10 @@ def after_response(db: Database, dist: dict, resp: dict, now: datetime) -> None:
         data = {"survey_id": resp["survey_id"], "survey": resp["survey_name"], "score": resp["score"],
                 "kind": resp["category"] or (resp["text_sentiment"] or "response"),
                 "status": surveys.METRIC_CHOICES.get(resp["metric"], "No score")}
-        events.emit(db, "survey.completed", aid, data, f"survey.completed:{resp['_id']}", at=now)
+        at = now if resp.get("anonymity") == "none" else _day(now)  # hide the person: the day only, as stored
+        events.emit(db, "survey.completed", aid, data, f"survey.completed:{resp['_id']}", at=at)
         if resp["negative"]:
-            events.emit(db, "survey.negative", aid, data, f"survey.negative:{resp['_id']}", at=now)
+            events.emit(db, "survey.negative", aid, data, f"survey.negative:{resp['_id']}", at=at)
         from . import health, intelligence
         health.enqueue(db, aid, "survey response", now)
         intelligence.enqueue(db, aid, "survey response")

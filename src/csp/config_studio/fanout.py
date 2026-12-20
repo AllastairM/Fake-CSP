@@ -9,8 +9,9 @@ Delivery runs right after a publish and on every worker pass. A region that cann
 active version and its delivery stays pending (shown in the Configuration Studio) until a later pass reaches it.
 Only the home region delivers: in a regional cell other than the home one, `deliver` does nothing.
 
-Other regions are opened through `DatabaseProvider.replica_database`, and only the two configuration collections
-are used through `Replica`.
+Other regions are opened through `DatabaseProvider.replica_database`, and only the configuration collections are
+used through `Replica`: the lifecycle's versions and activations, and (V2 Phase 6, CSP-D-144) published surveys,
+which keep their own immutable versions (`survey_versions`) and a header (`surveys`, without the draft).
 """
 from __future__ import annotations
 
@@ -46,6 +47,14 @@ class Replica:
     def latest(self, key: str) -> dict | None:
         return _latest(self._db, key)
 
+    @property
+    def survey_versions(self):
+        return self._db.survey_versions
+
+    @property
+    def surveys(self):
+        return self._db.surveys
+
 
 def replica(platform, tenant: dict, region: str) -> Replica:
     return Replica(platform.provider.replica_database(tenant, region), region)
@@ -61,6 +70,67 @@ def _copy(coll, doc: dict) -> None:
         coll.insert_one(doc)
     except DuplicateKeyError as exc:  # same activation number, different activation
         raise ReplicaConflict(f"{doc['_id']} clashes") from exc
+
+
+def _copy_survey(rep: Replica, home_db, pub: dict) -> None:
+    """A survey version (insert-only, by id and checksum) and then the survey's header, replaced only by a newer
+    one (`seq`), so repeated or out-of-order deliveries end on the latest. The region's copy has no editable draft:
+    it shows the current version's content."""
+    if pub.get("version_id"):
+        v = home_db.survey_versions.find_one({"_id": pub["version_id"]})
+        have = rep.survey_versions.find_one({"_id": v["_id"]}, {"checksum": 1})
+        if have is None:
+            try:
+                rep.survey_versions.insert_one(v)
+            except DuplicateKeyError as exc:  # same survey and number, another version
+                raise ReplicaConflict(f"{v['_id']} clashes") from exc
+        elif have.get("checksum") != v.get("checksum"):
+            raise ReplicaConflict(f"{v['_id']} differs")
+    header = dict(pub["header"])
+    cur = home_db.survey_versions.find_one({"_id": header.get("current_version_id")}) \
+        if header.get("current_version_id") else None
+    from ..services import surveys
+    draft = {k: cur.get(k) for k in surveys.VERSIONED} if cur else None
+    doc = {"_id": pub["survey_id"], **header, "draft": draft, "draft_changed": False, "fanout_seq": pub["seq"],
+           "replica": True}
+    old = rep.surveys.find_one({"_id": pub["survey_id"]}, {"fanout_seq": 1})
+    if old is None:
+        try:
+            rep.surveys.insert_one(doc)
+        except DuplicateKeyError as exc:  # another survey has this name in the region
+            raise ReplicaConflict(f"{pub['survey_id']} name clash") from exc
+    elif (old.get("fanout_seq") or 0) < pub["seq"]:
+        rep.surveys.replace_one({"_id": pub["survey_id"]}, doc)
+
+
+def _deliver_surveys(platform, tenant: dict, home_db, targets: list[str], now: datetime, out: dict) -> None:
+    for pub in home_db.survey_publications.find({"done": False}).sort([("created_at", 1), ("seq", 1)]):
+        delivered, failed = dict(pub.get("delivered") or {}), {}
+        for region in targets:
+            if region in delivered:
+                continue
+            try:
+                _copy_survey(replica(platform, tenant, region), home_db, pub)
+                delivered[region] = now
+                out["delivered"] += 1
+            except Exception as exc:  # noqa: BLE001 - unreachable, refused or conflicting: retried next pass
+                failed[region] = {"error": type(exc).__name__, "at": now}
+                out["failed"] += 1
+                logger.warning("survey_fanout_failed", extra={"tenant_id": tenant["_id"], "region": region,
+                                                              "error": type(exc).__name__})
+        done = all(r in delivered for r in targets)
+        out["pending"] += 0 if done else 1
+        home_db.survey_publications.update_one({"_id": pub["_id"]}, {
+            "$set": {"delivered": delivered, "failed": failed, "done": done, "finished_at": now if done else None},
+            "$inc": {"attempts": 1}})
+
+
+def survey_pending(db, survey_id: str | None = None) -> list[dict]:
+    """Survey changes not yet delivered to every region (home region database)."""
+    q: dict = {"done": False}
+    if survey_id:
+        q["survey_id"] = survey_id
+    return list(db.survey_publications.find(q).sort("created_at", 1))
 
 
 def _home_db(platform, tenant: dict):
@@ -108,6 +178,20 @@ def deliver(platform, tenant_id: str, now: datetime | None = None) -> dict:
     return out
 
 
+def deliver_surveys(platform, tenant_id: str, now: datetime | None = None) -> dict:
+    """Copy every pending survey change to the regions it has not reached (CSP-D-144). Returns counts."""
+    tenant = platform.control.tenant(tenant_id)
+    out = {"delivered": 0, "pending": 0, "failed": 0}
+    if not tenant or tenant.get("status") != "active":
+        return out
+    home_db = _home_db(platform, tenant)
+    if home_db is None:
+        return out
+    targets = [r for r in tenant.get("regions") or {} if r != tenant["home_region"]]
+    _deliver_surveys(platform, tenant, home_db, targets, now or utcnow(), out)
+    return out
+
+
 def deliver_all(platform, now: datetime | None = None) -> dict[str, dict]:
     """One pass for every tenant whose home region this cell serves (every tenant outside a cell)."""
     out = {}
@@ -116,6 +200,7 @@ def deliver_all(platform, now: datetime | None = None) -> dict[str, dict]:
             continue
         try:
             out[t["_id"]] = deliver(platform, t["_id"], now)
+            out[t["_id"]]["surveys"] = deliver_surveys(platform, t["_id"], now)
         except Exception:  # noqa: BLE001 - one tenant's failure must not stop the others
             logger.exception("config_fanout_error", extra={"tenant_id": t["_id"]})
     return out

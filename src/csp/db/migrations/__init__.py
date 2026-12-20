@@ -75,6 +75,16 @@ def _prompt_studio(db: Database) -> None:
     db.ai_requests.create_index([("capabilities", 1), ("processed_at", -1)])
 
 
+def _survey_studio(db: Database) -> None:
+    """V2 Phase 6 (CSP-D-144, CSP-D-146): the question library and the queue of survey changes still to reach the
+    tenant's other regions. Index only. Versions published earlier keep their stored content: they have no
+    branching, eligibility or schedule, which reads as none (every customer account, no schedule)."""
+    db.survey_questions.create_index([("status", 1), ("text", 1)])
+    db.survey_questions.create_index([("starter_key", 1)], sparse=True)
+    db.survey_publications.create_index([("done", 1), ("created_at", 1)])
+    db.survey_publications.create_index([("survey_id", 1), ("done", 1)])
+
+
 STEPS: list[Step] = [
     Step(1, "v1_baseline", _v1_baseline),
     Step(2, "schema_migrations_index", _migrations_index),
@@ -82,6 +92,7 @@ STEPS: list[Step] = [
     Step(4, "sync_checkpoint_region", _sync_checkpoint_region),
     Step(5, "dashboards", _dashboards),
     Step(6, "prompt_studio", _prompt_studio),
+    Step(7, "survey_studio", _survey_studio),
 ]
 
 LATEST = STEPS[-1].number
@@ -95,6 +106,14 @@ def version(db: Database) -> int:
     """The highest step that finished, or 0 for a database the runner has never touched."""
     done = [n for n, d in applied(db).items() if d.get("outcome") == "succeeded"]
     return max(done, default=0)
+
+
+def mark_home_region(db: Database, home_region: str) -> bool:
+    """V2 Phase 6 (CSP-D-144): the tenant's home region is a control-plane fact the steps cannot see. The runner
+    writes it into the marker of databases provisioned before Phase 6, so a non-home region stops treating itself as
+    home (until then `surveys.is_home` reads a marker without it as home, which holds for single-region tenants)."""
+    return db.meta.update_one({"_id": "tenant", "home_region": {"$exists": False}},
+                              {"$set": {"home_region": home_region}}).modified_count == 1
 
 
 def migrate(db: Database, target: int | None = None) -> list[int]:

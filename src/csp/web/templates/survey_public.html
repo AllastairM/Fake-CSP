@@ -8,19 +8,24 @@
   <title>{{ (v.name if v and state == 'form' else title) or 'Survey' }}</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/static/style.css">
+  {% if state == 'form' %}<script src="/static/survey.js" defer></script>{% endif %}
 </head>
-<body class="public{{ ' embed' if embed }}">
+<body class="public {{ brand.theme_class }}{{ ' embed' if embed }}{{ ' preview-' ~ device if preview }}">
+{% if preview %}<div class="flash warning preview-bar"><strong>Preview{{ ' of version ' ~ v.version if v.version else ' of the draft' }}, {{ 'phone' if device == 'mobile' else 'desktop' }} width.</strong> This is what respondents see. Nothing you enter is recorded.
+  <a href="?{{ 'version=' ~ v.version ~ '&' if v.version }}device=desktop">Desktop</a> · <a href="?{{ 'version=' ~ v.version ~ '&' if v.version }}device=mobile">Phone</a> · <a href="{{ back }}">Back to the survey</a></div>{% endif %}
 <main id="main" class="public-main">
-{% if preview %}<div class="flash warning"><strong>Preview{{ ' of version ' ~ v.version if v.version else ' of the draft' }}.</strong> This is what respondents see. Nothing you enter is recorded. <a href="{{ back }}">Back to the survey</a></div>{% endif %}
+{% if brand.display_name and not embed %}<p class="brand-name">{{ brand.display_name }}</p>{% endif %}
 {% if state == 'form' %}
   <h1>{{ v.name }}</h1>
-  {% if v.intro %}<p>{{ v.intro }}</p>{% endif %}
+  {% set intro = v.intro or brand.intro %}
+  {% if intro %}<p>{{ intro }}</p>{% endif %}
   {% if v.anonymity == 'anonymous' %}<p class="small muted">This survey is anonymous: we do not record who you are or which organisation you are with.</p>
   {% elif v.anonymity == 'hide_person' %}<p class="small muted">Your answers are recorded for your organisation, not for you personally.</p>{% endif %}
   {% if error %}<div class="flash error" role="alert">{{ error }}</div>{% endif %}
-  <form method="post" action="{{ '/s/' ~ token ~ ('?embed=1' if embed else '') if not preview else '#' }}" class="stack public-form">
+  <form method="post"{% if preview %} action="#"{% endif %} class="stack public-form" data-survey-form>
     {% for q in v.questions %}
     {% set a = answers.get(q.key) %}
+    <div class="survey-q" data-key="{{ q.key }}" data-kind="{{ q.kind }}" data-rules="{{ rules_json.get(q.key, '[]') }}"{% if q.required %} data-required="1"{% endif %}>
     {% if q.kind == 'rating' %}
     <fieldset class="scale">
       <legend>{{ q.text }}{% if q.required %} <span class="muted">(required)</span>{% endif %}</legend>
@@ -40,19 +45,24 @@
     <div class="field"><label for="t-{{ q.key }}">{{ q.text }}{% if q.required %} <span class="muted">(required)</span>{% endif %}</label>
       <textarea id="t-{{ q.key }}" name="a_{{ q.key }}" rows="4" maxlength="2000"{{ ' required' if q.required }}>{{ a or '' }}</textarea></div>
     {% endif %}
+    </div>
     {% endfor %}
     <p class="small muted">Please do not include personal details such as health, payment or identity information.</p>
+    {% if v.questions | selectattr('branches') | list %}<p class="small muted survey-nojs">Some questions may not apply to you, depending on your answers. Leave those blank.</p>{% endif %}
     <div class="inline">
       <button class="btn" type="submit"{{ ' disabled' if preview }}>Send feedback</button>
     </div>
   </form>
   {% if embed and dist and dist.channel == 'in_app' and not preview %}
-  <form method="post" action="/s/{{ token }}/dismiss"><button class="btn link" type="submit">Not now</button></form>
+  <form method="post" action="{{ token }}/dismiss"><button class="btn link" type="submit">Not now</button></form>
   {% endif %}
   {% if expires %}<p class="small muted">Open until {{ expires }}.</p>{% endif %}
 {% else %}
   <h1>{{ title }}</h1>
   {% if message %}<p>{{ message }}</p>{% endif %}
+{% endif %}
+{% if not embed and (brand.footer or brand.privacy_url) %}
+<footer class="brand-footer small muted">{{ brand.footer }}{% if brand.privacy_url %} <a href="{{ brand.privacy_url }}" rel="noopener noreferrer">Privacy notice</a>{% endif %}</footer>
 {% endif %}
 </main>
 </body>

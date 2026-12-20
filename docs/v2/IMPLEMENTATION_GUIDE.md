@@ -149,6 +149,11 @@ injection in source content is treated as data; failures are safe and observable
 
 ### Phase 6 – Survey Studio
 
+**Status: built, at the acceptance gate** (report: [phase-6/PHASE_6_REPORT.md](phase-6/PHASE_6_REPORT.md)).
+Decisions CSP-D-144 to CSP-D-149 are proposed for the project owner. Surveys keep V1's own immutable versions,
+authored in the home region and copied to the others; branding is a configuration type and the email provider is still
+to choose (D-09 sender model settled).
+
 Work: question library, branching and skip logic, branding, distribution triggers, previews, on top of V1's immutable
 survey versions; survey email sender model (D-09).
 

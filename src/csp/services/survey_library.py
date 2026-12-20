@@ -71,7 +71,10 @@ LIBRARY = (
 
 
 def ensure(db: Database) -> int:
-    """Install any starter survey that is missing (by `library_key`). Returns how many were added."""
+    """Install any starter survey that is missing (by `library_key`). Returns how many were added. Only in the
+    tenant's home region: other regions receive the published starters by fan-out (CSP-D-144)."""
+    if not surveys.is_home(db):
+        return 0
     n = 0
     for key, name, type_, aliases, description, build in LIBRARY:
         if db.surveys.find_one({"library_key": key}, {"_id": 1}):

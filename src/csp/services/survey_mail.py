@@ -8,6 +8,10 @@ No customer email provider is approved yet, so the sender sits behind a small in
   package). It is refused at start-up unless ``EMAIL_PROVIDER_APPROVED=true`` and every SMTP setting is given:
   choosing a provider needs an approval decision, a data processing agreement and in-region sending.
 
+**Sender model (V2 D-09, CSP-D-147).** There is one platform sender for every tenant. A message carries the
+tenant's sender name (shown as the From display name, with the platform's own address) and the tenant's reply-to
+address, both from the tenant's survey branding. Tenants never supply mail servers, credentials or From addresses.
+
 Whatever the sender, production never keeps a usable survey link at rest: once a message has been handed over, its
 stored body has the link replaced with "[survey link]". The link is a bearer token for one response.
 """
@@ -28,6 +32,8 @@ class Message:
     subject: str
     body: str
     message_id: str
+    from_name: str = ""  # the tenant's sender name (display name only)
+    reply_to: str = ""  # the tenant's reply-to address
 
 
 class Rejected(Exception):
@@ -62,7 +68,11 @@ class SmtpSender:
 
     def send(self, msg: Message) -> str:
         em = EmailMessage()
-        em["From"], em["To"], em["Subject"] = self.from_addr, msg.to, msg.subject
+        from email.utils import formataddr
+        em["From"] = formataddr((msg.from_name, self.from_addr)) if msg.from_name else self.from_addr
+        em["To"], em["Subject"] = msg.to, msg.subject
+        if msg.reply_to:
+            em["Reply-To"] = msg.reply_to
         em["Message-ID"] = f"<{msg.message_id}@fake-csp>"
         em.set_content(msg.body)
         with self._smtp(self.host, self.port, timeout=self.timeout) as s:

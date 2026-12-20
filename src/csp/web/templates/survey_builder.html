@@ -8,12 +8,18 @@
     <p class="muted">{{ types.get(s.type, s.type) }} · {% if s.current_version %}version {{ s.current_version }} published {{ fdt(s.published_at) }}{% if s.draft_changed %}; the draft has unpublished changes{% endif %}{% else %}not published yet{% endif %} · {{ n_responses }} response{{ 's' if n_responses != 1 }}</p>
     {% if s.description %}<p>{{ s.description }}</p>{% endif %}</div>
   <div class="actions inline">
-    <a class="btn secondary" href="/surveys/{{ s._id }}/preview">Preview draft</a>
+    {% if s.draft and home %}<a class="btn secondary" href="/surveys/{{ s._id }}/preview">Preview draft</a>
+    <a class="btn secondary" href="/surveys/{{ s._id }}/preview?device=mobile">Preview on a phone</a>{% endif %}
     {% if n_responses %}<a class="btn secondary" href="/surveys/results?survey={{ s._id }}">Results</a>{% endif %}
     {% if can_send %}<a class="btn" href="/surveys/{{ s._id }}/send">Send</a>{% endif %}
   </div>
 </div>
 
+{% if not home %}
+<div class="flash info">Surveys are changed in the tenant's home region ({{ home_region }}). This region shows the versions published there.</div>
+{% elif pending %}
+<div class="flash warning">{{ pending }} change{{ 's' if pending != 1 }} to this survey {{ 'have' if pending != 1 else 'has' }} not reached every region yet. The worker keeps trying.</div>
+{% endif %}
 {% if can_edit and problems %}
 <div class="flash warning"><strong>Before this can be published:</strong><ul>{% for p in problems %}<li>{{ p }}</li>{% endfor %}</ul></div>
 {% endif %}
@@ -29,6 +35,8 @@
       <span class="badge">{{ kinds[q.kind] }}</span>{% if q.primary %} <span class="badge info">{{ metrics[d.metric] }} question</span>{% endif %}</p>
     {% if q.kind == 'rating' %}<p class="small muted">Scale {{ q.scale.min }} ({{ q.scale.low or '—' }}) to {{ q.scale.max }} ({{ q.scale.high or '—' }})</p>
     {% elif q.options %}<p class="small muted">Options: {{ q.options | join(' · ') }}</p>{% endif %}
+    {% if q.library_id %}<p class="small muted">From the question library.</p>{% endif %}
+    {% if q.branches %}<ul class="small rule-list">{% for r in q.branches %}<li>{{ describe_rule(q, r, labels) }}</li>{% endfor %}</ul>{% endif %}
     {% if can_edit %}
     <details{{ ' open' if selected == q.key }}><summary>Edit</summary>
       <form method="post" action="/surveys/{{ s._id }}/questions/{{ q.key }}" class="stack">{{ csrf_input() }}<input type="hidden" name="version" value="{{ s.version }}">
@@ -46,6 +54,21 @@
         {% elif q.kind in ('single', 'multiple') %}
         <div class="field"><label for="qo-{{ q.key }}">Options, one per line (2 to 10)</label><textarea id="qo-{{ q.key }}" name="options" rows="4">{{ (q.options or []) | join('\n') }}</textarea></div>
         {% endif %}
+        {% if q.kind in ops %}
+        {% set later = d.questions[loop.index:] %}
+        <fieldset><legend>Branching: after this question</legend>
+          <p class="small muted">Rules are tried in order; the first that matches decides where the respondent goes. With no match, the next question follows. Rules can only skip forward.</p>
+          {% for i in range(1, max_branches + 1) %}{% set r = (q.branches or [])[i - 1] if (q.branches or []) | length >= i else {} %}
+          <div class="form-grid">
+            <div class="field"><label for="b{{ i }}op-{{ q.key }}">Rule {{ i }}: if the answer</label><select id="b{{ i }}op-{{ q.key }}" name="b{{ i }}_op"><option value="">No rule</option>{% for k, l in ops[q.kind].items() %}<option value="{{ k }}"{{ ' selected' if r.op == k }}>{{ l }}</option>{% endfor %}</select></div>
+            <div class="field"><label for="b{{ i }}v-{{ q.key }}">Value</label>
+              {% if q.kind == 'rating' %}<input id="b{{ i }}v-{{ q.key }}" name="b{{ i }}_value" type="number" min="{{ q.scale.min }}" max="{{ q.scale.max }}" value="{{ r.value if r.value is not none }}">
+              {% else %}<select id="b{{ i }}v-{{ q.key }}" name="b{{ i }}_value">{% for o in q.options %}<option value="{{ o }}"{{ ' selected' if r.value == o }}>{{ o }}</option>{% endfor %}</select>{% endif %}</div>
+            <div class="field"><label for="b{{ i }}g-{{ q.key }}">Go to</label><select id="b{{ i }}g-{{ q.key }}" name="b{{ i }}_goto">{% for x in later %}<option value="{{ x.key }}"{{ ' selected' if r.goto == x.key }}>{{ labels[x.key] | capitalize }}: {{ x.text | truncate(40) }}</option>{% endfor %}<option value="end"{{ ' selected' if r.goto == 'end' }}>The end of the survey</option></select></div>
+          </div>
+          {% endfor %}
+        </fieldset>
+        {% endif %}
         <button class="btn small" type="submit">Save question</button>
       </form>
       <div class="inline">
@@ -62,6 +85,13 @@
     <div class="field"><label for="add-kind">Add a question</label><select id="add-kind" name="kind">{% for k, l in kinds.items() %}<option value="{{ k }}">{{ l }}</option>{% endfor %}</select></div>
     <button class="btn secondary" type="submit">Add</button>
   </form>
+  {% if library %}
+  <form method="post" action="/surveys/{{ s._id }}/library-question" class="inline">{{ csrf_input() }}<input type="hidden" name="version" value="{{ s.version }}">
+    <div class="field"><label for="add-lib">Add from the question library</label><select id="add-lib" name="question_id">{% for lq in library %}<option value="{{ lq._id }}">{{ lq.text | truncate(70) }} ({{ kinds[lq.kind] }}{{ ', ' ~ metrics[lq.metric] if lq.metric }})</option>{% endfor %}</select></div>
+    <button class="btn secondary" type="submit">Add a copy</button>
+  </form>
+  <p class="small muted">A library question is copied into the draft; later changes to the library do not change this survey. <a href="/surveys?view=library">Manage the library</a></p>
+  {% endif %}
   {% endif %}
 </div>
 </div>
@@ -72,6 +102,7 @@
   <form method="post" action="/surveys/{{ s._id }}/settings" class="stack">{{ csrf_input() }}<input type="hidden" name="version" value="{{ s.version }}">
     <fieldset><legend>Who a response is attributed to</legend>
       {% for k, l in anonymity.items() %}<div class="field check"><input id="an-{{ k }}" type="radio" name="anonymity" value="{{ k }}"{{ ' checked' if d.anonymity == k }}><label for="an-{{ k }}">{{ l }}</label></div>{% endfor %}
+      <p class="small muted">With either hidden level, times keep only the day and small groups show no figures. Hiding the person still keeps the account, so an answer from an account with a single contact can be traced to that contact.</p>
     </fieldset>
     <div class="form-grid">
       <div class="field"><label for="st-exp">Invitations expire after (days, 1 to 90)</label><input id="st-exp" name="expires_after_days" type="number" min="1" max="90" value="{{ d.expires_after_days }}"></div>
@@ -91,6 +122,30 @@
     <dt>Reminders</dt><dd>{{ d.reminder_days | join(', ') or 'None' }}{{ ' days' if d.reminder_days }}</dd>
     <dt>Email subject</dt><dd>{{ d.email_subject }}</dd>
   </dl>
+  {% endif %}
+</div>
+
+<div class="card">
+  <h2>Who it may reach</h2>
+  {% set el = d.eligibility or {} %}{% set sc = d.schedule or {} %}
+  {% if can_edit %}
+  <form method="post" action="/surveys/{{ s._id }}/distribution" class="stack">{{ csrf_input() }}<input type="hidden" name="version" value="{{ s.version }}">
+    <p class="small muted">Every way the survey is sent (by a person, a playbook, an automation, in-app, a link for an account or the schedule) reaches only customer accounts that match. Leave a field empty to allow every value.</p>
+    {% for f, label in segment_fields.items() %}
+    <fieldset><legend>{{ label }}</legend>
+      {% for val in filter_values.get(f, []) %}<div class="field check"><input id="el-{{ f }}-{{ loop.index }}" type="checkbox" name="elig_{{ f }}" value="{{ val }}"{{ ' checked' if val in (el.filters or {}).get(f, []) }}><label for="el-{{ f }}-{{ loop.index }}">{{ val }}</label></div>{% else %}<p class="small muted">No values among customer accounts.</p>{% endfor %}
+    </fieldset>
+    {% endfor %}
+    <div class="form-grid">
+      <div class="field"><label for="sc-days">Send again to each eligible account</label><select id="sc-days" name="every_days">{% for n in schedule_days %}<option value="{{ n }}"{{ ' selected' if (sc.every_days or 0) == n }}>{{ 'Never (no schedule)' if n == 0 else 'Every ' ~ n ~ ' days' }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="sc-aud">Scheduled survey goes to</label><select id="sc-aud" name="audience">{% for r, l in audiences %}<option value="{{ r }}"{{ ' selected' if (sc.audience or 'primary') == r }}>{{ l }}</option>{% endfor %}</select></div>
+    </div>
+    <p class="small muted">A schedule sends once per account and period, through the same path as a playbook step: the quiet period and open invitations still apply.</p>
+    <button class="btn small" type="submit">Save to the draft</button>
+  </form>
+  {% else %}
+  <dl class="kv"><dt>Eligible</dt><dd>{{ describe_eligibility(el) }}</dd>
+    <dt>Schedule</dt><dd>{{ 'Every ' ~ sc.every_days ~ ' days' if sc.every_days else 'None' }}</dd></dl>
   {% endif %}
 </div>
 
@@ -117,7 +172,9 @@
   {% endif %}
   <h3>Published versions</h3>
   {% if versions %}
-  <ul class="plain">{% for v in versions %}<li>Version {{ v.version }} · {{ fdt(v.published_at) }} · {{ names.get(v.published_by, 'installed with the CSP') if v.published_by else 'installed with the CSP' }} · {{ sv.anon(v.anonymity) }} · <a href="/surveys/{{ s._id }}/preview?version={{ v.version }}">Preview</a> <span class="small muted mono">{{ v.checksum }}</span></li>{% endfor %}</ul>
+  <ul class="plain">{% for v in versions %}<li>Version {{ v.version }}{% if v.version == s.current_version %} <span class="badge good"><span aria-hidden="true">✓</span> Current</span>{% elif v.version in retired %} <span class="badge"><span aria-hidden="true">·</span> Retired</span>{% endif %} · {{ fdt(v.published_at) }} · {{ names.get(v.published_by, 'installed with the CSP') if v.published_by else 'installed with the CSP' }} · {{ sv.anon(v.anonymity) }} · <a href="/surveys/{{ s._id }}/preview?version={{ v.version }}">Preview</a> <span class="small muted mono">{{ v.checksum }}</span>
+    {% if can_manage and v.version != s.current_version and v.version not in retired %}<form method="post" action="/surveys/{{ s._id }}/versions/{{ v.version }}/retire" class="inline">{{ csrf_input() }}<button class="btn small secondary" type="submit">Retire</button></form>{% endif %}</li>{% endfor %}</ul>
+  <p class="small muted">Retiring a version closes its open invitations. Responses already given keep the version they answered.</p>
   {% else %}<p class="empty">Not published yet.</p>{% endif %}
 </div>
 </div>

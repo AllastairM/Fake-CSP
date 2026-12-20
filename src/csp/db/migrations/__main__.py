@@ -9,7 +9,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from . import LATEST, MigrationError, migrate, version
+from . import LATEST, MigrationError, mark_home_region, migrate, version
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -33,6 +33,7 @@ def main(argv: list[str] | None = None) -> int:
         for region, route in t["regions"].items():
             db = platform.provider.client(route.get("cluster") or "default")[route["db_name"]]
             if args.command == "run":
+                mark_home_region(db, t["home_region"])
                 try:
                     migrate(db)
                 except MigrationError as exc:

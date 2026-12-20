@@ -3,6 +3,7 @@
 {% import "_config_revenue_settings.html" as rsf with context %}
 {% import "_config_dashboard_defaults.html" as ddf with context %}
 {% import "_config_prompt.html" as pf with context %}
+{% import "_config_survey_branding.html" as sbf with context %}
 {% block title %}{{ t.title }} · Configuration{% endblock %}
 {% macro val(v) -%}
 {%- if v is sameas true %}Yes{% elif v is sameas false %}No{% elif v is none %}—{% elif v is iterable and v is not string %}{% set names = [] %}{% for x in v %}{% set _ = names.append(x.name if x is mapping else value_labels.get(x, x)) %}{% endfor %}{{ (names | join(', ')) or 'None' }}{% elif v is string %}{{ value_labels.get(v, v) }}{% else %}{{ v }}{% endif -%}
@@ -64,6 +65,7 @@
   <form method="post" action="/config/{{ t.key }}/draft">{{ csrf_input() }}
     {% if t.key == 'revenue_settings' %}{{ rsf.fields(payload, field_errors, segment_fields, components, False) }}{% endif %}
     {% if t.key == 'dashboard_defaults' %}{{ ddf.fields(payload, field_errors, roles, teams, shared_dashboards) }}{% endif %}
+    {% if t.key == 'survey_branding' %}{{ sbf.fields(payload, field_errors, themes) }}{% endif %}
     {% if cap %}{{ pf.fields(payload, field_errors, cap, sources, never_sources, sections, actions, variables, providers) }}{% endif %}
     <p><button class="btn secondary" type="submit">Save draft</button></p>
   </form>

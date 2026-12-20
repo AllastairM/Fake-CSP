@@ -20,6 +20,12 @@ The formulas that turn these into NPS, CSAT % and CES are in `survey_analytics` 
 * ``hide_person``: the account is kept (the response feeds account health and analytics) but the contact is never
   stored on the response, and the time is kept to the day only.
 * ``anonymous``: neither account nor contact is stored; the response counts only in survey-wide results.
+
+**V2 Phase 6 (Survey Studio).** A version also holds its branching rules (on each question), its eligibility and its
+schedule (`survey_logic`). Surveys are tenant-wide configuration: drafts, publishing, retiring and archiving happen
+in the tenant's home region only, and each change is copied to the other regions (`record_publication`, delivered
+by `config_studio.fanout`), where the survey is read-only (CSP-D-144). A version can be retired: its open
+invitations stop taking responses, and responses already given keep it.
 """
 from __future__ import annotations
 
@@ -35,7 +41,7 @@ from pymongo.errors import DuplicateKeyError
 from ..audit import audit, diff
 from ..db import new_id, utcnow
 from ..security import CurrentUser, Forbidden, can
-from . import Invalid, workflow
+from . import Invalid, survey_logic, workflow
 
 TYPES = {"nps": "NPS", "csat": "CSAT", "ces": "CES", "relationship": "Relationship", "onboarding": "Onboarding feedback",
          "post_support": "Post-support", "renewal": "Renewal", "custom": "Custom"}
@@ -146,10 +152,25 @@ def resolve(db: Database, config: dict) -> dict | None:
 
 # ---- editing ----------------------------------------------------------------------------------------
 
+def is_home(db: Database) -> bool:
+    """Whether this database is the tenant's home region, where surveys are changed (CSP-D-113, CSP-D-144).
+    A database whose marker does not name the home region (single-region and pre-Phase 6 tenants) is its own."""
+    marker = db.meta.find_one({"_id": "tenant"}) or {}
+    return marker.get("home_region") in (None, marker.get("region"))
+
+
+def require_home(db: Database) -> None:
+    if not is_home(db):
+        home = (db.meta.find_one({"_id": "tenant"}) or {}).get("home_region")
+        raise Invalid(f"Surveys are changed in the tenant's home region ({home}). This region uses the versions "
+                      "published there.")
+
+
 def _require(db: Database, user: CurrentUser, action: str, record_id: str | None = None) -> None:
     if not can(user, "survey_template", "write"):
         audit(db, user, "permission_denied", "survey_template", record_id, detail={"action": action})
         raise Forbidden("Only CS Ops and CS leaders can change surveys.")
+    require_home(db)
 
 
 def _question(key: str, kind: str, text: str, metric: str | None = None) -> dict:
@@ -172,7 +193,8 @@ def blank_draft(type_: str) -> dict:
     questions.append(_question(f"q{len(questions) + 1}", "text", "What is the main reason for your answer?"))
     return {"metric": metric, "anonymity": "none", "questions": questions, "intro": "", "thanks":
             "Thank you for your feedback.", "email_subject": DEFAULT_SUBJECT, "email_body": DEFAULT_BODY,
-            "expires_after_days": 14, "reminder_days": [3, 7]}
+            "expires_after_days": 14, "reminder_days": [3, 7], "eligibility": survey_logic.default_eligibility(),
+            "schedule": survey_logic.default_schedule()}
 
 
 def _details(db: Database, form: dict, survey_id: str | None) -> dict:
@@ -190,6 +212,7 @@ def create(db: Database, user: CurrentUser | None, form: dict, draft: dict | Non
            library_key: str | None = None, aliases: list[str] | None = None) -> str:
     if user is not None:
         _require(db, user, "create")
+    require_home(db)
     fields = _details(db, form, None)
     now = utcnow()
     doc = {"_id": new_id("srv"), **fields, "status": "draft", "draft": copy.deepcopy(draft or blank_draft(fields["type"])),
@@ -232,10 +255,13 @@ def update_details(db: Database, user: CurrentUser, survey_id: str, form: dict) 
     if fields["type"] != s["type"] and s.get("current_version"):
         raise Invalid("The type of a published survey cannot change. Duplicate it instead.")
     if fields["type"] != s["type"]:  # an unpublished survey can change type: reset the primary question
-        draft = blank_draft(fields["type"]) | {k: draft[k] for k in ("intro", "thanks", "email_subject", "email_body",
-                                                                     "expires_after_days", "reminder_days", "anonymity")}
+        keep = ("intro", "thanks", "email_subject", "email_body", "expires_after_days", "reminder_days", "anonymity",
+                "eligibility", "schedule")
+        draft = blank_draft(fields["type"]) | {k: draft[k] for k in keep if k in draft}
     _save(db, user, s, {**fields, "draft": draft}, "survey_details_updated",
           diff({k: s.get(k) for k in fields}, fields))
+    if s.get("current_version"):  # the name and description other regions show
+        record_publication(db, survey_id, None, utcnow())
 
 
 def _int(form: dict, key: str, lo: int, hi: int, label: str) -> int:
@@ -286,6 +312,19 @@ def update_settings(db: Database, user: CurrentUser, survey_id: str, form: dict)
           diff({k: s["draft"].get(k) for k in keys}, {k: new[k] for k in keys}))
 
 
+def update_distribution(db: Database, user: CurrentUser, survey_id: str, form: dict, rules: list[str]) -> None:
+    """Eligibility and schedule of the draft (`survey_logic`)."""
+    _require(db, user, "update", survey_id)
+    s = _locked(db, survey_id, form.get("version"))
+    eligibility = survey_logic.check_eligibility(survey_logic.eligibility_from_form(form))
+    schedule = survey_logic.check_schedule({"every_days": form.get("every_days"), "audience": form.get("audience")},
+                                           rules)
+    before = {"eligibility": s["draft"].get("eligibility"), "schedule": s["draft"].get("schedule")}
+    after = {"eligibility": eligibility, "schedule": schedule}
+    _save(db, user, s, {"draft.eligibility": eligibility, "draft.schedule": schedule}, "survey_draft_saved",
+          diff(before, after))
+
+
 def _next_key(questions: list[dict]) -> str:
     used = {q["key"] for q in questions}
     n = len(questions) + 1
@@ -332,6 +371,14 @@ def update_question(db: Database, user: CurrentUser, survey_id: str, key: str, f
         q["scale"] = {"min": lo, "max": hi,
                       "low": workflow.clean_text(form.get("scale_low"), "low label", 40) or "",
                       "high": workflow.clean_text(form.get("scale_high"), "high label", 40) or ""}
+    if q["kind"] in survey_logic.OPS:
+        rules = survey_logic.branches_from_form(q, form)
+        keys_after = [x["key"] for x in questions[questions.index(q) + 1:]]
+        issues = [m for i, r in enumerate(rules)
+                  for m in survey_logic.rule_problems(q, r, keys_after, f"Rule {i + 1}")]
+        if issues:
+            raise Invalid(" ".join(issues))
+        q["branches"] = rules
     _save(db, user, s, {"draft.questions": questions}, "survey_draft_saved")
 
 
@@ -374,6 +421,10 @@ def problems(s: dict) -> list[str]:
             out.append(f"“{q['text']}” needs at least two options.")
     if "{link}" not in (d.get("email_body") or ""):
         out.append("The invitation text must include {link}.")
+    out += survey_logic.graph_problems(d.get("questions") or [], d.get("metric") if d.get("metric") in METRICS else None)
+    if (d.get("schedule") or {}).get("every_days") and d.get("anonymity") == "anonymous":
+        out.append("A fully anonymous survey cannot be scheduled: a schedule sends to named contacts. Use a link "
+                   "for anyone instead.")
     return out
 
 
@@ -382,19 +433,39 @@ def _checksum(content: dict) -> str:
 
 
 VERSIONED = ("metric", "anonymity", "questions", "intro", "thanks", "email_subject", "email_body",
-             "expires_after_days", "reminder_days")
+             "expires_after_days", "reminder_days", "eligibility", "schedule")
+# What other regions receive of a survey (never its draft, which stays in the home region)
+HEADER = ("name", "type", "description", "status", "current_version", "current_version_id", "published_at",
+          "published_by", "library_key", "aliases", "retired_versions", "created_at", "updated_at", "version")
+
+
+def retired(s: dict | None) -> set[int]:
+    return set((s or {}).get("retired_versions") or [])
+
+
+def record_publication(db: Database, survey_id: str, version_id: str | None, now: datetime) -> None:
+    """Queue the survey's current header (and a new version) for the tenant's other regions (`fanout`)."""
+    s = get(db, survey_id)
+    if s is None:
+        return
+    header = {k: copy.deepcopy(s.get(k)) for k in HEADER}
+    db.survey_publications.insert_one({"_id": new_id("spub"), "survey_id": survey_id, "seq": s["version"],
+                                       "version_id": version_id, "header": header, "created_at": now,
+                                       "delivered": {}, "failed": {}, "done": False, "attempts": 0})
 
 
 def publish(db: Database, user: CurrentUser | None, survey_id: str, expected=None, now: datetime | None = None) -> int:
     if user is not None:
         _require(db, user, "publish", survey_id)
+    require_home(db)
     s = _locked(db, survey_id, expected)
     issues = problems(s)
     if issues:
         raise Invalid("Fix these before publishing: " + " ".join(issues))
     now = now or utcnow()
-    content = {k: copy.deepcopy(s["draft"][k]) for k in VERSIONED} | {"name": s["name"], "type": s["type"],
-                                                                       "description": s.get("description")}
+    defaults = {"eligibility": survey_logic.default_eligibility(), "schedule": survey_logic.default_schedule()}
+    content = {k: copy.deepcopy(s["draft"].get(k, defaults.get(k))) for k in VERSIONED} | {
+        "name": s["name"], "type": s["type"], "description": s.get("description")}
     last = db.survey_versions.find_one({"survey_id": survey_id}, sort=[("version", -1)])
     if last and last["checksum"] == _checksum(content) and not s.get("draft_changed"):
         raise Invalid("Nothing has changed since the last published version.")
@@ -409,7 +480,64 @@ def publish(db: Database, user: CurrentUser | None, survey_id: str, expected=Non
         "status": "published", "current_version": number, "current_version_id": vdoc["_id"], "draft_changed": False,
         "published_at": now, "published_by": getattr(user, "id", None), "updated_at": now}, "$inc": {"version": 1}})
     audit(db, user, "survey_published", "survey", survey_id, detail={"version": number})
+    record_publication(db, survey_id, vdoc["_id"], now)
     return number
+
+
+def retire_version(db: Database, user: CurrentUser, survey_id: str, number: int, now: datetime | None = None) -> int:
+    """Retire an earlier published version: its open invitations close and take no more responses (here at once,
+    in other regions when the change reaches them). The current version cannot be retired: publish a newer one.
+    Returns how many open invitations were closed in this region."""
+    _require(db, user, "retire", survey_id)
+    s = get(db, survey_id)
+    if s is None or version(db, survey_id, number) is None:
+        raise LookupError(survey_id)
+    if number == s.get("current_version"):
+        raise Invalid("The current version cannot be retired. Publish a newer version first.")
+    if number in retired(s):
+        raise Invalid(f"Version {number} is already retired.")
+    now = now or utcnow()
+    db.surveys.update_one({"_id": survey_id}, {"$addToSet": {"retired_versions": number},
+                                               "$set": {"updated_at": now, "updated_by": user.id},
+                                               "$inc": {"version": 1}})
+    closed = close_retired(db, survey_id, now)
+    audit(db, user, "survey_version_retired", "survey", survey_id, detail={"version": number, "closed": closed})
+    record_publication(db, survey_id, None, now)
+    return closed
+
+
+def close_retired(db: Database, survey_id: str | None = None, now: datetime | None = None) -> int:
+    """Close open invitations pinned to retired versions (also run hourly in every region)."""
+    now = now or utcnow()
+    n = 0
+    q: dict = {"retired_versions.0": {"$exists": True}}
+    if survey_id:
+        q["_id"] = survey_id
+    for s in db.surveys.find(q, {"retired_versions": 1}):
+        res = db.survey_distributions.update_many(
+            {"survey_id": s["_id"], "version": {"$in": s["retired_versions"]},
+             "status": {"$in": ["pending", "sent", "delivered", "opened"]}},
+            {"$set": {"status": "cancelled", "cancelled_reason": "version retired", "cancelled_at": now}})
+        n += res.modified_count
+    return n
+
+
+def templates(db: Database) -> list[dict]:
+    """Surveys a new one can start from: the starter surveys (`survey_library`), published."""
+    return list(db.surveys.find({"library_key": {"$ne": None}, "status": "published"},
+                                {"name": 1, "type": 1, "description": 1}).sort("name", 1))
+
+
+def create_from_template(db: Database, user: CurrentUser, form: dict) -> str:
+    """A new draft from a starter survey's current version (its questions, texts and settings)."""
+    _require(db, user, "create")
+    t = db.surveys.find_one({"_id": form.get("template"), "library_key": {"$ne": None}})
+    v = current(db, t["_id"]) if t else None
+    if v is None:
+        raise Invalid("Choose a template.")
+    draft = blank_draft(t["type"]) | {k: copy.deepcopy(v[k]) for k in VERSIONED if k in v}
+    return create(db, user, {"name": form.get("name"), "type": t["type"],
+                             "description": form.get("description") or t.get("description")}, draft=draft)
 
 
 def duplicate(db: Database, user: CurrentUser, survey_id: str) -> str:
@@ -430,9 +558,11 @@ def set_archived(db: Database, user: CurrentUser, survey_id: str, archived: bool
     if s is None:
         raise LookupError(survey_id)
     status = "archived" if archived else ("published" if s.get("current_version") else "draft")
-    db.surveys.update_one({"_id": survey_id}, {"$set": {"status": status, "updated_at": utcnow(), "updated_by": user.id},
+    now = utcnow()
+    db.surveys.update_one({"_id": survey_id}, {"$set": {"status": status, "updated_at": now, "updated_by": user.id},
                                                "$inc": {"version": 1}})
     audit(db, user, "survey_archived" if archived else "survey_restored", "survey", survey_id)
+    record_publication(db, survey_id, None, now)
 
 
 def render_text(template: str, values: dict) -> str:

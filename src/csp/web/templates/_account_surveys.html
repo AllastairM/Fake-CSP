@@ -30,7 +30,7 @@
       <td>{{ d.survey_name }} <span class="small muted">v{{ d.version }}</span></td>
       <td class="small">{{ sv_channels.get(d.channel, d.channel) }}</td>
       <td class="small">{% if d.audience == 'account' %}Anyone at the account{% elif sv_sees_identity %}{{ sv_contacts.get(d.contact_id, d.contact_id) }}{% else %}<span class="muted">A contact</span>{% endif %}</td>
-      <td>{{ sv.status(d.status) }}{% if d.audience == 'account' %} <span class="small muted">{{ d.response_count }}{{ ' of ' ~ d.max_responses if d.max_responses }} responses</span>{% endif %}</td>
+      <td>{{ sv.status(d.shown_status or d.status) }}{% if d.audience == 'account' %} <span class="small muted">{{ d.response_count }}{{ ' of ' ~ d.max_responses if d.max_responses }} responses</span>{% endif %}</td>
       <td class="small nowrap">{{ fdate(d.expires_at) }}</td>
       <td>{% if sv_can_send and d.status in ('pending', 'sent', 'delivered', 'opened') %}<form method="post" action="/surveys/distributions/{{ d._id }}/cancel">{{ csrf_input() }}<input type="hidden" name="back" value="/accounts/{{ account.id }}?tab=surveys"><button class="btn small secondary" type="submit">Cancel</button></form>{% endif %}</td></tr>{% endfor %}</tbody>
   </table></div>

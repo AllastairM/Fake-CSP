@@ -222,7 +222,7 @@ def test_hide_person_keeps_the_account_but_never_the_contact(db, env, user):
     assert r["account_id"] == ACC and r["contact_id"] is None and r["distribution_id"] is None and r["send_id"] is None
     assert (r["submitted_at"].hour, r["submitted_at"].minute) == (0, 0) and r["submitted_at"].date() == before.date()
     d = db.survey_distributions.find_one({"send_id": out["_id"], "responded": True})
-    assert d["responded_at"] is None and d["responded_on"] == before.date().isoformat()
+    assert d["responded_at"] is None and d["responded_on"] is None  # V2 Phase 6: no time links it (CSP-D-148)
     assert {e["type"] for e in db.workflow_events.find({"account_id": ACC})} >= {"survey.completed"}
     assert survey_analytics.account_scores(db, ACC)["nps"] == 100
 

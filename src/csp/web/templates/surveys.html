@@ -29,9 +29,24 @@
   </table></div>
   {% else %}<p class="empty">No surveys{{ ' with this status' if status }}.</p>{% endif %}
 </div>
-{% if can_edit %}
+{% if can_edit and not home %}
+<p class="flash info">Surveys are created and changed in the tenant's home region. This region shows the versions published there.</p>
+{% elif can_edit %}
+{% if templates %}
 <div class="card">
-  <h2>New survey</h2>
+  <h2>New survey from a template</h2>
+  <form method="post" action="/surveys/new" class="stack">{{ csrf_input() }}
+    <div class="form-grid">
+      <div class="field"><label for="t-tpl">Template</label><select id="t-tpl" name="template">{% for t in templates %}<option value="{{ t._id }}">{{ t.name }} ({{ types.get(t.type, t.type) }})</option>{% endfor %}</select></div>
+      <div class="field"><label for="t-name">Name of the new survey</label><input id="t-name" name="name" maxlength="120" required></div>
+    </div>
+    <p class="small muted">The new draft starts with the template's current questions, texts and settings. The template itself does not change.</p>
+    <button class="btn secondary" type="submit">Create draft from template</button>
+  </form>
+</div>
+{% endif %}
+<div class="card">
+  <h2>New survey from scratch</h2>
   <form method="post" action="/surveys/new" class="stack">{{ csrf_input() }}
     <div class="form-grid">
       <div class="field"><label for="n-name">Name</label><input id="n-name" name="name" maxlength="120" required></div>
@@ -43,6 +58,67 @@
   </form>
 </div>
 {% endif %}
+
+{% elif view == 'library' %}
+<div class="card">
+  <h2>Question library</h2>
+  <p class="small muted">Reusable questions for this tenant. Adding one to a survey copies it into that survey's draft, so editing or archiving it here never changes a survey or a published version.</p>
+  {% if questions %}
+  {% for lq in questions %}
+  <div class="signal" id="lq-{{ lq._id }}">
+    <p><strong>{{ lq.text }}</strong> <span class="badge">{{ kinds[lq.kind] }}</span>{% if lq.metric %} <span class="badge info">{{ metrics[lq.metric] }}</span>{% endif %}
+      {% if lq.status == 'archived' %}<span class="badge"><span aria-hidden="true">·</span> Archived</span>{% endif %}
+      {% for t in lq.tags %}<span class="badge">{{ t }}</span>{% endfor %} <span class="small muted">used {{ lq.used or 0 }} time{{ 's' if (lq.used or 0) != 1 }}</span></p>
+    {% if lq.options %}<p class="small muted">Options: {{ lq.options | join(' · ') }}</p>{% elif lq.kind == 'rating' %}<p class="small muted">Scale {{ lq.scale.min }} to {{ lq.scale.max }}</p>{% endif %}
+    {% if can_edit and home %}
+    <details><summary>Edit</summary>
+      <form method="post" action="/surveys/library/{{ lq._id }}" class="stack">{{ csrf_input() }}<input type="hidden" name="version" value="{{ lq.version }}">
+        <div class="field"><label for="lqt-{{ lq._id }}">Question</label><input id="lqt-{{ lq._id }}" name="text" value="{{ lq.text }}" maxlength="300" required></div>
+        {% if lq.kind in ('single', 'multiple') %}<div class="field"><label for="lqo-{{ lq._id }}">Options, one per line (2 to {{ max_options }})</label><textarea id="lqo-{{ lq._id }}" name="options" rows="4">{{ lq.options | join('\n') }}</textarea></div>{% endif %}
+        {% if lq.kind == 'rating' and not lq.metric %}<div class="form-grid">
+          <div class="field"><label for="lqmin-{{ lq._id }}">Lowest (0 or 1)</label><input id="lqmin-{{ lq._id }}" name="scale_min" type="number" min="0" max="1" value="{{ lq.scale.min }}"></div>
+          <div class="field"><label for="lqmax-{{ lq._id }}">Highest (3 to 10)</label><input id="lqmax-{{ lq._id }}" name="scale_max" type="number" min="3" max="10" value="{{ lq.scale.max }}"></div></div>{% endif %}
+        <div class="field"><label for="lqg-{{ lq._id }}">Tags, separated by commas</label><input id="lqg-{{ lq._id }}" name="tags" value="{{ lq.tags | join(', ') }}" maxlength="160"></div>
+        <button class="btn small" type="submit">Save</button>
+      </form>
+    </details>
+    <form method="post" action="/surveys/library/{{ lq._id }}/archive">{{ csrf_input() }}<input type="hidden" name="archive" value="{{ '0' if lq.status == 'archived' else '1' }}"><button class="btn small secondary" type="submit">{{ 'Restore' if lq.status == 'archived' else 'Archive' }}</button></form>
+    {% endif %}
+  </div>
+  {% endfor %}
+  {% else %}<p class="empty">The library is empty.</p>{% endif %}
+</div>
+{% if can_edit and home %}
+<div class="card">
+  <h2>Add a question to the library</h2>
+  <form method="post" action="/surveys/library" class="stack">{{ csrf_input() }}
+    <div class="form-grid">
+      <div class="field"><label for="nl-kind">Type</label><select id="nl-kind" name="kind">{% for k, l in kinds.items() %}<option value="{{ k }}">{{ l }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="nl-metric">Measures (rating questions only)</label><select id="nl-metric" name="metric"><option value="">Nothing</option>{% for k, l in metrics.items() if k != 'none' %}<option value="{{ k }}">{{ l }}</option>{% endfor %}</select></div>
+    </div>
+    <div class="field"><label for="nl-text">Question</label><input id="nl-text" name="text" maxlength="300" required></div>
+    <div class="field"><label for="nl-opts">Options, one per line (choice questions)</label><textarea id="nl-opts" name="options" rows="3"></textarea></div>
+    <div class="field"><label for="nl-tags">Tags, separated by commas</label><input id="nl-tags" name="tags" maxlength="160"></div>
+    <button class="btn" type="submit">Add to the library</button>
+  </form>
+</div>
+{% endif %}
+
+{% elif view == 'branding' %}
+<div class="card">
+  <h2>Branding and sender</h2>
+  <p class="small muted">Survey branding is tenant configuration: change it in the Configuration Studio, where it is drafted, tested and published like other settings, and reaches every region.{% if branding.number %} Version {{ branding.number }} is in force.{% endif %}</p>
+  <dl class="kv">
+    <dt>Organisation name</dt><dd>{{ branding.display_name or 'Not set: respondents see only the survey name' }}</dd>
+    <dt>Theme</dt><dd>{{ themes.get(branding.theme, branding.theme) }}</dd>
+    <dt>Default introduction</dt><dd>{{ branding.intro or 'None' }}</dd>
+    <dt>Default thank-you message</dt><dd>{{ branding.thanks }}</dd>
+    <dt>Footer</dt><dd>{{ branding.footer or 'None' }}{% if branding.privacy_url %} · <a href="{{ branding.privacy_url }}" rel="noopener noreferrer">Privacy notice</a>{% endif %}</dd>
+    <dt>Email sender</dt><dd>{{ identity.from_name or 'Platform default' }} <span class="small muted">through the platform sender ({{ sender.name }}); the tenant never supplies a mail server or From address</span></dd>
+    <dt>Replies go to</dt><dd>{{ identity.reply_to or 'Nobody: replies reach the platform sender, which does not read them' }}</dd>
+  </dl>
+  {% if can_edit %}<p><a class="btn" href="/config/survey_branding">Change in the Configuration Studio</a></p>{% endif %}
+</div>
 
 {% elif view == 'sends' %}
 <div class="card">

@@ -12,8 +12,8 @@
 </div>
 <div class="grid g4 status-tiles">
   <div class="stat"><div class="label">Invited</div><div class="value">{{ d.distributions | length }}</div></div>
-  <div class="stat"><div class="label">Responded</div><div class="value">{{ d.responded }}</div><div class="sub">{{ d.rate | pct if d.rate is not none else '—' }}</div></div>
-  <div class="stat"><div class="label">Opened, not answered</div><div class="value">{{ d.counts.opened }}</div></div>
+  <div class="stat"><div class="label">Responded</div><div class="value">{{ d.responded if d.responded is not none else '—' }}</div><div class="sub">{{ d.rate | pct if d.rate is not none else ('Too few invitations to show' if d.masked else '—') }}</div></div>
+  <div class="stat"><div class="label">Opened, not answered</div><div class="value">{{ '—' if d.masked else d.counts.opened }}</div></div>
   <div class="stat"><div class="label">Skipped</div><div class="value">{{ send.skipped | length }}</div></div>
 </div>
 <div class="card">
@@ -24,7 +24,7 @@
     <tbody>{% for x in d.distributions %}<tr>
       <td><a href="/accounts/{{ x.account_id }}?tab=surveys">{{ accounts.get(x.account_id, x.account_id) }}</a></td>
       <td class="small">{% if x.contact_id in contacts %}{{ contacts[x.contact_id] }}{% else %}<span class="muted">Hidden for your role</span>{% endif %}</td>
-      <td>{{ sv.status(x.status) }}{% if x.responded and x.anonymity != 'none' %} <span class="small muted">(answers are not linked to the person)</span>{% endif %}</td>
+      <td>{{ sv.status(x.shown_status) }}{% if x.anonymity != 'none' %} <span class="small muted">(this survey does not show who answered)</span>{% endif %}</td>
       <td class="small">{% for m in d.messages.get(x._id, []) %}{{ m.kind | capitalize }}: {{ m.status }}{{ ' · ' if not loop.last }}{% endfor %}</td>
       <td class="small nowrap">{{ fdate(x.expires_at) }}</td></tr>{% endfor %}</tbody>
   </table></div>

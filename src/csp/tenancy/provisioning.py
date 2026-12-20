@@ -74,6 +74,7 @@ def provision(platform: Platform, name: str, *, regions: list[str], home_region:
             _mark(control, tid, f"schema:{region}")
         if not _done(control, tid, f"marker:{region}"):
             db.meta.update_one({"_id": "tenant"}, {"$set": {"tenant_id": tid, "region": region,
+                                                           "home_region": tenant["home_region"],
                                                            "synthetic": bool(tenant.get("synthetic")),
                                                            "created_at": utcnow()}}, upsert=True)
             _mark(control, tid, f"marker:{region}")
@@ -85,7 +86,10 @@ def provision(platform: Platform, name: str, *, regions: list[str], home_region:
             health_models.ensure_default(db)
             health_alerts.ensure_defaults(db)
             playbook_library.ensure(db)
-            survey_library.ensure(db)
+            survey_library.ensure(db)  # home region only; the others receive the starters by fan-out
+            if region == tenant["home_region"]:
+                from ..services import survey_questions
+                survey_questions.ensure_starters(db)
             _mark(control, tid, f"starter:{region}")
 
     if owner and not _done(control, tid, "owner"):

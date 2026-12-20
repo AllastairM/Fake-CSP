@@ -102,6 +102,8 @@ PLAN: dict[str, tuple[str, str, str | None]] = {
     "survey_sends": (ACCOUNT, "copy", HOME),  # one copy per region it reached
     "survey_tokens": (ACCOUNT, "copy", HOME),  # by its distribution
     "survey_versions": (EVERY, "copy", None),
+    "survey_questions": (HOME, "copy", None),  # V2 Phase 6 question library: authoring data, home region
+    "survey_publications": (DROP, "drop", None),  # V2 Phase 6 delivery queue: nothing to deliver from one V1 db
     "surveys": (EVERY, "copy", None),
     "sync_checkpoints": (EVERY, "copy", None),
     "sync_errors": (HOME, "copy", None),

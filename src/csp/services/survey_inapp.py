@@ -38,7 +38,7 @@ from pymongo.errors import DuplicateKeyError
 from ..audit import audit
 from ..db import as_utc, new_id, utcnow
 from ..security import CurrentUser, Forbidden, can
-from . import Invalid, conditions, survey_sends, surveys, workflow
+from . import Invalid, conditions, survey_logic, survey_sends, surveys, workflow
 
 MAX_SKEW = timedelta(minutes=5)
 CONTEXT = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,59}$")
@@ -207,6 +207,8 @@ def request_survey(db: Database, app: dict, payload: dict, now: datetime | None 
         if v is None:
             continue
         if not conditions.evaluate(p.get("conditions"), conditions.context(db, aid, {"type": "in_app", "kind": ctx})):
+            continue
+        if survey_logic.ineligible(db, v, aid):  # the version's eligible audience (V2 Phase 6)
             continue
         open_dist = db.survey_distributions.find_one({
             "survey_id": v["survey_id"], "contact_id": contact["id"], "channel": "in_app", "app_id": app["_id"],
