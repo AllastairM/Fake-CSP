@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Signal catalogue{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Signal catalogue</h1>
+    <p class="muted">The inputs a health model may use. Each one is read by the CSP from a named source; models compare it with constants and never run code or queries of their own.</p></div>
+  <a class="btn secondary" href="/health/models">Health models</a>
+</div>
+<div class="card">
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Input</th><th scope="col">Type</th><th scope="col">Source</th><th scope="col">Data class</th><th scope="col" class="num">Refreshes</th><th scope="col">Availability</th><th scope="col">Used by live versions</th></tr></thead>
+    <tbody>{% for r in rows %}<tr>
+      <td>{{ r.sig.label }}<div class="small muted">{{ r.category }}{% if r.sig.help %} · {{ r.sig.help }}{% endif %}</div></td>
+      <td class="small">{{ r.sig.type }}{% if r.sig.unit %} ({{ r.sig.unit }}){% endif %}{% if r.sig.options %}: {{ r.sig.options | join(', ') }}{% endif %}</td>
+      <td class="small">{{ r.source }}</td>
+      <td class="small">{{ r.data_class }}</td>
+      <td class="num small">{{ r.sig.freshness_days }} day{{ '' if r.sig.freshness_days == 1 else 's' }}</td>
+      <td>{% if r.available %}<span class="badge good"><span aria-hidden="true">✓</span> Available</span><div class="small muted">{{ r.accounts }} account{{ '' if r.accounts == 1 else 's' }} with records</div>{% else %}<span class="badge warn"><span aria-hidden="true">!</span> Unavailable</span><div class="small muted">The CRM provides no such records: left out of every score</div>{% endif %}</td>
+      <td class="small">{{ r.used_by | join(', ') or '—' }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  <p class="source">Commercial inputs are hidden from people without the CRM's commercial access wherever a score is explained. Adding an input is a code change recorded as a decision.</p>
+</div>
+{% endblock %}

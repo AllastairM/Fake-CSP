@@ -7,6 +7,15 @@ Which accounts a model scores (`assignment`, `priority`, `is_default`) is model-
 effect at once; every change is audited and queues recalculation.
 
 Only `health_model` writers (CS Ops) change models; CS leaders and managers can read them.
+
+V2 Phase 7, Health Score Studio (CSP-D-159, CSP-D-160):
+
+* Which accounts a model scores (scope, priority, default) is part of the draft and goes live only on publication,
+  like the rules, so a template or a scope change never touches a live score before it is simulated and published.
+* Publishing runs a simulation of the draft against the live models first (`health_simulation`) and keeps it with the
+  version; rolling back publishes an earlier version's content as a new version, so history only grows.
+* Models are changed in the tenant's home region only. Every published version and model-level change is queued in
+  `health_publications`, and `config_studio.fanout` copies it, insert-only, to the tenant's other regions.
 """
 from __future__ import annotations
 
@@ -20,12 +29,25 @@ from ..audit import audit
 from ..db import new_id, utcnow
 from ..security import CurrentUser, require
 from . import Invalid
-from .health_engine import KEY_RE, MAX_CATEGORIES, MAX_CRITERIA, MAX_RULES, MISSING_DATA, OPS_BY_TYPE, validate
+from .health_engine import (
+    KEY_RE,
+    MAX_CATEGORIES,
+    MAX_CRITERIA,
+    MAX_RULES,
+    MISSING_DATA,
+    OPS_BY_TYPE,
+    SCOPE_FIELDS,
+    spec_hash,
+    validate,
+)
 from .health_signals import CATEGORIES, SIGNALS
 
 ASSIGNMENT_FIELDS = {"lifecycle_stages": "Lifecycle stage", "industries": "Industry", "regions": "Region",
-                     "product_ids": "Product"}
+                     "product_ids": "Product", "employee_bands": "Company size"}
 MODEL_STATUSES = ("draft", "active", "retired")
+# What other regions receive of a model (never its draft, which stays in the home region)
+HEADER = ("name", "description", "status", "priority", "is_default", "assignment", "current_version",
+          "current_version_id", "created_at", "created_by", "synthetic")
 
 
 def _rule(op, value, score, value2=None) -> dict:
@@ -75,7 +97,24 @@ def default_spec() -> dict:
         "thresholds": {"Healthy": 80, "Monitor": 60, "At Risk": 40},
         "missing_data": "exclude_and_reweight", "last_known_max_days": 30, "stale_after_days": 7,
         "min_coverage_pct": 40,
+        "scope": {f: [] for f in SCOPE_FIELDS}, "priority": 100, "is_default": False,
     }
+
+
+def placement(spec: dict, model: dict) -> tuple[dict, int, bool]:
+    """(scope, priority, is_default) a spec puts live. A spec from before V2 Phase 7 has none: the model keeps its."""
+    if "scope" in spec:
+        return ({f: list((spec.get("scope") or {}).get(f) or []) for f in ASSIGNMENT_FIELDS},
+                int(spec.get("priority") or 100), bool(spec.get("is_default")))
+    a = model.get("assignment") or {}
+    return ({f: list(a.get(f) or []) for f in ASSIGNMENT_FIELDS}, int(model.get("priority") or 100),
+            bool(model.get("is_default")))
+
+
+def filled(spec: dict, model: dict) -> dict:
+    """The spec with its placement spelled out (the model's own for a spec from before V2 Phase 7)."""
+    scope, priority, is_default = placement(spec, model)
+    return {**spec, "scope": scope, "priority": priority, "is_default": is_default}
 
 
 # ---- reading ------------------------------------------------------------------------------------
@@ -107,7 +146,7 @@ def matches_account(model: dict, record: dict, product_ids: set[str]) -> bool:
     if model.get("is_default") and not any(a.get(f) for f in ASSIGNMENT_FIELDS):
         return True
     checks = {"lifecycle_stages": record.get("lifecycle_stage"), "industries": record.get("industry"),
-              "regions": record.get("region")}
+              "regions": record.get("region"), "employee_bands": record.get("employee_band")}
     if not any(a.get(f) for f in ASSIGNMENT_FIELDS):
         return False  # a non-default model with no assignment scores nothing
     for field, value in checks.items():
@@ -127,8 +166,22 @@ def model_for(db: Database, record: dict, product_ids: set[str], active: list[di
 
 # ---- writing ------------------------------------------------------------------------------------
 
-def _guard(db: Database, user: CurrentUser, model_id: str | None = None) -> None:
-    require(db, user, "health_model", "write", model_id)
+def _guard(db: Database, user: CurrentUser | None, model_id: str | None = None) -> None:
+    if user is not None:
+        require(db, user, "health_model", "write", model_id)
+    require_home(db)
+
+
+def is_home(db: Database) -> bool:
+    from .surveys import is_home as home
+    return home(db)
+
+
+def require_home(db: Database) -> None:
+    if not is_home(db):
+        home = (db.meta.find_one({"_id": "tenant"}) or {}).get("home_region")
+        raise Invalid(f"Health models are changed in the tenant's home region ({home}). This region scores with the "
+                      "versions published there.")
 
 
 def _model_or_404(db: Database, model_id: str) -> dict:
@@ -146,24 +199,48 @@ def _clean_name(name: str, label: str = "Name", limit: int = 80) -> str:
 
 
 def create(db: Database, user: CurrentUser | None, name: str, description: str = "", copy_from: str | None = None,
-           now: datetime | None = None) -> dict:
-    if user is not None:
-        _guard(db, user)
+           now: datetime | None = None, template: str | None = None) -> dict:
+    """A new model in draft. It starts from the PRD's model, a template or a copy of another model's draft; nothing is
+    live until it is published."""
+    _guard(db, user)
     name = _clean_name(name)
     if db.health_models.find_one({"name": name}):
         raise Invalid("A health model with that name already exists.")
     spec = default_spec()
-    if copy_from:
+    if template:
+        from .health_templates import build
+        try:
+            spec = build(template)
+        except LookupError:
+            raise Invalid("Choose a template from the list.") from None
+    elif copy_from:
         src = _model_or_404(db, copy_from)
-        spec = copy.deepcopy(src["draft"])
+        spec = {**filled(copy.deepcopy(src["draft"]), src), "is_default": False}
     now = now or utcnow()
     doc = {"_id": new_id("hmd"), "name": name, "description": (description or "").strip()[:500], "status": "draft",
            "priority": 100, "is_default": False, "assignment": {f: [] for f in ASSIGNMENT_FIELDS},
            "draft": spec, "draft_updated_at": now, "draft_updated_by": getattr(user, "id", None),
-           "current_version": 0, "created_at": now, "created_by": getattr(user, "id", None)}
+           "current_version": 0, "current_version_id": None, "rev": 0, "created_at": now,
+           "created_by": getattr(user, "id", None)}
     db.health_models.insert_one(doc)
-    audit(db, user, "health_model_created", "health_model", doc["_id"], detail={"name": name, "copy_from": copy_from})
+    audit(db, user, "health_model_created", "health_model", doc["_id"],
+          detail={"name": name, "copy_from": copy_from, "template": template})
     return doc
+
+
+def apply_template(db: Database, user: CurrentUser, model_id: str, key: str) -> None:
+    """Replace the draft's categories and settings with a template's. The draft keeps its own scope: a template
+    changes how the model scores, not which accounts it scores. The live version is untouched."""
+    _guard(db, user, model_id)
+    m = _model_or_404(db, model_id)
+    from .health_templates import build
+    try:
+        spec = build(key)
+    except LookupError:
+        raise Invalid("Choose a template from the list.") from None
+    scope, priority, is_default = placement(m["draft"], m)
+    _save_draft(db, user, m, {**spec, "scope": scope, "priority": priority, "is_default": is_default},
+                "template_applied", {"template": key})
 
 
 def _save_draft(db: Database, user: CurrentUser, model: dict, spec: dict, action: str, detail: dict) -> None:
@@ -330,32 +407,97 @@ def discard_draft(db: Database, user: CurrentUser, model_id: str) -> None:
     v = version(db, model_id, m["current_version"])
     if not v:
         raise Invalid("Nothing is published yet, so there is nothing to go back to.")
-    _save_draft(db, user, m, copy.deepcopy(v["spec"]), "draft_discarded", {"back_to": v["version"]})
+    _save_draft(db, user, m, filled(copy.deepcopy(v["spec"]), m), "draft_discarded", {"back_to": v["version"]})
 
 
 def draft_changed(db: Database, model: dict) -> bool:
     v = version(db, model["_id"], model["current_version"]) if model.get("current_version") else None
-    return v is None or v["spec"] != model["draft"]
+    return v is None or filled(v["spec"], model) != filled(model["draft"], model)
 
 
-def publish(db: Database, user: CurrentUser | None, model_id: str, note: str = "", now: datetime | None = None) -> dict:
-    """Validate the draft and store it as the next immutable version."""
-    if user is not None:
-        _guard(db, user, model_id)
+def live_versions(db: Database) -> dict[str, int]:
+    """Which version of each model is live: what a simulation was run against."""
+    return {m["_id"]: m["current_version"] for m in active_models(db)}
+
+
+def record_publication(db: Database, model_id: str, version_id: str | None, now: datetime) -> None:
+    """Queue the model's header (and a new version) for the tenant's other regions (`fanout.deliver_health`)."""
+    m = get(db, model_id)
+    if m is None or not m.get("current_version"):
+        return  # nothing published: other regions have nothing to score with
+    db.health_publications.insert_one({
+        "_id": new_id("hpub"), "model_id": model_id, "seq": int(m.get("rev") or 0), "version_id": version_id,
+        "header": {k: copy.deepcopy(m.get(k)) for k in HEADER}, "created_at": now, "delivered": {}, "failed": {},
+        "done": False, "attempts": 0})
+
+
+def _bump(db: Database, model_id: str, sets: dict, now: datetime, version_id: str | None = None) -> None:
+    db.health_models.update_one({"_id": model_id}, {"$set": sets, "$inc": {"rev": 1}})
+    record_publication(db, model_id, version_id, now)
+
+
+def publish(db: Database, user: CurrentUser | None, model_id: str, note: str = "", now: datetime | None = None,
+            simulation_id: str | None = None) -> dict:
+    """Validate the draft, simulate it against the live models (or use the simulation of exactly this draft that
+    `simulation_id` names) and store it as the next immutable version."""
+    _guard(db, user, model_id)
     m = _model_or_404(db, model_id)
-    errors = validate(m["draft"], SIGNALS)
-    if errors:
-        raise Invalid("This draft cannot be published yet: " + " ".join(errors))
     if m.get("current_version") and not draft_changed(db, m):
         raise Invalid("The draft is the same as the published version.")
-    now = now or utcnow()
+    return _publish_spec(db, user, m, copy.deepcopy(filled(m["draft"], m)), note, now or utcnow(), simulation_id)
+
+
+def rollback(db: Database, user: CurrentUser, model_id: str, number, note: str = "",
+             now: datetime | None = None) -> dict:
+    """Publish an earlier version's content again, as a new version: history only grows (PRD 5.3, 7.1)."""
+    _guard(db, user, model_id)
+    m = _model_or_404(db, model_id)
+    old = version(db, model_id, _int(number, "Version", 1, 100000))
+    if old is None:
+        raise LookupError("No such version.")
+    if old["version"] == m.get("current_version"):
+        raise Invalid(f"Version {old['version']} is already the live version.")
+    spec = filled(copy.deepcopy(old["spec"]), m)
+    v = _publish_spec(db, user, m, spec, (note or "").strip() or f"Rolled back to version {old['version']}",
+                      now or utcnow(), None, rolled_back_from=old["version"])
+    db.health_models.update_one({"_id": model_id}, {"$set": {"draft": copy.deepcopy(spec), "draft_updated_at": now
+                                                             or utcnow(), "draft_updated_by": user.id}})
+    return v
+
+
+def _publish_spec(db: Database, user: CurrentUser | None, m: dict, spec: dict, note: str, now: datetime,
+                  simulation_id: str | None, rolled_back_from: int | None = None) -> dict:
+    model_id = m["_id"]
+    errors = validate(spec, SIGNALS)
+    if errors:
+        raise Invalid("This draft cannot be published yet: " + " ".join(errors))
+    scope, priority, is_default = placement(spec, m)
+    if m.get("is_default") and not is_default and m["status"] == "active":
+        raise Invalid("This is the default model. Publish another model as the default first.")
+    if is_default and m["status"] == "retired":
+        raise Invalid("A retired model cannot be the default.")
+    sim = None
+    if user is not None:  # the seeded starter model has nothing to compare with
+        from . import health_simulation
+        sim = health_simulation.for_publish(db, user, m, spec, simulation_id, now)
     number = int(m.get("current_version") or 0) + 1
-    doc = {"_id": new_id("hmv"), "model_id": model_id, "version": number, "spec": copy.deepcopy(m["draft"]),
-           "note": (note or "").strip()[:300], "published_at": now, "published_by": getattr(user, "id", None)}
+    doc = {"_id": new_id("hmv"), "model_id": model_id, "version": number, "spec": spec,
+           "hash": spec_hash(spec), "note": (note or "").strip()[:300], "published_at": now,
+           "published_by": getattr(user, "id", None), "simulation_id": sim["_id"] if sim else None,
+           "rolled_back_from": rolled_back_from}
     db.health_model_versions.insert_one(doc)
+    if sim:
+        db.health_simulations.update_one({"_id": sim["_id"]}, {"$set": {"published_version": number}})
+    if is_default:  # exactly one default model
+        for other in db.health_models.find({"_id": {"$ne": model_id}, "is_default": True}):
+            _bump(db, other["_id"], {"is_default": False,
+                                     "draft": {**filled(other["draft"], other), "is_default": False}}, now)
+            audit(db, user, "health_model_default_moved", "health_model", other["_id"], detail={"to": model_id})
     status = "active" if m["status"] == "draft" else m["status"]
-    db.health_models.update_one({"_id": model_id}, {"$set": {"current_version": number, "status": status}})
-    audit(db, user, "health_model_published", "health_model", model_id, detail={"version": number})
+    _bump(db, model_id, {"current_version": number, "current_version_id": doc["_id"], "status": status,
+                         "assignment": scope, "priority": priority, "is_default": is_default}, now, doc["_id"])
+    audit(db, user, "health_model_published", "health_model", model_id,
+          detail={"version": number, "rolled_back_from": rolled_back_from, "simulation_id": doc["simulation_id"]})
     from .health import enqueue_all
     enqueue_all(db, f"model {m['name']} v{number} published")
     return doc
@@ -370,7 +512,7 @@ def set_status(db: Database, user: CurrentUser, model_id: str, status: str) -> N
         raise Invalid("Publish a version before activating this model.")
     if status == "retired" and m.get("is_default"):
         raise Invalid("Make another model the default before retiring this one.")
-    db.health_models.update_one({"_id": model_id}, {"$set": {"status": status}})
+    _bump(db, model_id, {"status": status}, utcnow())
     audit(db, user, "health_model_status", "health_model", model_id, changes={"status": {"from": m["status"],
                                                                                          "to": status}})
     from .health import enqueue_all
@@ -379,35 +521,33 @@ def set_status(db: Database, user: CurrentUser, model_id: str, status: str) -> N
 
 def set_assignment(db: Database, user: CurrentUser, model_id: str, priority, is_default: bool,
                    assignment: dict[str, list[str]]) -> None:
-    """Which accounts the model scores (PRD 7.1). Exactly one default model may exist."""
+    """Which accounts the model scores (PRD 7.1), saved in the draft: it goes live when the draft is simulated and
+    published (CSP-D-160). Exactly one default model may exist."""
     _guard(db, user, model_id)
     m = _model_or_404(db, model_id)
     clean = {f: sorted({v.strip() for v in (assignment.get(f) or []) if v and v.strip()})[:50]
              for f in ASSIGNMENT_FIELDS}
     if is_default and any(clean.values()):
-        raise Invalid("The default model scores every account no other model matches; leave its assignment empty.")
+        raise Invalid("The default model scores every account no other model matches; leave its scope empty.")
     if not is_default and not any(clean.values()):
-        raise Invalid("Choose at least one lifecycle stage, industry, region or product, or make this the default.")
+        raise Invalid("Choose at least one lifecycle stage, industry, region, product or company size, or make this "
+                      "the default.")
     if is_default and m["status"] == "retired":
         raise Invalid("A retired model cannot be the default.")
     pr = _int(priority, "Priority", 1, 999)
-    if is_default:
-        db.health_models.update_many({"_id": {"$ne": model_id}, "is_default": True}, {"$set": {"is_default": False}})
-    db.health_models.update_one({"_id": model_id}, {"$set": {"priority": pr, "is_default": bool(is_default),
-                                                             "assignment": clean}})
-    audit(db, user, "health_model_assignment", "health_model", model_id,
-          detail={"priority": pr, "is_default": bool(is_default), "assignment": clean})
-    from .health import enqueue_all
-    enqueue_all(db, f"model {m['name']} assignment changed")
+    spec = {**copy.deepcopy(m["draft"]), "scope": clean, "priority": pr, "is_default": bool(is_default)}
+    _save_draft(db, user, m, spec, "scope", {"priority": pr, "is_default": bool(is_default), "scope": clean})
 
 
 def ensure_default(db: Database) -> None:
-    """Seed the PRD's suggested model as version 1, once (idempotent)."""
-    if db.health_models.count_documents({}):
+    """Seed the PRD's suggested model as version 1, once (idempotent), in the home region; other regions receive it
+    by fan-out."""
+    if db.health_models.count_documents({}) or not is_home(db):
         return
     m = create(db, None, "Standard health model",
                "PRD 7.2 suggested categories and weights. Change them freely; publish to apply.")
-    db.health_models.update_one({"_id": m["_id"]}, {"$set": {"is_default": True, "priority": 999, "synthetic": True}})
+    spec = {**m["draft"], "is_default": True, "priority": 999}
+    db.health_models.update_one({"_id": m["_id"]}, {"$set": {"draft": spec, "synthetic": True}})
     publish(db, None, m["_id"], "Initial version from the PRD's suggested model")
 
 

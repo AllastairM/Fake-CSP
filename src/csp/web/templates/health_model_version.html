@@ -1,10 +1,25 @@
 {% extends "base.html" %}
+{% from "_macros.html" import csrf_input with context %}
 {% block title %}{{ model.name }} v{{ version.version }}{% endblock %}
 {% block content %}
 <div class="page-head">
   <div><h1>{{ model.name }} · version {{ version.version }}</h1>
     <p class="muted">Published {{ fdt(version.published_at) }}{% if version.note %}: {{ version.note }}{% endif %}. Read-only.</p></div>
   <a class="btn secondary" href="/health/models/{{ model._id }}">Back to the model</a>
+</div>
+<div class="card">
+  <p>{% if version.version == model.current_version %}<span class="badge good"><span aria-hidden="true">✓</span> Live version</span>{% else %}<span class="badge"><span aria-hidden="true">·</span> Not live</span>{% endif %}
+    {% if version.rolled_back_from %} Republished from version {{ version.rolled_back_from }}.{% endif %}
+    {% if simulation %} <a href="/health/models/{{ model._id }}/simulations/{{ simulation._id }}">Simulation it was published from</a>: {{ simulation.counts.changed }} account{{ '' if simulation.counts.changed == 1 else 's' }} changed.{% endif %}</p>
+  <p class="small">Scope: {% if spec.is_default %}default model{% else %}{% for f, vals in scope.items() if vals %}{{ fields[f] }}: {{ vals | join(', ') }}{% if not loop.last %}; {% endif %}{% else %}no accounts{% endfor %}{% endif %}, priority {{ spec.priority }}.</p>
+  {% if can_edit and version.version != model.current_version %}
+  <div class="inline">
+    <form method="post" action="/health/models/{{ model._id }}/simulate">{{ csrf_input() }}<input type="hidden" name="version" value="{{ version.version }}"><button class="btn secondary" type="submit">Simulate rolling back to this version</button></form>
+    <form method="post" action="/health/models/{{ model._id }}/rollback" class="inline">{{ csrf_input() }}<input type="hidden" name="version" value="{{ version.version }}">
+      <label class="sr-only" for="rb-note">Why</label><input id="rb-note" name="note" maxlength="300" placeholder="Why (optional)">
+      <button class="btn" type="submit">Roll back to version {{ version.version }}</button></form>
+  </div>
+  {% endif %}
 </div>
 <div class="card">
   <dl class="kv">

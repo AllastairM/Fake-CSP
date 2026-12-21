@@ -38,8 +38,11 @@
     <p class="muted">{{ model.description }}</p>
     <p><span class="badge {{ {'active': 'good', 'draft': 'info'}.get(model.status, '') }}">{{ model.status }}</span>
       {% if model.current_version %}Published version {{ model.current_version }} scores {{ scored }} account{{ '' if scored == 1 else 's' }}.{% else %}Not published yet.{% endif %}
-      {% if model.is_default %}<span class="badge info">Default model</span>{% endif %}</p></div>
+      {% if model.is_default %}<span class="badge info">Default model</span>{% endif %}</p>
+    {% if not home %}<p class="source">Changed in the tenant's home region. This region scores with the versions published there; this page is read-only.</p>{% endif %}
+    {% if pending %}<p class="source"><span aria-hidden="true">…</span> {{ pending }} change{{ '' if pending == 1 else 's' }} still on the way to the tenant's other regions.</p>{% endif %}</div>
   <div class="inline"><a class="btn secondary" href="/health/models">All models</a>
+    <a class="btn secondary" href="/health/signals">Signal catalogue</a>
     <a class="btn secondary" href="/health/models/{{ model._id }}/preview">Preview the draft</a></div>
 </div>
 
@@ -48,16 +51,18 @@
   {% if errors %}
   <div class="flash error" role="alert"><strong>Not ready to publish:</strong><ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul></div>
   {% elif changed %}
-  <p><span class="badge good"><span aria-hidden="true">✓</span> Valid</span> Active category weights total {{ weight_total }}. Preview it, then publish it as version {{ (model.current_version or 0) + 1 }}.</p>
+  <p><span class="badge good"><span aria-hidden="true">✓</span> Valid</span> Active category weights total {{ weight_total }}. Simulate it against the live models, then publish it as version {{ (model.current_version or 0) + 1 }}.</p>
   {% else %}
   <p class="muted">The draft matches version {{ model.current_version }}. Edits below change the draft only; scores change when you publish.</p>
+  {% endif %}
+  {% if warnings %}
+  <div class="flash warning" role="status"><strong><span aria-hidden="true">!</span> Worth a second look</strong> (these do not stop publishing):<ul>{% for w in warnings %}<li>{{ w }}</li>{% endfor %}</ul></div>
   {% endif %}
   {% if can_edit %}
   <div class="inline">
     {% if changed and not errors %}
-    <form method="post" action="/health/models/{{ model._id }}/publish" class="inline">{{ csrf_input() }}
-      <label class="sr-only" for="pub-note">What changed</label><input id="pub-note" name="note" maxlength="300" placeholder="What changed (optional)">
-      <button class="btn" type="submit">Publish version {{ (model.current_version or 0) + 1 }}</button></form>
+    <form method="post" action="/health/models/{{ model._id }}/simulate">{{ csrf_input() }}
+      <button class="btn" type="submit">Simulate the draft</button></form>
     {% endif %}
     {% if changed and model.current_version %}<form method="post" action="/health/models/{{ model._id }}/discard">{{ csrf_input() }}<button class="btn secondary" type="submit">Discard draft changes</button></form>{% endif %}
     {% if model.status == 'active' and not model.is_default %}<form method="post" action="/health/models/{{ model._id }}/status">{{ csrf_input() }}<input type="hidden" name="status" value="retired"><button class="btn secondary" type="submit">Retire model</button></form>{% endif %}
@@ -65,6 +70,24 @@
   </div>
   {% endif %}
 </div>
+
+{% if simulations %}
+<div class="card">
+  <h2>Recent simulations</h2>
+  <ul class="plain">{% for sm in simulations %}<li><a href="/health/models/{{ model._id }}/simulations/{{ sm._id }}">{{ fdt(sm.ran_at) }}</a> · {{ sm.label }} · {{ sm.counts.changed }} account{{ '' if sm.counts.changed == 1 else 's' }} would change{% if sm.published_version %} · <span class="badge good"><span aria-hidden="true">✓</span> published as version {{ sm.published_version }}</span>{% endif %}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+
+{% if can_edit %}
+<div class="card">
+  <h2>Start the draft from a template</h2>
+  <form method="post" action="/health/models/{{ model._id }}/template" class="form-grid">{{ csrf_input() }}
+    <div class="field span2"><label for="tpl">Template</label><select id="tpl" name="template">{% for key, t in templates.items() %}<option value="{{ key }}">{{ t[0] }}: {{ t[1] }}</option>{% endfor %}</select></div>
+    <div><button class="btn secondary" type="submit">Replace the draft's categories and settings</button></div>
+  </form>
+  <p class="small muted">The draft keeps its scope. The live version is untouched until you simulate and publish.</p>
+</div>
+{% endif %}
 
 <div class="card">
   <h2>Thresholds and data treatment</h2>
@@ -134,27 +157,28 @@
 
 <div class="card">
   <h2>Which accounts this model scores</h2>
-  <p class="small muted">Takes effect at once (no publish needed) and is audited. Lower priority numbers are matched first; within a model, every chosen field must match.</p>
+  <p class="small muted">Part of the draft: it goes live when the draft is simulated and published. Lower priority numbers are matched first; within a model, every chosen field must match.</p>
+  <p class="small">Live now: {% if model.is_default %}default model{% else %}{% for f, vals in model.assignment.items() if vals %}{{ fields[f] }}: {{ vals | join(', ') }}{% if not loop.last %}; {% endif %}{% else %}no accounts{% endfor %}{% endif %}, priority {{ model.priority }}.</p>
   {% if can_edit %}
   <form method="post" action="/health/models/{{ model._id }}/assignment" class="form-grid">{{ csrf_input() }}
-    <div class="field"><label for="as-pr">Priority</label><input id="as-pr" name="priority" type="number" min="1" max="999" value="{{ model.priority }}"></div>
-    <div class="field"><label><input type="checkbox" name="is_default" value="1"{% if model.is_default %} checked{% endif %}> Default model (scores every account no other model takes)</label></div>
-    {% for f, label, opts in [('lifecycle_stages', 'Lifecycle stage', options.lifecycle), ('industries', 'Industry', options.industry), ('regions', 'Region', options.region)] %}
-    <div class="field"><label for="as-{{ f }}">{{ label }}</label><select id="as-{{ f }}" name="{{ f }}" multiple size="5">{% for v in opts %}<option value="{{ v }}"{% if v in model.assignment[f] %} selected{% endif %}>{{ v }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="as-pr">Priority</label><input id="as-pr" name="priority" type="number" min="1" max="999" value="{{ spec.priority }}"></div>
+    <div class="field"><label><input type="checkbox" name="is_default" value="1"{% if spec.is_default %} checked{% endif %}> Default model (scores every account no other model takes)</label></div>
+    {% for f, label, opts in [('lifecycle_stages', 'Lifecycle stage', options.lifecycle), ('industries', 'Industry', options.industry), ('regions', 'Region', options.region), ('employee_bands', 'Company size', options.employee_band)] %}
+    <div class="field"><label for="as-{{ f }}">{{ label }}</label><select id="as-{{ f }}" name="{{ f }}" multiple size="5">{% for v in opts %}<option value="{{ v }}"{% if v in scope[f] %} selected{% endif %}>{{ v }}</option>{% endfor %}</select></div>
     {% endfor %}
-    <div class="field"><label for="as-prod">Product</label><select id="as-prod" name="product_ids" multiple size="5">{% for p in products %}<option value="{{ p._id }}"{% if p._id in model.assignment.product_ids %} selected{% endif %}>{{ p.record.name }}</option>{% endfor %}</select></div>
-    <div><button class="btn" type="submit">Save assignment</button></div>
+    <div class="field"><label for="as-prod">Product</label><select id="as-prod" name="product_ids" multiple size="5">{% for p in products %}<option value="{{ p._id }}"{% if p._id in scope.product_ids %} selected{% endif %}>{{ p.record.name }}</option>{% endfor %}</select></div>
+    <div><button class="btn" type="submit">Save scope in the draft</button></div>
   </form>
   {% else %}
-  <p>{% if model.is_default %}Default model.{% else %}{% for f, vals in model.assignment.items() if vals %}{{ fields[f] }}: {{ vals | join(', ') }}{% if not loop.last %}; {% endif %}{% endfor %}{% endif %} Priority {{ model.priority }}.</p>
+  <p>Draft: {% if spec.is_default %}default model.{% else %}{% for f, vals in scope.items() if vals %}{{ fields[f] }}: {{ vals | join(', ') }}{% if not loop.last %}; {% endif %}{% else %}no accounts.{% endfor %}{% endif %} Priority {{ spec.priority }}.</p>
   {% endif %}
 </div>
 
 <div class="card">
   <h2>Published versions</h2>
   {% if versions %}
-  <ul class="plain">{% for v in versions %}<li><a href="/health/models/{{ model._id }}/versions/{{ v.version }}">Version {{ v.version }}</a> · {{ fdt(v.published_at) }}{% if v.note %} · {{ v.note }}{% endif %}{% if v.version == model.current_version %} <span class="badge good">current</span>{% endif %}</li>{% endfor %}</ul>
-  <p class="source">Published versions never change. Each stored score names the version that produced it.</p>
+  <ul class="plain">{% for v in versions %}<li><a href="/health/models/{{ model._id }}/versions/{{ v.version }}">Version {{ v.version }}</a> · {{ fdt(v.published_at) }}{% if v.note %} · {{ v.note }}{% endif %}{% if v.version == model.current_version %} <span class="badge good"><span aria-hidden="true">✓</span> live</span>{% endif %}{% if v.simulation_id %} · <a href="/health/models/{{ model._id }}/simulations/{{ v.simulation_id }}">simulation</a>{% endif %}</li>{% endfor %}</ul>
+  <p class="source">Published versions never change. Each stored score names the version that produced it. Rolling back publishes an earlier version's content again as a new version; open a version to simulate or roll back to it.</p>
   {% else %}<p class="empty">Nothing published yet.</p>{% endif %}
 </div>
 {% endblock %}

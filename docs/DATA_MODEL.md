@@ -200,6 +200,18 @@ Rules: `src/csp/services/survey_logic.py`, `survey_questions.py`, `survey_brandi
 
 `survey_branding` is a single-instance configuration type in `config_items`, `config_versions` and `config_activations`: `display_name`, `theme`, `footer`, `privacy_url`, `intro`, `thanks`, `sender_name`, `reply_to`.
 
+## Changed in V2 Phase 7 (Health Score Studio)
+
+Rules: `src/csp/services/health_engine.py`, `health_models.py`, `health_simulation.py`, `health_templates.py`, `health_signals.py` and CSP-D-159 to CSP-D-163. Schema step 8 `health_studio` moves each model's scope into its draft and adds the indexes. Published versions and stored scores are not changed.
+
+| Collection | Change |
+|---|---|
+| `health_models` | `draft` adds `scope` {`lifecycle_stages`, `industries`, `regions`, `product_ids`, `employee_bands`}, `priority` and `is_default` (live on publication). `assignment` adds `employee_bands`. Adds `rev` (change counter, the fan-out order) and `current_version_id`. In a non-home region the copy adds `replica` and `fanout_seq`, and its `draft` is the live version's spec; a model the region made itself before this phase adds `regional_retired` |
+| `health_model_versions` | New versions add `hash` (spec fingerprint), `simulation_id`, `rolled_back_from`, and their `spec` carries `scope`, `priority` and `is_default`. Earlier versions are unchanged and keep the model's scope |
+| `health_publications` (new, home region) | Model changes waiting to reach the other regions: `_id` (`hpub_*`), `model_id`, `seq` (the model's `rev`), `version_id` (none for a status or default-flag change), `header` (the model without its draft), `delivered`, `failed`, `done`, `attempts`, `created_at`, `finished_at`. Indexes `(done, created_at)`, `(model_id, done)` |
+| `health_simulations` (new, home region) | `_id` (`hsim_*`), `model_id`, `label` (`draft`, `version N`, `publication`), `spec_hash`, `live` {model id: live version}, `as_of`, `counts`, `rows` [{`account_id`, `before`, `after` ({`model_id`, `model_name`, `version`, `scored`, `score`, `status`}), `kinds`, `change`}] (at most 500), `rows_total`, `unavailable`, `digest`, `ran_at`, `ran_by`, `published_version`. Index `(model_id, ran_at)` |
+| `health_scores`, `health_current` | New records add `model_version_id`. A criterion row's `problem` may be `unavailable` (CSP-D-161). Earlier records are unchanged |
+
 ## Identity
 
 - CSP user ids are `csu_*`. CRM user ids are `usr_*`. `crm_user_id` is set only by `csp.identity` at sign-in, from the verified email; it is never typed in.

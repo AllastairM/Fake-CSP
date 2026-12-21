@@ -85,6 +85,35 @@ def _survey_studio(db: Database) -> None:
     db.survey_publications.create_index([("survey_id", 1), ("done", 1)])
 
 
+def _health_studio(db: Database) -> None:
+    """V2 Phase 7 (CSP-D-160, CSP-D-163): which accounts a model scores moves into its draft, so it is published with
+    the rules; models get a change counter and the id of their live version; company size joins the scope fields.
+    Published versions and stored scores are not touched: a version without a scope keeps the model's scope, and
+    `model_version_id` is recorded on scores from now on only."""
+    fields = ("lifecycle_stages", "industries", "regions", "product_ids", "employee_bands")
+    for m in db.health_models.find({}):
+        a = m.get("assignment") or {}
+        sets: dict = {}
+        if "employee_bands" not in a:
+            sets["assignment.employee_bands"] = []
+        draft = m.get("draft") or {}
+        if "scope" not in draft:
+            sets["draft.scope"] = {f: list(a.get(f) or []) for f in fields}
+            sets["draft.priority"] = int(m.get("priority") or 100)
+            sets["draft.is_default"] = bool(m.get("is_default"))
+        if "rev" not in m:
+            sets["rev"] = 0
+        if "current_version_id" not in m:
+            v = db.health_model_versions.find_one({"model_id": m["_id"], "version": m.get("current_version")},
+                                                  {"_id": 1}) if m.get("current_version") else None
+            sets["current_version_id"] = v["_id"] if v else None
+        if sets:
+            db.health_models.update_one({"_id": m["_id"]}, {"$set": sets})
+    db.health_publications.create_index([("done", 1), ("created_at", 1)])
+    db.health_publications.create_index([("model_id", 1), ("done", 1)])
+    db.health_simulations.create_index([("model_id", 1), ("ran_at", -1)])
+
+
 STEPS: list[Step] = [
     Step(1, "v1_baseline", _v1_baseline),
     Step(2, "schema_migrations_index", _migrations_index),
@@ -93,6 +122,7 @@ STEPS: list[Step] = [
     Step(5, "dashboards", _dashboards),
     Step(6, "prompt_studio", _prompt_studio),
     Step(7, "survey_studio", _survey_studio),
+    Step(8, "health_studio", _health_studio),
 ]
 
 LATEST = STEPS[-1].number

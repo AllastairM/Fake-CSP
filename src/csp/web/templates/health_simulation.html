@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf_input, health with context %}
+{% block title %}Simulation · {{ model.name }}{% endblock %}
+{% macro side(x) -%}
+{%- if not x.model_id -%}<span class="muted">No model</span>
+{%- elif not x.scored -%}<span class="badge"><span aria-hidden="true">·</span> Not enough data</span>
+{%- else -%}{{ health({'score': x.score, 'status': x.status, 'source': 'csp'}) }}{%- endif -%}
+{%- if x.model_id %}<div class="small muted">{{ x.model_name }} v{{ x.version }}</div>{% endif -%}
+{%- endmacro %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Simulation of {{ model.name }} ({{ sim.label }})</h1>
+    <p class="muted">Every account this change can touch, scored twice at {{ fdt(sim.as_of) }}: with the live models and with the {{ sim.label }} in place of version {{ model.current_version or '—' }}. Nothing was stored in the score history.</p></div>
+  <a class="btn secondary" href="/health/models/{{ model._id }}">Back to the model</a>
+</div>
+
+{% if sim.published_version %}
+<p class="flash success" role="status"><span aria-hidden="true">✓</span> Published as version {{ sim.published_version }}.</p>
+{% elif stale %}
+<p class="flash warning" role="status"><span aria-hidden="true">!</span> Another model was published or retired since this ran. Simulate again before publishing.</p>
+{% elif draft_moved %}
+<p class="flash warning" role="status"><span aria-hidden="true">!</span> The draft changed after this ran. Simulate it again before publishing.</p>
+{% endif %}
+
+<div class="card">
+  <h2>What would change</h2>
+  <dl class="kv">
+    <dt>Accounts in this region</dt><dd>{{ sim.counts.accounts }}</dd>
+    <dt>Scored by this model</dt><dd>{{ sim.counts.scored_before }} now, {{ sim.counts.scored_after }} after</dd>
+    <dt>Would change</dt><dd>{{ sim.counts.changed }}</dd>
+    <dt>Status changes</dt><dd>{{ sim.counts.status_changed }} ({{ sim.counts.worse }} worse, {{ sim.counts.better }} better)</dd>
+    <dt>Score up / down</dt><dd>{{ sim.counts.score_up }} / {{ sim.counts.score_down }}</dd>
+    <dt>Move between models</dt><dd>{{ sim.counts.moved }}</dd>
+    <dt>Would lose / gain a score</dt><dd>{{ sim.counts.unscored }} / {{ sim.counts.newly_scored }}</dd>
+  </dl>
+  {% if sim.unavailable %}<p class="small muted">Inputs this tenant's CRM does not provide, left out of both sides: {{ sim.unavailable | length }}.</p>{% endif %}
+  <p class="source">Ran by {{ names.get(sim.ran_by, sim.ran_by) }} at {{ fdt(sim.ran_at) }}. Fingerprint {{ sim.digest }}: the same models, data and moment always give the same fingerprint.</p>
+  {% if can_publish %}
+  <form method="post" action="/health/models/{{ model._id }}/publish" class="inline">{{ csrf_input() }}
+    <input type="hidden" name="simulation_id" value="{{ sim._id }}">
+    <label class="sr-only" for="pub-note">What changed</label><input id="pub-note" name="note" maxlength="300" placeholder="What changed (optional)">
+    <button class="btn" type="submit">Publish version {{ (model.current_version or 0) + 1 }}</button></form>
+  {% endif %}
+</div>
+
+<div class="card">
+  <h2>Accounts that would change</h2>
+  {% if rows %}
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Account</th><th scope="col">Now</th><th scope="col">After</th><th scope="col" class="num">Change</th><th scope="col">What changes</th></tr></thead>
+    <tbody>{% for r in rows %}<tr>
+      <td><a href="/accounts/{{ r.account_id }}?tab=health">{{ r.name }}</a></td>
+      <td>{{ side(r.before) }}</td><td>{{ side(r.after) }}</td>
+      <td class="num">{% if r.change %}{{ '%+d' | format(r.change) }}{% elif r.change == 0 %}0{% else %}—{% endif %}</td>
+      <td class="small">{{ r.kinds | join(', ') }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% if sim.rows_total > sim.rows | length %}<p class="small muted">The first {{ sim.rows | length }} of {{ sim.rows_total }} are kept.</p>{% endif %}
+  {% else %}<p class="empty">No account you can see would change.</p>{% endif %}
+</div>
+{% endblock %}
