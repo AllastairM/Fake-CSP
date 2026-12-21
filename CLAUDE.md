@@ -4,6 +4,7 @@ Guidance for Claude Code (and other contributors) working in this repository.
 
 ## Source of truth
 - **V2 is in progress.** [docs/v2/IMPLEMENTATION_GUIDE.md](docs/v2/IMPLEMENTATION_GUIDE.md) sets the V2 phases and acceptance gates; [docs/v2/PRD.md](docs/v2/PRD.md) and [docs/v2/TECHNICAL_ARCHITECTURE.md](docs/v2/TECHNICAL_ARCHITECTURE.md) set scope and design; [docs/v2/phase-0/](docs/v2/phase-0/) holds the V1 baseline audit, collection inventory and migration plan. Work one phase at a time, only when asked, and stop at each gate with the guide's completion report.
+- The [PRD change addendum of 2026-12-21](docs/changes/2026-12-21-approved-prd-change-addendum.md) is approved; its open questions are settled in CSP-D-169 to CSP-D-180 and it is built in V2 Phases 9 to 11. Where it conflicts with earlier role mappings or survey permissions, it wins.
 - V1 (closed under CSP-D-110): [docs/CLAUDE_CODE_IMPLEMENTATION_GUIDE.md](docs/CLAUDE_CODE_IMPLEMENTATION_GUIDE.md) and [docs/PRD.md](docs/PRD.md) record how V1 was built and the behaviour V2 must preserve. Their rules still apply to V2 unless the V2 guide says otherwise.
 - [docs/phase-1/](docs/phase-1/) holds the approved architecture, data model, contracts, security boundaries, ownership plan and role mapping. Follow it; record any deviation as a decision.
 - Technical choices live in [docs/DECISIONS.md](docs/DECISIONS.md). Add an entry when you make a new one.
