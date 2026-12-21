@@ -13,8 +13,8 @@ Committed on the branch; not pushed, no pull request. Fake-CRM and the contract 
 
 V2 Phase 8, Tenant integrations: email providers and AI engines (V2 guide §8, added by CSP-D-155).
 
-**Built; stopped at the gate for acceptance.** Every gate criterion passes in the test suite (section 12). Decisions
-CSP-D-164 to CSP-D-168 are proposed and need the project owner's acceptance. Before the phase the project owner
+**Complete and accepted.** Every gate criterion passes in the test suite (section 12). The project owner accepted
+decisions CSP-D-164 to CSP-D-168 on 2026-12-21. Before the phase the project owner
 decided the items the guide left open (2026-12-21): email providers SMTP, Amazon SES, Microsoft 365 (Graph) and
 SendGrid; the platform sender a dedicated Gmail account over SMTP with an app password; AI engines Amazon Bedrock, the
 Anthropic API, Azure OpenAI and OpenAI-compatible endpoints; credentials in AWS Secrets Manager.
@@ -149,7 +149,7 @@ None. Fake-CRM and the contract are unchanged.
 
 ## 11. Outstanding issues and risks
 
-- **Decisions to accept:** CSP-D-164 to CSP-D-168.
+- **Decisions:** CSP-D-164 to CSP-D-168, accepted on 2026-12-21.
 - **Nothing real was called.** No email was sent and no engine or Secrets Manager was reached; every adapter's request
   shape is tested against what each service documents, with mock transports. A first real send per provider and a
   first real request per engine (synthetic data, staging) are still to do; the AWS project is us-east-2 only, so

@@ -179,10 +179,10 @@ queries in rules. **STOP and report.**
 Added by the project owner on 2026-12-20 (CSP-D-155), before hardening, so that Phase 9's security sweep, load test
 and release readiness report cover it.
 
-**Status: built, awaiting acceptance** (report: [phase-8/PHASE_8_REPORT.md](phase-8/PHASE_8_REPORT.md)). Decided by
+**Status: complete and accepted** (report: [phase-8/PHASE_8_REPORT.md](phase-8/PHASE_8_REPORT.md)). Decided by
 the project owner on 2026-12-21 before the phase: email providers SMTP, Amazon SES, Microsoft 365 (Graph) and SendGrid;
 the platform sender a dedicated Gmail account over SMTP; AI engines Amazon Bedrock, the Anthropic API, Azure OpenAI and
-OpenAI-compatible endpoints; credentials in AWS Secrets Manager. Decisions CSP-D-164 to CSP-D-168 are proposed.
+OpenAI-compatible endpoints; credentials in AWS Secrets Manager. Decisions CSP-D-164 to CSP-D-168 accepted on 2026-12-21.
 
 Work: a secret store for each tenant's credentials (CSP-D-119 accepts only `env:` references today); survey email
 through the tenant's own provider, or Gmail as the platform's internal provider, with the tenant's branding
