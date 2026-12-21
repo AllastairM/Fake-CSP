@@ -9,9 +9,15 @@ the engine can treat old data as stale, and its source record, so a score can be
 Survey inputs (guide Phase 9) read the last 180 days of responses attributed to the account: fully anonymous
 responses have no account and never count. They are offered in the model editor; the starter model does not use
 them, so adding them is a new model version that CS Ops publish.
+
+V2 Phase 7 (CSP-D-159): this list is the controlled signal catalogue of the Health Score Studio. Each input names its
+source, data class and how often the source refreshes, and `availability` says per tenant region whether the source is
+there at all. A model can only use inputs from this list; adding one is a code change with a decision, like the AI
+source catalogue.
 """
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 
 from pymongo.database import Database
@@ -72,6 +78,49 @@ SIGNALS: dict[str, Signal] = {s.key: s for s in [
     Signal("billing_status", "Billing status", "commercial", "choice", options=("Current", "Overdue", "Collections"),
            field_class="COMMERCIAL", object="account"),
 ]}
+
+# source: (label, data class, refreshes about every N days). CRM sources are absent when the tenant's CRM does not
+# provide that object at all; CSP sources are always there (no record is no data, not an unavailable source).
+SOURCES = {
+    "crm:usage_summary": ("Product usage summary (CRM, from product analytics)", "CRM usage summary", 2),
+    "crm:support_summary": ("Support summary (CRM)", "CRM support summary", 2),
+    "crm:renewal": ("Renewals (CRM)", "COMMERCIAL", 7),
+    "crm:account": ("Account (CRM)", "COMMERCIAL", 2),
+    "csp:activities": ("Activities logged in the CSP", "CSP record", 1),
+    "csp:contact_relationships": ("Relationship roles recorded in the CSP", "CSP record", 1),
+    "csp:survey_responses": ("Survey responses attributed to the account", "CSP survey data", 1),
+}
+_CSP_SOURCE = {"days_since_last_touch": "csp:activities", "meetings_90d": "csp:activities",
+               "exec_sponsor_engaged": "csp:contact_relationships", "weak_relationships": "csp:contact_relationships",
+               "survey_nps_180d": "csp:survey_responses", "survey_csat_180d": "csp:survey_responses",
+               "survey_ces_180d": "csp:survey_responses", "survey_detractors_90d": "csp:survey_responses"}
+SIGNALS = {k: replace(s, source=(src := _CSP_SOURCE.get(k) or f"crm:{s.object}"), freshness_days=SOURCES[src][2])
+           for k, s in SIGNALS.items()}
+
+
+def data_class(sig) -> str:
+    return SOURCES[sig.source][1]
+
+
+def unavailable(db: Database) -> frozenset[str]:
+    """Inputs whose CRM source this tenant region has no record of at all (CSP-D-161). Before the first sync there
+    are no accounts to score either, so this never hides a slow first sync."""
+    missing = {src for src in SOURCES if src.startswith("crm:")
+               and db[CACHE[src[4:]]].find_one({"deleted": False}, {"_id": 1}) is None}
+    return frozenset(k for k, s in SIGNALS.items() if s.source in missing)
+
+
+def availability(db: Database) -> dict[str, dict]:
+    """Per source: how many accounts have a record of it, and whether it is there at all (catalogue page)."""
+    out = {}
+    for src in SOURCES:
+        if src.startswith("crm:"):
+            ids = db[CACHE[src[4:]]].distinct("_id" if src == "crm:account" else "account_id", {"deleted": False})
+        else:
+            ids = db[src[4:]].distinct("account_id", {"account_id": {"$ne": None}})
+        out[src] = {"accounts": len(ids), "available": bool(ids) or src.startswith("csp:")}
+    return out
+
 
 TOUCH_TYPES = ("meeting", "call", "email")
 

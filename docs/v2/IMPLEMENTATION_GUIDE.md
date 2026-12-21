@@ -163,6 +163,11 @@ validated; anonymous responses cannot be re-identified; distribution is idempote
 
 ### Phase 7 – Health Score Studio
 
+**Status: built, awaiting acceptance** (report: [phase-7/PHASE_7_REPORT.md](phase-7/PHASE_7_REPORT.md)). Decisions
+CSP-D-159 to CSP-D-163 are proposed. V1's models and immutable versions are kept; scope is published with the rules;
+every publication rests on a simulation; rollback publishes an earlier version again; models are authored in the home
+region and copied to the others.
+
 Work: builder over V1 health models, controlled signal catalog, simulation against the active model, segment and
 lifecycle scoping, publish and rollback.
 

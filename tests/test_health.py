@@ -56,7 +56,7 @@ def owned(app_factory):
 def test_seed_publishes_the_prd_model_once(db):
     m = health_models.models(db)
     assert len(m) == 1 and m[0]["is_default"] and m[0]["status"] == "active" and m[0]["current_version"] == 1
-    assert health_models.version(db, m[0]["_id"], 1)["spec"] == default_spec()
+    assert health_models.version(db, m[0]["_id"], 1)["spec"] == {**default_spec(), "priority": 999, "is_default": True}
     assert len(health_alerts.rules(db)) == 3
     from csp import seed
     seed.run(db, force=True)  # idempotent: no second model or rule set
@@ -67,13 +67,15 @@ def test_startup_scores_active_top_level_customers_only(app, db):
     assert db.health_current.count_documents({}) == 26
     assert db.health_current.find_one({"_id": SITE}) is None
     cur = db.health_current.find_one({"_id": NOVAGEN})
-    assert (cur["status"], cur["score"], cur["model_version"], cur["coverage_pct"]) == ("At Risk", 49, 1, 45)
+    # the fixture's CRM has no support summaries: support inputs are unavailable and left out (CSP-D-161)
+    assert (cur["status"], cur["score"], cur["model_version"], cur["coverage_pct"]) == ("At Risk", 49, 1, 53)
     s = db.health_scores.find_one({"account_id": NOVAGEN})
     assert s["trigger"] == "scheduled" and s["model_name"] == "Standard health model"
     users = s["category_scores"][0]["criteria"][0]
     assert (users["signal"], users["source"], users["ref"]) == ("active_user_pct", "crm:usage_summary", NOVAGEN)
     # nothing is logged in the CSP yet: engagement is missing data, not zero engagement
     assert {m["category"] for m in s["missing"]} >= {"engagement", "support"}
+    assert {m["problem"] for m in s["missing"] if m["category"] == "support"} == {"unavailable"}
 
 
 # ---- history ---------------------------------------------------------------------------------------
@@ -185,7 +187,7 @@ def test_assignment_picks_the_model_per_account(app, db, user):
     by_model = {c["_id"]: c["model_name"] for c in db.health_current.find()}
     assert by_model["acc_00008"] == "Financial services"  # Pioneer Wealth Partners, Finance
     assert by_model[NOVAGEN] == "Standard health model"   # Life Sciences: the default
-    with pytest.raises(Invalid, match="leave its assignment empty"):
+    with pytest.raises(Invalid, match="leave its scope empty"):
         health_models.set_assignment(db, ops, fin["_id"], 10, True, {"industries": ["Finance"]})
     with pytest.raises(Invalid, match="Make another model the default"):
         health_models.set_status(db, ops, health_models.models(db)[-1]["_id"], "retired")
@@ -453,6 +455,9 @@ def test_model_admin_through_the_pages(app, db):
     assert health_models.get(db, mid)["current_version"] == 1
     assert "Version 1" in ops.get(f"/health/models/{mid}/versions/1").text
     assert _post(ops, f"/health/models/{mid}/assignment", priority="5", regions="CA").status_code == 303
+    health.process_queue(db, app.state.crm)  # the scope is in the draft: nothing moves until it is published
+    assert db.health_current.find_one({"_id": "acc_00008"})["model_name"] == "Standard health model"
+    assert _post(ops, f"/health/models/{mid}/publish", note="Canada").status_code == 303
     health.process_queue(db, app.state.crm)
     assert db.health_current.find_one({"_id": "acc_00008"})["model_name"] == "Enterprise"  # Pioneer, CA
     vp = _login(app, "csu_vpcx")

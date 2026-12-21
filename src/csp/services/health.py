@@ -10,7 +10,9 @@ explanation is cut down to their CRM access grant (`explain`).
 * Recalculation is scheduled (`run_daily`), event-driven (`enqueue` from CRM change events and
   CSP activity, worked off by `process_queue`) or manual. The queue is a collection, so it
   survives restarts (guide rule 13).
-* Published model versions and stored scores are never rewritten (PRD 7.1, 7.6).
+* Published model versions and stored scores are never rewritten (PRD 7.1, 7.6). Each stored score names the exact
+  version (`model_id`, `model_version` and, from V2 Phase 7, `model_version_id`) and the inputs it read, so `replay`
+  recomputes it from the record alone.
 """
 from __future__ import annotations
 
@@ -31,7 +33,7 @@ from .assignments import may_write, ownership
 from .health_engine import STATUSES, Input, changes, evaluate, factors
 from .health_models import active_models, model_for
 from .health_models import version as model_version
-from .health_signals import SIGNALS, collect, display
+from .health_signals import SIGNALS, collect, display, unavailable
 
 HISTORY_EVERY = timedelta(hours=24)       # store a point at least daily, for trends
 RESCORE_AFTER = timedelta(hours=24)       # scheduled recalculation
@@ -170,13 +172,14 @@ def score_account(db: Database, crm: CrmClient | None, account_id: str, trigger:
     prev_doc = db.health_scores.find_one({"account_id": account_id}, sort=[("calculated_at", -1)])
     prev_cur = db.health_current.find_one({"_id": account_id}) or {}
     inputs = collect(db, acc, now)
-    result = evaluate(ver["spec"], inputs, now, SIGNALS, _last_inputs(prev_doc))
+    gone = unavailable(db)
+    result = evaluate(ver["spec"], inputs, now, SIGNALS, _last_inputs(prev_doc), gone)
     prev_score = prev_cur.get("score")
     change = result["score"] - prev_score if result["score"] is not None and prev_score is not None else None
     cats = [{**c, "criteria": [{**k, "as_of": k["as_of"]} for k in c["criteria"]]} for c in result["categories"]]
     as_ofs = [k["as_of"] for c in cats for k in c["criteria"] if k["as_of"] is not None and k["score"] is not None]
     record = {"account_id": account_id, "model_id": model["_id"], "model_name": model["name"],
-              "model_version": ver["version"], "scored": result["scored"], "score": result["score"],
+              "model_version": ver["version"], "model_version_id": ver["_id"], "scored": result["scored"], "score": result["score"],
               "status": result["status"], "coverage_pct": result["coverage_pct"], "category_scores": cats,
               "missing": result["missing"], "factors": factors(result),
               "changes": changes((prev_doc or {}).get("category_scores"), cats),
@@ -192,11 +195,11 @@ def score_account(db: Database, crm: CrmClient | None, account_id: str, trigger:
         score_id = new_id("hsc")
         db.health_scores.insert_one({"_id": score_id, **record})
     critical_missing = sorted(f"{m['category']}.{m['criterion']}" for m in result["missing"]
-                              if m["critical"] and not m.get("covered_by"))
+                              if m["critical"] and not m.get("covered_by") and m["problem"] != "unavailable")
     cur = {"_id": account_id, "score_id": score_id, "account_id": account_id, "scored": result["scored"], "score": result["score"],
            "status": result["status"], "trend": _trend(db, account_id, result["score"], now), "score_change": change,
            "model_id": model["_id"], "model_name": model["name"], "model_version": ver["version"],
-           "coverage_pct": result["coverage_pct"], "calculated_at": now, "trigger": trigger, "critical_missing": critical_missing,
+           "model_version_id": ver["_id"], "coverage_pct": result["coverage_pct"], "calculated_at": now, "trigger": trigger, "critical_missing": critical_missing,
            "override": prev_cur.get("override"), "projection": prev_cur.get("projection"),
            "data_region": record["data_region"]}
     eff_score, eff_status, ov = _effective(cur, now)
@@ -396,6 +399,28 @@ def latest(db: Database, account_id: str) -> dict | None:
     return db.health_scores.find_one({"account_id": account_id}, sort=[("calculated_at", -1)])
 
 
+def replay(db: Database, score_doc: dict) -> dict:
+    """Recompute a stored score from the record alone: the version it names and the inputs it kept (V2 Phase 7
+    gate). Same version, same inputs, same moment: the same score, status and category scores."""
+    ver = model_version(db, score_doc["model_id"], score_doc["model_version"])
+    if ver is None:
+        raise LookupError("The model version this score names is missing.")
+    inputs, last, gone = {}, {}, set()
+    for c in score_doc.get("category_scores") or []:
+        for k in c.get("criteria") or []:
+            if k.get("problem") == "unavailable":
+                gone.add(k["signal"])
+                continue
+            if k.get("value") is None:
+                continue
+            inp = Input(k["value"], as_utc(k.get("as_of")), k.get("source") or "", k.get("ref"))
+            if k.get("note") == "last known value":
+                last[k["signal"]] = inp
+            else:
+                inputs[k["signal"]] = inp
+    return evaluate(ver["spec"], inputs, as_utc(score_doc["calculated_at"]), SIGNALS, last, frozenset(gone))
+
+
 def legacy(db: Database, account_id: str, limit: int = 90) -> list[dict]:
     return list(db.health_legacy_history.find({"account_id": account_id}).sort("at", -1).limit(limit))
 
@@ -464,12 +489,13 @@ def preview(db: Database, grant: Grant, spec: dict, account_ids: list[str], now:
         return []
     rows = []
     cur = current_for(db, account_ids)
+    gone = unavailable(db)
     for aid in account_ids:
         acc = cache.get(db, "account", aid)
         if not eligible(acc) or not grant.sees(aid):
             continue
         prev_doc = latest(db, aid)
-        result = evaluate(spec, collect(db, acc, now), now, SIGNALS, _last_inputs(prev_doc))
+        result = evaluate(spec, collect(db, acc, now), now, SIGNALS, _last_inputs(prev_doc), gone)
         c = cur.get(aid) or {}
         crm_h = acc["record"].get("health") or {}
         rows.append({"id": aid, "name": acc["record"].get("display_name"), "score": result["score"],

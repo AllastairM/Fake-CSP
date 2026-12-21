@@ -16,10 +16,20 @@ Spec shape (stored in `health_model_versions.spec` and as the model's draft):
                                    "rules": [{"op", "value", "value2", "score"}], "else_score"}]}],
      "thresholds": {"Healthy": 80, "Monitor": 60, "At Risk": 40},   # Critical is 0 and below At Risk
      "missing_data": "exclude_and_reweight" | "score_as_zero" | "use_last_known",
-     "last_known_max_days": 30, "stale_after_days": 7, "min_coverage_pct": 50}
+     "last_known_max_days": 30, "stale_after_days": 7, "min_coverage_pct": 50,
+     # V2 Phase 7 (CSP-D-160): which accounts the model scores is part of what is published
+     "scope": {"lifecycle_stages": [], "industries": [], "regions": [], "product_ids": [], "employee_bands": []},
+     "priority": 100, "is_default": False}
+
+Rules are data, never code (V2 Phase 7, CSP-D-159): `validate` refuses any key, operator or value outside this
+shape (no expressions, no query operators, no nested documents), so a stored or copied spec can only ever compare one
+catalogue input with a constant. Inputs a tenant's CRM does not provide at all are `unavailable` (CSP-D-161): left out
+of the model for that account, never scored as zero.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -39,6 +49,14 @@ KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 MAX_CATEGORIES = 12
 MAX_CRITERIA = 12
 MAX_RULES = 8
+MAX_TEXT = 80          # longest name or choice value in a spec
+MAX_SCOPE_VALUES = 50
+SCOPE_FIELDS = ("lifecycle_stages", "industries", "regions", "product_ids", "employee_bands")
+SPEC_KEYS = {"categories", "thresholds", "missing_data", "last_known_max_days", "stale_after_days",
+             "min_coverage_pct", "scope", "priority", "is_default"}
+CATEGORY_KEYS = {"key", "name", "weight", "active", "criteria"}
+CRITERION_KEYS = {"key", "name", "signal", "weight", "critical", "rules", "else_score"}
+RULE_KEYS = {"op", "value", "value2", "score"}
 
 
 @dataclass(frozen=True)
@@ -52,6 +70,8 @@ class Signal:
     field_class: str | None = None   # COMMERCIAL values are hidden from people without the class
     object: str | None = None        # CRM object it comes from, for object scopes; None for CSP data
     help: str = ""
+    source: str = ""                 # V2 Phase 7 catalogue: "crm:usage_summary", "csp:activities", ...
+    freshness_days: int = 1          # how often the source refreshes; older than this looks late
 
 
 @dataclass(frozen=True)
@@ -101,6 +121,9 @@ def _int_in(v, lo: int, hi: int) -> bool:
 
 def validate(spec: dict, signals: dict[str, Signal]) -> list[str]:
     """Every problem that stops this spec being published, in plain words. Empty means valid."""
+    shape = shape_errors(spec)
+    if shape:
+        return shape  # the rest assumes the shape
     errors: list[str] = []
     cats = spec.get("categories") or []
     if not cats:
@@ -152,7 +175,150 @@ def validate(spec: dict, signals: dict[str, Signal]) -> list[str]:
         errors.append("Data becomes stale after 1 to 365 days.")
     if not _int_in(spec.get("min_coverage_pct"), 0, 100):
         errors.append("Minimum data coverage must be 0 to 100%.")
+    errors.extend(scope_errors(spec))
     return errors
+
+
+def _scalar(v) -> bool:
+    return v is None or isinstance(v, (bool, int, float)) or (isinstance(v, str) and len(v) <= MAX_TEXT)
+
+
+def shape_errors(spec) -> list[str]:
+    """The spec holds only the documented keys and plain values: no expressions, query operators or nested
+    documents anywhere (CSP-D-159). Checked before anything else reads the spec, and again by a region receiving a
+    copy."""
+    if not isinstance(spec, dict):
+        return ["The model is not a set of categories and settings."]
+    out = []
+    extra = set(spec) - SPEC_KEYS
+    if extra:
+        out.append(f"Unknown model setting {sorted(map(str, extra))[0]!r}: only categories, thresholds, data "
+                   "treatment and scope are allowed.")
+    th = spec.get("thresholds")
+    if th is not None and (not isinstance(th, dict) or set(th) - set(STATUSES[:3]) or not all(map(_scalar, th.values()))):
+        out.append("Thresholds hold only the lowest Healthy, Monitor and At Risk scores.")
+    for key in ("missing_data", "last_known_max_days", "stale_after_days", "min_coverage_pct", "priority", "is_default"):
+        if not _scalar(spec.get(key)):
+            out.append(f"The setting {key} must be a plain value.")
+    scope = spec.get("scope")
+    if scope is not None:
+        if not isinstance(scope, dict) or set(scope) - set(SCOPE_FIELDS):
+            out.append("The scope holds only lifecycle stages, industries, regions, products and company sizes.")
+        else:
+            for f, vals in scope.items():
+                if not isinstance(vals, list) or not all(isinstance(v, str) and len(v) <= MAX_TEXT for v in vals):
+                    out.append(f"The scope's {f.replace('_', ' ')} must be a list of names.")
+    cats = spec.get("categories")
+    if not isinstance(cats, list):
+        return out + ["The model's categories must be a list."]
+    for i, c in enumerate(cats, 1):
+        if not isinstance(c, dict) or set(c) - CATEGORY_KEYS:
+            out.append(f"Category {i} holds something other than a key, name, weight, switch and criteria.")
+            continue
+        if not all(_scalar(c.get(k)) for k in ("key", "name", "weight", "active")):
+            out.append(f"Category {i}: key, name, weight and switch must be plain values.")
+        crit = c.get("criteria")
+        if not isinstance(crit, list):
+            out.append(f"Category {i}: the criteria must be a list.")
+            continue
+        for j, k in enumerate(crit, 1):
+            where = f"Category {i}, criterion {j}"
+            if not isinstance(k, dict) or set(k) - CRITERION_KEYS:
+                out.append(f"{where} holds something other than an input, weight, rules and a fallback score.")
+                continue
+            if not all(_scalar(k.get(x)) for x in ("key", "name", "signal", "weight", "critical", "else_score")):
+                out.append(f"{where}: its settings must be plain values.")
+            rules = k.get("rules")
+            if not isinstance(rules, list):
+                out.append(f"{where}: the rules must be a list.")
+                continue
+            for n, r in enumerate(rules, 1):
+                if not isinstance(r, dict) or set(r) - RULE_KEYS:
+                    out.append(f"{where}, rule {n} holds something other than a comparison, values and a score.")
+                    continue
+                if r.get("op") not in OPS:
+                    out.append(f"{where}, rule {n}: {str(r.get('op'))[:20]!r} is not one of the comparisons.")
+                v = r.get("value")
+                ok = _scalar(v) or (isinstance(v, list) and len(v) <= 20 and all(
+                    isinstance(x, str) and len(x) <= MAX_TEXT for x in v))
+                if not ok or not _scalar(r.get("value2")) or not _scalar(r.get("score")):
+                    out.append(f"{where}, rule {n}: values must be numbers, yes/no or names from the list.")
+    return out
+
+
+def scope_errors(spec: dict) -> list[str]:
+    """Which accounts the model scores (CSP-D-160). A spec from before V2 Phase 7 has no scope: the model keeps the
+    scope it has."""
+    if "scope" not in spec and "priority" not in spec and "is_default" not in spec:
+        return []
+    out = []
+    scope = spec.get("scope") or {}
+    if any(len(scope.get(f) or []) > MAX_SCOPE_VALUES for f in SCOPE_FIELDS):
+        out.append(f"Scope: at most {MAX_SCOPE_VALUES} values per field.")
+    if not _int_in(spec.get("priority"), 1, 999):
+        out.append("Scope: the priority must be a whole number from 1 to 999.")
+    if not isinstance(spec.get("is_default"), bool):
+        out.append("Scope: say whether this is the default model.")
+    elif spec["is_default"] and any(scope.get(f) for f in SCOPE_FIELDS):
+        out.append("Scope: the default model scores every account no other model matches; leave its scope empty.")
+    return out
+
+
+def spec_hash(spec: dict) -> str:
+    """A stable fingerprint of a spec: equal specs, equal hashes, whatever the key order."""
+    return hashlib.sha256(json.dumps(spec, sort_keys=True, default=str).encode()).hexdigest()[:20]
+
+
+def _never_matches(earlier: dict, later: dict) -> bool:
+    """`later` can match nothing `earlier` has not already caught (same input, first match wins)."""
+    a, b = earlier.get("op"), later.get("op")
+    if a == b and a in ("is_true", "is_false"):
+        return True
+    x, y = _num(earlier.get("value")), _num(later.get("value"))
+    if a == b and earlier.get("value") == later.get("value") and earlier.get("value2") == later.get("value2"):
+        return True
+    if x is None or y is None:
+        return False
+    if (a, b) in (("gte", "gte"), ("gt", "gt"), ("gte", "gt")):
+        return y >= x
+    if (a, b) == ("gt", "gte"):
+        return y > x
+    if (a, b) in (("lte", "lte"), ("lt", "lt"), ("lte", "lt")):
+        return y <= x
+    if (a, b) == ("lt", "lte"):
+        return y < x
+    return False
+
+
+def warnings(spec: dict, signals: dict[str, Signal], unavailable: frozenset[str] | set[str] = frozenset()) -> list[str]:
+    """Things worth a second look that do not stop publishing."""
+    out = []
+    if shape_errors(spec):
+        return out
+    for c in spec.get("categories") or []:
+        if not c.get("active", True):
+            continue
+        for k in c.get("criteria") or []:
+            sig = signals.get(k.get("signal"))
+            if sig is None:
+                continue
+            name = f"{c.get('name')}, {k.get('name') or sig.label}"
+            rules = k.get("rules") or []
+            for i, r in enumerate(rules):
+                if any(_never_matches(e, r) for e in rules[:i]):
+                    out.append(f"{name}: rule {i + 1} can never apply, because an earlier rule already catches "
+                               "every value it would.")
+            if sig.key in unavailable:
+                out.append(f"{name}: this tenant's CRM does not provide {sig.label}, so it is left out of every "
+                           "score until it does.")
+            if isinstance(spec.get("stale_after_days"), int) and sig.freshness_days > spec["stale_after_days"]:
+                out.append(f"{name}: {sig.label} refreshes about every {sig.freshness_days} days, so with data "
+                           f"stale after {spec['stale_after_days']} days it will often count as stale.")
+    scope = spec.get("scope")
+    if scope is not None and not spec.get("is_default") and not any(scope.get(f) for f in SCOPE_FIELDS):
+        out.append("Scope: no lifecycle stage, industry, region, product or company size is chosen, so this model "
+                   "scores no accounts.")
+    return out
 
 
 def _criterion_errors(k: dict, signals: dict[str, Signal]) -> list[str]:
@@ -259,8 +425,10 @@ def _usable(inp: Input | None, now: datetime, stale_after: timedelta) -> tuple[b
 
 
 def evaluate(spec: dict, inputs: dict[str, Input], now: datetime, signals: dict[str, Signal],
-             last_known: dict[str, Input] | None = None) -> dict:
-    """Score one account. `last_known` holds the inputs stored with the previous score.
+             last_known: dict[str, Input] | None = None, unavailable: frozenset[str] | set[str] = frozenset()) -> dict:
+    """Score one account. `last_known` holds the inputs stored with the previous score. Criteria on an
+    `unavailable` input (one the tenant's CRM does not provide) are left out of the model for this account: they
+    neither score nor count against coverage, and a category with nothing else left drops out (CSP-D-161).
 
     Returns {score, status, coverage_pct, categories: [...], missing: [...], scored: bool}.
     """
@@ -272,13 +440,22 @@ def evaluate(spec: dict, inputs: dict[str, Input], now: datetime, signals: dict[
     cat_num, cat_den = Decimal(0), Decimal(0)
     covered = Decimal(0)
     active = [c for c in spec["categories"] if c.get("active", True)]
-    total_weight = _d(sum(c["weight"] for c in active))
+    present = [c for c in active if any(k["signal"] not in unavailable for k in c["criteria"])]
+    total_weight = _d(sum(c["weight"] for c in present))
     for cat in active:
         crit_rows, num, den = [], Decimal(0), Decimal(0)
-        crit_total = _d(sum(k["weight"] for k in cat["criteria"]))
+        crit_total = _d(sum(k["weight"] for k in cat["criteria"] if k["signal"] not in unavailable))
         avail_weight = Decimal(0)
         for k in cat["criteria"]:
             sig = signals[k["signal"]]
+            if k["signal"] in unavailable:
+                crit_rows.append({"key": k["key"], "name": k.get("name") or sig.label, "signal": k["signal"],
+                                  "weight": k["weight"], "critical": bool(k.get("critical")), "value": None,
+                                  "as_of": None, "source": sig.source or None, "ref": None, "rule": None,
+                                  "score": None, "problem": "unavailable", "note": None})
+                missing.append({"category": cat["key"], "criterion": k["key"], "signal": k["signal"],
+                                "problem": "unavailable", "critical": bool(k.get("critical")), "covered_by": None})
+                continue
             inp = inputs.get(k["signal"])
             ok, problem = _usable(inp, now, stale_after)
             used, note = inp, None
@@ -312,7 +489,8 @@ def evaluate(spec: dict, inputs: dict[str, Input], now: datetime, signals: dict[
             crit_rows.append(row)
         cat_score = round_half_up(num / den) if den else None
         share = avail_weight / crit_total if crit_total else Decimal(0)
-        covered += _d(cat["weight"]) * share
+        if crit_total:
+            covered += _d(cat["weight"]) * share
         if cat_score is not None:
             cat_num += _d(cat_score) * _d(cat["weight"])
             cat_den += _d(cat["weight"])
