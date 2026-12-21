@@ -57,8 +57,11 @@ def create_app(settings: Settings | None = None, platform: Platform | None = Non
     app.state.default_tenant_id = None  # development only: the tenant dev sign-in enters by default
     from ..services import intelligence
     intelligence.configure(settings.ai_provider)
-    from ..services import survey_mail
+    from ..services import integrations, survey_mail
+    from ..tenancy import secrets as secret_store
     survey_mail.configure(settings)
+    secret_store.configure(settings)
+    integrations.configure(settings)
     from .. import residency
     residency.configure(settings)
     app.add_middleware(SessionMiddleware, secret_key=settings.secret_key, session_cookie="csp_session",
@@ -380,6 +383,7 @@ def create_app(settings: Settings | None = None, platform: Platform | None = Non
         routes,
         survey_public,
         survey_routes,
+        tenant_integration_routes,
     )
     app.include_router(customer_routes.router)
     app.include_router(health_routes.router)
@@ -396,6 +400,7 @@ def create_app(settings: Settings | None = None, platform: Platform | None = Non
     app.include_router(routes.router)
     app.include_router(api.router)
     app.include_router(integration_routes.router)
+    app.include_router(tenant_integration_routes.router)
     return app
 
 

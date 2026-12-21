@@ -114,7 +114,7 @@
     <dt>Default introduction</dt><dd>{{ branding.intro or 'None' }}</dd>
     <dt>Default thank-you message</dt><dd>{{ branding.thanks }}</dd>
     <dt>Footer</dt><dd>{{ branding.footer or 'None' }}{% if branding.privacy_url %} · <a href="{{ branding.privacy_url }}" rel="noopener noreferrer">Privacy notice</a>{% endif %}</dd>
-    <dt>Email sender</dt><dd>{{ identity.from_name or 'Platform default' }} <span class="small muted">through the platform sender ({{ sender.name }}); the tenant never supplies a mail server or From address</span></dd>
+    <dt>Email sender</dt><dd>{{ identity.from_name or 'Platform default' }} <span class="small muted">through {{ sender.label }}{% if not sender.own %} (the platform's sender){% endif %}{% if user.is_admin %} · <a href="/admin/integrations">change</a>{% endif %}</span></dd>
     <dt>Replies go to</dt><dd>{{ identity.reply_to or 'Nobody: replies reach the platform sender, which does not read them' }}</dd>
   </dl>
   {% if can_edit %}<p><a class="btn" href="/config/survey_branding">Change in the Configuration Studio</a></p>{% endif %}
@@ -199,9 +199,9 @@
 <div class="card">
   <h2>Email outbox</h2>
   {% if sender.external %}
-  <p>Invitations are sent through the approved email provider. This list is the delivery record.</p>
+  <p>Invitations are sent through {{ sender.label }}. This list is the delivery record. A message the provider could not take stays queued, shows why, and is retried.</p>
   {% else %}
-  <div class="flash info"><strong>No email provider is approved, so nothing leaves the CSP.</strong> Invitations and reminders are written here exactly as they would be sent. To send real email, an approved provider is configured with EMAIL_SENDER=smtp (see the release notes).</div>
+  <div class="flash info"><strong>No email provider is approved, so nothing leaves the CSP.</strong> Invitations and reminders are written here exactly as they would be sent. To send real email, an administrator connects the workspace's own provider under Email &amp; AI connections, or the platform's Gmail sender is approved (EMAIL_SENDER=gmail).</div>
   {% endif %}
   {% if messages %}
   <div class="table-wrap"><table>
@@ -250,7 +250,7 @@
     </fieldset>
   </form>
   <dl class="kv">
-    <dt>Email delivery</dt><dd>{{ 'Approved provider (SMTP)' if sender.external else 'Outbox only: nothing is sent outside the CSP' }}</dd>
+    <dt>Email delivery</dt><dd>{{ sender.label if sender.external else 'Outbox only: nothing is sent outside the CSP' }}</dd>
   </dl>
 </div>
 {% endif %}

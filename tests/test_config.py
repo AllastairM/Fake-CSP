@@ -8,7 +8,8 @@ from .conftest import TEST_SIGNING_KEY, make_settings
 PROD_OK = dict(env="production", auth_mode="google", google_client_id="id", google_client_secret="secret",
                mongodb_uri="mongodb://db.example:27017", seed_on_start=False, allow_synthetic=False, crm_mode="http",
                crm_base_url="https://crm.example/api/service/v1", crm_service_key="key", crm_assertion_key=TEST_SIGNING_KEY,
-               crm_event_secret="evt", cell_region="us-east-1")
+               crm_event_secret="evt", cell_region="us-east-1", credential_store="aws-sm",
+               credential_store_region="us-east-1")
 
 
 def test_valid_production_settings_pass():

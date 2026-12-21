@@ -6,7 +6,7 @@
   {% if hint %}<span class="small muted">{{ hint }}</span>{% endif %}{{ err(fe, name) }}</div>
 {% endmacro %}
 {% macro fields(p, fe, themes) %}
-<p class="small muted">What respondents see on every survey page of this tenant, and how survey email is signed. Email always leaves through the platform's one sender; you choose only the sender name and where replies go.</p>
+<p class="small muted">What respondents see on every survey page of this tenant, and how survey email is signed. Email leaves through your workspace's own provider, if an administrator connected one, or the platform's sender; either way it carries this sender name and reply-to address.</p>
 <fieldset><legend>Pages</legend>
   {{ text(p, fe, 'display_name', 'Organisation name shown', 80) }}
   <div class="field"><label for="sb-theme">Accent theme</label><select id="sb-theme" name="theme">{% for k, l in themes.items() %}<option value="{{ k }}"{% if p.get('theme') == k %} selected{% endif %}>{{ l }}</option>{% endfor %}</select>{{ err(fe, 'theme') }}</div>

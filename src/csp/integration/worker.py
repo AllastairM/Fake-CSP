@@ -236,9 +236,12 @@ def main(argv: list[str] | None = None) -> None:
     settings = load_settings()
     log.configure(settings.log_level)
     from .. import residency
-    from ..services import intelligence, survey_mail
+    from ..services import integrations, intelligence, survey_mail
+    from ..tenancy import secrets as secret_store
     intelligence.configure(settings.ai_provider)
     survey_mail.configure(settings)
+    secret_store.configure(settings)
+    integrations.configure(settings)
     residency.configure(settings)
     platform = Platform.from_settings(settings)
     contexts = ([platform.context_for_background(args.tenant)] if args.tenant else platform.background_contexts())

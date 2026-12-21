@@ -115,6 +115,7 @@ R = read, W = create and change, A = only for assigned accounts, T = only for th
 | Dashboard library: share dashboards, role and team defaults (V2 Phase 4, CSP-D-136) | R | W | R | — | W | — | — | — |
 | Integration health (view, retry errors) | — | R | — | — | W | — | — | — |
 | Configuration, users, audit log | admin | admin | admin | admin | admin | admin | admin | admin |
+| Email & AI connections (`tenant_integrations`, V2 Phase 8) | admin | admin | admin | admin | admin | admin | admin | admin |
 
 ## 7. Enforcement points
 

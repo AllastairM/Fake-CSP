@@ -29,7 +29,8 @@
       <a href="/integration-health" class="{{ 'active' if path.startswith('/integration-health') }}">Integration health</a>
       {% endif %}
       {% if user.is_admin %}
-      <a href="/admin" class="{{ 'active' if path.startswith('/admin') }}">Settings &amp; users</a>
+      <a href="/admin" class="{{ 'active' if path.startswith('/admin') and not path.startswith('/admin/integrations') }}">Settings &amp; users</a>
+      <a href="/admin/integrations" class="{{ 'active' if path.startswith('/admin/integrations') }}">Email &amp; AI connections</a>
       <a href="/audit" class="{{ 'active' if path.startswith('/audit') }}">Audit log</a>
       {% endif %}
     </nav>

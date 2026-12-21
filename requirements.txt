@@ -17,3 +17,10 @@ tzdata==2026.6  # IANA time zones for zoneinfo; Windows has no system database
 # Guide Phase 10: Excel export of reports
 openpyxl==3.1.5
 et-xmlfile==2.0.0
+# V2 Phase 8 (CSP-D-168): AWS Secrets Manager, Amazon SES and Amazon Bedrock for tenant integrations
+boto3==1.45.5
+botocore==1.45.5
+s3transfer==0.19.4
+jmespath==1.1.0
+python-dateutil==4.0.0
+urllib3==2.8.0

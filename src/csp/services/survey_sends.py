@@ -35,7 +35,7 @@ from ..access import Grant
 from ..audit import audit
 from ..db import as_utc, new_id, utcnow
 from ..security import CurrentUser, Forbidden, can, require
-from . import Invalid, survey_branding, survey_logic, survey_mail, surveys, workflow, workqueue
+from . import Invalid, integrations, survey_branding, survey_logic, survey_mail, surveys, workflow, workqueue
 from .assignments import may_write
 
 CHANNELS = {"email": "Email", "link": "Shareable link", "in_app": "In-app", "playbook": "Playbook or automation"}
@@ -205,7 +205,8 @@ def queue_message(db: Database, dist: dict, kind: str, now: datetime) -> str:
            "branding_version": (brand_version or {}).get("_id"),
            "survey_id": dist["survey_id"], "account_id": dist["account_id"], "kind": kind, "to": dist["to"],
            "subject": subject[:200], "body": surveys.render_text(v["email_body"], values)[:5000], "link": link,
-           "status": "queued", "sender": survey_mail.sender().name, "created_at": now, "sent_at": None, "error": None,
+           "status": "queued", "sender": survey_mail.describe(db)["name"], "created_at": now, "sent_at": None,
+           "error": None,
            "data_region": dist.get("data_region")}
     db.survey_messages.insert_one(msg)
     workqueue.enqueue(db, "survey.message", {"message_id": msg["_id"]}, dedupe_key=f"smsg:{msg['_id']}",
@@ -429,9 +430,11 @@ def _send_message(db: Database, item: dict, now: datetime) -> None:
         db.survey_messages.update_one({"_id": msg["_id"]}, {"$set": {"status": "skipped", **_redact(msg),
                                                                      "error": f"invitation {dist.get('status')}"}})
         return
+    integration = None
     try:
-        status = survey_mail.sender().send(survey_mail.Message(msg["to"], msg["subject"], msg["body"], msg["_id"],
-                                                               msg.get("from_name") or "", msg.get("reply_to") or ""))
+        sender, integration = survey_mail.sender_for(db)
+        status = sender.send(survey_mail.Message(msg["to"], msg["subject"], msg["body"], msg["_id"],
+                                                 msg.get("from_name") or "", msg.get("reply_to") or ""))
     except survey_mail.Rejected as exc:
         db.survey_messages.update_one({"_id": msg["_id"]}, {"$set": {"status": "bounced", "error": str(exc)[:200],
                                                                      **_redact(msg)}})
@@ -439,9 +442,25 @@ def _send_message(db: Database, item: dict, now: datetime) -> None:
             db.survey_distributions.update_one({"_id": dist["_id"], "status": "pending"},
                                                {"$set": {"status": "failed", "error": str(exc)[:200]}})
         return
-    db.survey_messages.update_one({"_id": msg["_id"]}, {"$set": {"status": status, "sent_at": now, **_redact(msg)}})
+    except survey_mail.DeliveryFailed as exc:
+        # V2 Phase 8 (CSP-D-165): the provider could not take it now. The message stays queued, shows why, and the
+        # work queue retries it with backoff; after the last attempt `_on_dead` marks it failed.
+        db.survey_messages.update_one({"_id": msg["_id"], "status": "queued"}, {
+            "$set": {"error": str(exc)[:200], "last_attempt_at": now,
+                     "integration_id": (integration or {}).get("_id")}, "$inc": {"attempts": 1}})
+        integrations.record_outcome(db, (integration or {}).get("_id") or _active_email_id(db), False, exc)
+        raise
+    integrations.record_outcome(db, (integration or {}).get("_id"), True)
+    db.survey_messages.update_one({"_id": msg["_id"]}, {"$set": {
+        "status": status, "sent_at": now, "error": None, "sender": sender.name,
+        "integration_id": (integration or {}).get("_id"), **_redact(msg)}})
     db.survey_distributions.update_one({"_id": dist["_id"], "status": "pending"},
                                        {"$set": {"status": status, "sent_at": now}})
+
+
+def _active_email_id(db: Database) -> str | None:
+    doc = integrations.active_email(db)
+    return doc["_id"] if doc else None
 
 
 @workqueue.handler("survey.reminder", "Send a survey reminder")

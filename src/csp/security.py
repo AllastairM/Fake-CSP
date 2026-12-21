@@ -75,7 +75,9 @@ _MATRIX: dict[str, tuple] = {
 PERMISSIONS: dict[str, dict[str, str]] = {
     obj: {role: cell for role, cell in zip(_COLS, cells, strict=True) if cell} for obj, cells in _MATRIX.items()
 }
-ADMIN_ONLY = frozenset({"config", "audit", "user_admin"})
+# tenant_integrations (V2 Phase 8, CSP-D-166): connect, test, switch and disconnect the tenant's own email providers
+# and AI engines, whose credentials go to the secret store.
+ADMIN_ONLY = frozenset({"config", "audit", "user_admin", "tenant_integrations"})
 WRITE_SCOPE = {"W": "all", "WT": "team", "WA": "assigned"}
 
 

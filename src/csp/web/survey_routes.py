@@ -109,7 +109,7 @@ async def surveys_home(request: Request, view: str = "surveys", status: str = ""
                    metrics=surveys.METRIC_CHOICES, max_options=surveys.MAX_OPTIONS)
     elif view == "branding":
         ctx.update(branding=survey_branding.for_page(db), themes=survey_branding.THEMES,
-                   identity=survey_branding.identity(survey_branding.active(db)[0]), sender=survey_mail.sender())
+                   identity=survey_branding.identity(survey_branding.active(db)[0]), sender=survey_mail.describe(db))
     elif view == "sends":
         grant = _grant(request, user)
         ctx.update(sends=survey_sends.visible_sends(db, grant), names=names(db))
@@ -124,13 +124,13 @@ async def surveys_home(request: Request, view: str = "surveys", status: str = ""
         if not ctx["can_edit"]:
             require(db, user, "survey_template", "write")
         msgs = survey_sends.outbox(db)
-        ctx.update(messages=msgs, sender=survey_mail.sender(), accounts=_account_names(db, [m["account_id"] for m in msgs]))
+        ctx.update(messages=msgs, sender=survey_mail.describe(db), accounts=_account_names(db, [m["account_id"] for m in msgs]))
     elif view == "requests":
         reqs = survey_sends.pending_requests(db)
         ctx.update(requests=reqs, sendable=surveys.sendable(db), audiences=survey_sends.audience_options(db),
                    accounts=_account_names(db, [r["account_id"] for r in reqs]))
     else:
-        ctx.update(survey_settings=survey_sends.settings(db), sender=survey_mail.sender())
+        ctx.update(survey_settings=survey_sends.settings(db), sender=survey_mail.describe(db))
     return render(request, "surveys.html", user, **ctx)
 
 
@@ -494,7 +494,7 @@ async def send_form(request: Request, survey_id: str, account: str = ""):
     return render(request, "survey_send.html", user, s=s, v=v, accounts=accounts, account=account, contacts=contacts,
                   audiences=survey_sends.audience_options(db), link_audiences=survey_sends.AUDIENCES,
                   can_open=can(user, "survey_template", "write") and v["anonymity"] == "anonymous",
-                  survey_settings=survey_sends.settings(db), sender=survey_mail.sender(), anonymity=surveys.ANONYMITY,
+                  survey_settings=survey_sends.settings(db), sender=survey_mail.describe(db), anonymity=surveys.ANONYMITY,
                   request_key=survey_sends.new_request_key(),
                   eligibility=survey_logic.describe_eligibility(v.get("eligibility")))
 
