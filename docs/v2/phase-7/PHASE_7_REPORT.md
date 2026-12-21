@@ -13,8 +13,8 @@ Committed on the branch; not pushed, no pull request. Fake-CRM and the contract 
 
 V2 Phase 7, Health Score Studio (V2 guide §7).
 
-**Built; stopped at the gate for acceptance.** Every gate criterion passes in the test suite (section 12). Decisions
-CSP-D-159 to CSP-D-163 are proposed and need the project owner's acceptance. It ran on the mock database (and the local
+**Complete and accepted.** Every gate criterion passes in the test suite (section 12). The project owner accepted
+decisions CSP-D-159 to CSP-D-163 on 2026-12-21. It ran on the mock database (and the local
 MongoDB for the real-database tests).
 
 ## 2. Requirements addressed
@@ -126,7 +126,7 @@ None.
 
 ## 11. Outstanding issues and risks
 
-- **Decisions to accept:** CSP-D-159 to CSP-D-163. CSP-D-160 changes V1 behaviour: saving a scope no longer rescores at
+- **Decisions:** CSP-D-159 to CSP-D-163, accepted on 2026-12-21. CSP-D-160 changes V1 behaviour: saving a scope no longer rescores at
   once, it waits for publication.
 - **Simulation size.** A simulation scores the affected accounts synchronously in the request (26 in the fixture).
   At the 50,000-customer target (CSP-D-153) it needs to become a background job; Phase 9's load test should cover it.
