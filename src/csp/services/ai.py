@@ -198,8 +198,9 @@ def check_available(settings: dict, provider: Provider | None, region: str | Non
         raise AIUnavailable(f"AI processing is off for accounts in {region or 'an unknown region'}.")
     if region not in provider.regions:
         raise AIUnavailable(f"{provider.name} has no processing in {region}.")
-    if provider.external and not settings.get("external_approved"):
-        raise AIUnavailable(f"{provider.name} sends data outside the CSP and has not been approved (OI-06).")
+    if provider.external and not (getattr(provider, "approved", False) or settings.get("external_approved")):
+        raise AIUnavailable(f"{getattr(provider, 'label', provider.name)} sends data outside the CSP and has not been "
+                            "approved (OI-06).")
 
 
 def validate(out: dict, req: AIRequest) -> dict:

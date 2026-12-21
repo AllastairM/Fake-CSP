@@ -31,7 +31,7 @@ def connection(db: Database) -> dict:
 
 def set_connection(db: Database, **fields) -> dict:
     for key in ("service_key_ref", "assertion_key_ref", "event_secret_ref", "event_secret_previous_ref"):
-        if fields.get(key) and not secrets.valid_ref(fields[key]):
+        if fields.get(key) and not secrets.valid_env_ref(fields[key]):  # CSP-D-119: operators set CRM secrets
             raise ValueError(f"{key} must be a secret reference such as env:NAME")
     if fields.get("mode") not in (None, "fake", "http"):
         raise ValueError("mode must be fake or http")

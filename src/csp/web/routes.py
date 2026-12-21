@@ -9,6 +9,7 @@ from fastapi import APIRouter, Request
 
 from ..security import require
 from ..services.modules import BY_KEY, MODULES
+from ..tenancy import secrets as secret_store
 from .deps import current_user, render, tcrm, tdb
 
 router = APIRouter()
@@ -47,8 +48,10 @@ async def admin_home(request: Request):
         ("CRM service key", "set" if s.crm_service_key else "not set"),
         ("CRM assertion signing key", "set" if s.crm_assertion_key else "not set"),
         ("CRM event secret", "set" if s.crm_event_secret else "not set"),
-        ("Survey email", "Outbox: kept in the CSP, nothing is sent (no provider approved)" if s.email_sender == "outbox"
-         else f"SMTP via {s.smtp_host} (approved provider)"),
+        ("Platform email sender", {"outbox": "Outbox: kept in the CSP, nothing is sent (no provider approved)",
+                                   "gmail": "Gmail, the platform's internal provider (approved)"}.get(
+            s.email_sender, f"SMTP via {s.smtp_host} (approved provider)")),
+        ("Secret store", secret_store.kind()),
         ("Seed on start", "yes" if s.seed_on_start else "no"),
         ("Log level", s.log_level),
     ]

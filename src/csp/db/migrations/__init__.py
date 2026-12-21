@@ -114,6 +114,13 @@ def _health_studio(db: Database) -> None:
     db.health_simulations.create_index([("model_id", 1), ("ran_at", -1)])
 
 
+def _tenant_integrations(db: Database) -> None:
+    """V2 Phase 8 (CSP-D-164 to CSP-D-168): the tenant's own email providers and AI engines. A new collection, index
+    only; survey messages queued before this step keep the sender they were written with and are sent by whichever
+    sender is in force when they go."""
+    db.integrations.create_index([("kind", 1), ("status", 1), ("active", 1)])
+
+
 STEPS: list[Step] = [
     Step(1, "v1_baseline", _v1_baseline),
     Step(2, "schema_migrations_index", _migrations_index),
@@ -123,6 +130,7 @@ STEPS: list[Step] = [
     Step(6, "prompt_studio", _prompt_studio),
     Step(7, "survey_studio", _survey_studio),
     Step(8, "health_studio", _health_studio),
+    Step(9, "tenant_integrations", _tenant_integrations),
 ]
 
 LATEST = STEPS[-1].number

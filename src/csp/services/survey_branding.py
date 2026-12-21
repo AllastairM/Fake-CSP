@@ -8,11 +8,11 @@ publish, roll back, fan-out to every region). It holds plain data only:
 * the default introduction and completion message, used when a survey leaves its own empty;
 * for email: the sender name and a reply-to address.
 
-**Sender model (D-09).** Survey email always leaves through the one platform sender (`survey_mail`, the outbox
-until a provider is approved). A tenant never configures a mail server or a From address: its messages carry the
-platform's From address with the tenant's sender name as the display name, and its reply-to address, so replies
-reach the tenant without the platform sending as the tenant's domain. Per-tenant providers are not built; one would
-be added only on demand, with its own approval.
+**Sender model (CSP-D-150, CSP-D-165; replaces D-09's single sender).** Survey email leaves through the tenant's own
+provider when a tenant administrator has connected and switched one on (`services/integrations.py`), from that
+provider's From address; otherwise through the platform sender (`survey_mail`: the outbox, or Gmail once approved),
+from the platform's address. Either way a message carries the tenant's sender name as the display name and its
+reply-to address from this branding.
 
 Each response records the branding version it was shown with (`branding_version`), like the survey version.
 """

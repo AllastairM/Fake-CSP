@@ -121,7 +121,8 @@ def _type_context(t, db) -> dict:
         labels = {k: v["label"] for k, v in prompts.SOURCES.items()} | prompts.SUMMARY_SECTIONS | prompts.ACTIONS
         return {"cap": cap, "sources": prompts.SOURCES, "never_sources": prompts.NEVER_SOURCES,
                 "sections": prompts.SUMMARY_SECTIONS, "actions": prompts.ACTIONS, "variables": prompts.VARIABLES,
-                "providers": prompts.PROVIDER_OPTIONS, "value_labels": {**labels, "default": "Configured provider"}}
+                "providers": prompts.provider_options(db),
+                "value_labels": {**labels, "default": "Configured provider"}}
     return {"value_labels": {}}
 
 

@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Connect {{ t.label }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Connect {{ t.label }}</h1><p class="muted">{{ t.note }} For your workspace in {{ region }}.</p></div>
+  <a class="btn secondary" href="/admin/integrations">Back</a>
+</div>
+<div class="card">
+  {% if errors %}<div class="flash error" role="alert">Check the highlighted fields.<ul>{% for e in errors.values() %}<li>{{ e }}</li>{% endfor %}</ul></div>{% endif %}
+  <form method="post" action="/admin/integrations/new/{{ t.key }}" class="form-grid" autocomplete="off">{{ csrf_input() }}
+    <div class="field"><label for="f-name">Name</label><input id="f-name" name="name" maxlength="80" required value="{{ values.get('name', '') }}"{% if errors.name %} aria-invalid="true"{% endif %}></div>
+    {% for f in t.fields %}
+    <div class="field"><label for="f-{{ f.key }}">{{ f.label }}</label>
+      {% if f.check in ('aws_region', 'data_region') %}
+      <select id="f-{{ f.key }}" name="{{ f.key }}">{% for r in (AWS_REGIONS if f.check == 'aws_region' else DATA_REGIONS) %}<option value="{{ r }}"{% if values.get(f.key, f.default) == r %} selected{% endif %}>{{ r }}</option>{% endfor %}</select>
+      {% else %}
+      <input id="f-{{ f.key }}" name="{{ f.key }}" maxlength="300" value="{{ values.get(f.key, f.default) }}"{% if errors[f.key] %} aria-invalid="true"{% endif %}>
+      {% endif %}
+      {% if f.help %}<div class="small muted">{{ f.help }}</div>{% endif %}</div>
+    {% endfor %}
+    {% for key, label in t.secrets %}
+    <div class="field"><label for="f-{{ key }}">{{ label }}</label><input type="password" id="f-{{ key }}" name="{{ key }}" autocomplete="new-password" maxlength="8000" required{% if errors[key] %} aria-invalid="true"{% endif %}>
+      <div class="small muted">Stored in the secret store. It is never shown again.</div></div>
+    {% endfor %}
+    <div><button class="btn" type="submit">Connect</button></div>
+  </form>
+  <p class="source">Connecting changes nothing yet: test it, {{ 'record the processing approval, ' if t.kind == 'ai' else '' }}then switch it on.</p>
+</div>
+{% endblock %}

@@ -57,7 +57,7 @@ async def prompt_list(request: Request):
                      "draft": lifecycle.draft(db, cap.config_key) if home else None,
                      "stats": counts.get(key, {"total": 0, "failed": 0, "timeout": 0, "invalid_output": 0})})
     return render(request, "prompts.html", user, rows=rows, rules=prompts.PLATFORM_RULES, sources=prompts.SOURCES,
-                  never=prompts.NEVER_SOURCES, providers=prompts.PROVIDER_OPTIONS,
+                  never=prompts.NEVER_SOURCES, providers=prompts.provider_options(db),
                   can_edit=can(user, "ai_settings", "write") and home, provider=intelligence._provider(db))
 
 

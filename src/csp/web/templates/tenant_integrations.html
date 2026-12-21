@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}Email &amp; AI connections{% endblock %}
+{% macro health_badge(h) %}<span class="badge {{ h.cls }}"><span aria-hidden="true">{{ h.icon }}</span> {{ h.word }}</span>{% endmacro %}
+{% macro on_badge(i) %}{% if i.active %}<span class="badge good"><span aria-hidden="true">●</span> On</span>{% else %}<span class="badge"><span aria-hidden="true">○</span> Off</span>{% endif %}{% endmacro %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Email &amp; AI connections</h1>
+    <p class="muted">Your workspace's own email providers and AI engines in {{ region }}. Credentials go to the secret store ({{ store }}) and are never shown again; this page shows only whether each one is set.</p></div>
+  <a class="btn secondary" href="/admin">Settings &amp; users</a>
+</div>
+
+<div class="card">
+  <h2>Survey email</h2>
+  <p>Survey email goes through <strong>{{ email.label }}</strong>{% if not email.own %} (the platform's sender){% endif %}.
+    {% if email.own %}It is sent from your provider's From address with your survey branding's sender name and reply-to address.{% elif platform_sender.external %}Messages carry your sender name and reply-to address from survey branding.{% else %}Nothing leaves the CSP: messages stay in the survey outbox.{% endif %}</p>
+  <p class="small muted">If a provider fails, messages stay queued and are retried; they are never switched to another sender without you.</p>
+</div>
+
+{% for kind, title in kinds.items() %}
+<div class="card">
+  <h2>{{ title }}</h2>
+  {% if kind == 'ai' %}<p class="small muted">The built-in rules engine is always available. A prompt may choose one of your engines once it is tested, approved and switched on. Your engines receive only {{ external_classes | join(' and ') }} data, from the prompt's approved sources, for accounts held in the region they process in. CS notes, survey comments and contact details are never sent.</p>{% endif %}
+  {% for i in items[kind] %}
+  <div class="card" id="{{ i._id }}">
+    <div class="page-head"><div><h3>{{ i.name }}</h3>
+      <p class="small muted">{{ i.type_label }} · connected {{ fdt(i.created_at) }}</p></div>
+      <div class="inline">{{ health_badge(i.health) }} {{ on_badge(i) }}
+        {% if kind == 'ai' %}{% if i.approved %}<span class="badge good"><span aria-hidden="true">✓</span> Approved</span>{% else %}<span class="badge warn"><span aria-hidden="true">!</span> Not approved</span>{% endif %}{% endif %}</div></div>
+    {% if i.health.reason %}<p class="small">{{ i.health.reason }}</p>{% endif %}
+    <dl class="kv">
+      {% for f in i.fields if f.value %}<dt>{{ f.label }}</dt><dd class="mono">{{ f.value }}</dd>{% endfor %}
+      {% for c in i.credentials %}<dt>{{ c.label }}</dt><dd>{{ 'Set (stored in the secret store)' if c.set else 'Not set' }}</dd>{% endfor %}
+      <dt>Last test</dt><dd>{% if i.last_test %}{{ 'Passed' if i.last_test.ok else 'Failed' }} {{ fdt(i.last_test.at) }}{% else %}Not tested{% endif %}</dd>
+      {% if i.last_success_at %}<dt>Last success</dt><dd>{{ fdt(i.last_success_at) }}</dd>{% endif %}
+      {% if i.approved %}<dt>Approved</dt><dd>by {{ i.approved.by_name }} {{ fdt(i.approved.at) }} · processes in {{ i.approved.region }}</dd>{% endif %}
+      {% if kind == 'ai' %}<dt>Prompts choose it as</dt><dd class="mono">engine:{{ i._id }}</dd>{% endif %}
+    </dl>
+    <div class="inline">
+      <form method="post" action="/admin/integrations/{{ i._id }}/test">{{ csrf_input() }}<button class="btn secondary" type="submit">Test connection</button></form>
+      {% if kind == 'ai' and not i.approved %}
+      <form method="post" action="/admin/integrations/{{ i._id }}/approve" class="inline">{{ csrf_input() }}
+        <div class="field check"><input type="checkbox" id="ap-{{ i._id }}" name="confirm" value="1"><label for="ap-{{ i._id }}">Our agreement with this provider covers this processing, and it processes in {{ (i.settings.processing_region or i.settings.aws_region) }}</label></div>
+        <button class="btn secondary" type="submit">Record approval</button></form>
+      {% endif %}
+      {% if i.active %}
+      <form method="post" action="/admin/integrations/{{ i._id }}/deactivate">{{ csrf_input() }}<button class="btn secondary" type="submit">Switch off</button></form>
+      {% else %}
+      <form method="post" action="/admin/integrations/{{ i._id }}/activate">{{ csrf_input() }}<button class="btn" type="submit">{{ 'Use for survey email' if kind == 'email' else 'Switch on' }}</button></form>
+      {% endif %}
+    </div>
+    <details><summary>Replace credentials or disconnect</summary>
+      <form method="post" action="/admin/integrations/{{ i._id }}/credentials" class="form-grid" autocomplete="off">{{ csrf_input() }}
+        {% for c in i.credentials %}<div class="field"><label for="c-{{ i._id }}-{{ c.key }}">New {{ c.label | lower }}</label><input type="password" id="c-{{ i._id }}-{{ c.key }}" name="{{ c.key }}" autocomplete="new-password" maxlength="8000"></div>{% endfor %}
+        <div><button class="btn secondary" type="submit">Replace</button></div>
+      </form>
+      <form method="post" action="/admin/integrations/{{ i._id }}/disconnect">{{ csrf_input() }}<button class="btn danger" type="submit">Disconnect and delete credentials</button></form>
+    </details>
+  </div>
+  {% else %}
+  <p class="muted">{{ 'None connected: survey email uses the platform sender.' if kind == 'email' else 'None connected: prompts use the built-in rules engine.' }}</p>
+  {% endfor %}
+  <p class="small">Connect: {% for k, t in types.items() if t.kind == kind %}<a href="/admin/integrations/new/{{ k }}">{{ t.label }}</a>{{ ' · ' if not loop.last }}{% endfor %}</p>
+</div>
+{% endfor %}
+{% endblock %}

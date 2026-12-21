@@ -105,7 +105,8 @@ PLAN: dict[str, tuple[str, str, str | None]] = {
     "survey_questions": (HOME, "copy", None),  # V2 Phase 6 question library: authoring data, home region
     "survey_publications": (DROP, "drop", None),
     "health_publications": (DROP, "drop", None),  # V2 Phase 7 delivery queue: nothing to deliver from one V1 db
-    "health_simulations": (DROP, "drop", None),  # V2 Phase 7: V1 kept no simulations  # V2 Phase 6 delivery queue: nothing to deliver from one V1 db
+    "health_simulations": (DROP, "drop", None),  # V2 Phase 7: V1 kept no simulations
+    "integrations": (DROP, "drop", None),  # V2 Phase 8: V1 had no tenant providers; its SMTP setting is the platform's
     "surveys": (EVERY, "copy", None),
     "sync_checkpoints": (EVERY, "copy", None),
     "sync_errors": (HOME, "copy", None),

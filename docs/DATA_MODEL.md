@@ -212,6 +212,17 @@ Rules: `src/csp/services/health_engine.py`, `health_models.py`, `health_simulati
 | `health_simulations` (new, home region) | `_id` (`hsim_*`), `model_id`, `label` (`draft`, `version N`, `publication`), `spec_hash`, `live` {model id: live version}, `as_of`, `counts`, `rows` [{`account_id`, `before`, `after` ({`model_id`, `model_name`, `version`, `scored`, `score`, `status`}), `kinds`, `change`}] (at most 500), `rows_total`, `unavailable`, `digest`, `ran_at`, `ran_by`, `published_version`. Index `(model_id, ran_at)` |
 | `health_scores`, `health_current` | New records add `model_version_id`. A criterion row's `problem` may be `unavailable` (CSP-D-161). Earlier records are unchanged |
 
+## Changed in V2 Phase 8 (tenant integrations)
+
+Rules: `src/csp/services/integrations.py`, `ai_engines.py`, `survey_mail.py`, `src/csp/tenancy/secrets.py` and CSP-D-164 to CSP-D-168. Schema step 9 `tenant_integrations` adds the index. Credentials are never stored in a database: only references to the secret store.
+
+| Collection | Change |
+|---|---|
+| `integrations` (new, each tenant-region database) | A tenant's own email provider or AI engine: `_id` (`intg_*`), `kind` (`email`, `ai`), `type` (`smtp`, `ses`, `m365`, `sendgrid`, `bedrock`, `anthropic`, `azure_openai`, `openai_compatible`), `name`, `settings` (the type's non-secret fields: host, port, user name, From address, AWS region, access key ID, directory and client IDs, endpoint, deployment, API version, model, processing region), `secret_refs` {field: secret reference}, `status` (`connected`, `disconnected`), `active`, `approved` (AI only: `by`, `by_name`, `at`, `region`, `classes`), `created_at`, `created_by`, `updated_at`, `last_test` {`at`, `ok`, `reason`, `by`}, `last_failure` {`at`, `reason`}, `last_success_at`, `failures`. Index `(kind, status, active)` |
+| `survey_messages` | `sender` is set again when the message is sent (`outbox`, `smtp`, `gmail` or the tenant provider's type); adds `integration_id` (the tenant provider used, or none), and while a provider fails `attempts`, `last_attempt_at` and `error` (a short reason) |
+| `ai_requests` | `provider` may be `engine:<integration id>` with the engine's model as `model_version`, and `external` true |
+| `intelligence_runs` | Each `prompts` record adds `provider` and `model_version` (the engine or built-in provider that ran the capability) |
+
 ## Identity
 
 - CSP user ids are `csu_*`. CRM user ids are `usr_*`. `crm_user_id` is set only by `csp.identity` at sign-in, from the verified email; it is never typed in.

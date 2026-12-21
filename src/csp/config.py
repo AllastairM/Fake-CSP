@@ -28,7 +28,9 @@ class ConfigError(RuntimeError):
 
 CRM_MODES = {"fake", "http"}
 AI_PROVIDERS = ("local", "off")
-EMAIL_SENDERS = ("outbox", "smtp")
+EMAIL_SENDERS = ("outbox", "smtp", "gmail")
+SECRET_STORES = ("memory", "aws-sm")
+GMAIL_SMTP = ("smtp.gmail.com", 587)
 CELL_REGIONS = ("us-east-1", "eu-west-1")  # guide Phase 10: one regional cell per CRM data region (P1-AD-17)
 # CSP-D-109: AWS regions that may host a staging rehearsal of a cell whose own region is not available.
 REHEARSAL_HOST_REGIONS = ("us-east-2",)
@@ -82,6 +84,14 @@ class Settings:
     # V2: the tenant that the V1 paths without a tenant (/s/<token>, /api/inapp/v1/survey, /integrations/crm/events)
     # still serve, so links and webhooks made before tenancy keep working (D-07, D-12). Empty: those paths answer 404.
     legacy_tenant_id: str | None = None
+    # V2 Phase 8 (CSP-D-164): where tenants' integration credentials are kept. "memory" (development and tests,
+    # refused in production) or "aws-sm" (AWS Secrets Manager in SECRET_STORE_REGION, default the cell's AWS region)
+    credential_store: str = "memory"
+    credential_store_region: str | None = None
+    # V2 Phase 8 (CSP-D-150, CSP-D-165): Gmail, the platform's internal email provider (EMAIL_SENDER=gmail). The
+    # address of the platform's dedicated account and a secret reference to its app password, never the password.
+    gmail_address: str | None = None
+    gmail_password_ref: str | None = None
 
     @property
     def is_production(self) -> bool:
@@ -139,6 +149,10 @@ def load_settings() -> Settings:
         control_mongodb_uri=os.environ.get("CONTROL_MONGODB_URI") or None,
         control_db_name=os.environ.get("CSP_CONTROL_DB") or "csp_control",
         legacy_tenant_id=os.environ.get("CSP_LEGACY_TENANT") or None,
+        credential_store=(os.environ.get("SECRET_STORE") or ("aws-sm" if env == "production" else "memory")).lower(),
+        credential_store_region=os.environ.get("SECRET_STORE_REGION") or None,
+        gmail_address=os.environ.get("GMAIL_ADDRESS") or None,
+        gmail_password_ref=os.environ.get("GMAIL_APP_PASSWORD_REF") or None,
     )
     validate(settings, secret_provided=bool(secret))
     return settings
@@ -177,6 +191,21 @@ def validate(s: Settings, secret_provided: bool = True) -> None:
             raise ConfigError("EMAIL_SENDER=smtp requires SMTP_HOST, SMTP_USERNAME, SMTP_PASSWORD and EMAIL_FROM")
         if not (s.public_url or "").startswith("https://") and s.is_production:
             raise ConfigError("Survey email in production requires an https:// CSP_PUBLIC_URL for its links")
+    if s.email_sender == "gmail":
+        from .tenancy import secrets as _secrets
+        if not s.email_provider_approved:
+            raise ConfigError("EMAIL_SENDER=gmail sends customer email and needs an approved provider "
+                              "(set EMAIL_PROVIDER_APPROVED only after approval; CSP-D-092)")
+        if not (s.gmail_address and "@" in s.gmail_address and _secrets.valid_ref(s.gmail_password_ref)
+                and not _secrets.tenant_of_ref(s.gmail_password_ref)):
+            raise ConfigError("EMAIL_SENDER=gmail requires GMAIL_ADDRESS and GMAIL_APP_PASSWORD_REF, a reference such "
+                              "as env:NAME or aws-sm:fake-csp/platform/NAME (never the password itself)")
+        if not (s.public_url or "").startswith("https://") and s.is_production:
+            raise ConfigError("Survey email in production requires an https:// CSP_PUBLIC_URL for its links")
+    if s.credential_store not in SECRET_STORES:
+        raise ConfigError(f"SECRET_STORE must be one of {', '.join(SECRET_STORES)}")
+    if s.credential_store == "aws-sm" and not (s.credential_store_region or s.aws_region):
+        raise ConfigError("SECRET_STORE=aws-sm needs SECRET_STORE_REGION (or AWS_REGION): secrets stay in one region")
     if s.log_level not in {"DEBUG", "INFO", "WARNING", "ERROR"}:
         raise ConfigError("LOG_LEVEL must be DEBUG, INFO, WARNING or ERROR")
     if s.cell_region and s.cell_region not in CELL_REGIONS:
@@ -198,6 +227,8 @@ def validate(s: Settings, secret_provided: bool = True) -> None:
             raise ConfigError("Production requires CSP_CELL_REGION (us-east-1 or eu-west-1): one cell per data region")
         if s.auth_mode != "google":
             raise ConfigError("Production requires Google authentication; dev sign-in is disabled")
+        if s.credential_store != "aws-sm":
+            raise ConfigError("Production requires SECRET_STORE=aws-sm: tenant credentials are never kept in memory")
         if not s.mongodb_uri:
             raise ConfigError("Production requires MONGODB_URI; the in-memory mock database is dev/test only")
         if not secret_provided:
