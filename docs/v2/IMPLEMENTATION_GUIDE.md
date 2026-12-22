@@ -176,7 +176,7 @@ queries in rules. **STOP and report.**
 
 ### Phase 8 – Tenant integrations: email providers and AI engines
 
-Added by the project owner on 2026-12-20 (CSP-D-155), before hardening, so that Phase 9's security sweep, load test
+Added by the project owner on 2026-12-20 (CSP-D-155), before hardening, so that the hardening phase's (now Phase 12, CSP-D-179) security sweep, load test
 and release readiness report cover it.
 
 **Status: complete and accepted** (report: [phase-8/PHASE_8_REPORT.md](phase-8/PHASE_8_REPORT.md)). Decided by
@@ -199,7 +199,48 @@ request to a tenant's engine passes the approved sources, data classes and regio
 failing provider or engine fails safe and visibly (mail stays queued and is retried; an AI request fails as in
 CSP-D-142); the built-in engine and the outbox keep working for tenants that connect nothing. **STOP and report.**
 
-### Phase 9 – Tenant administration and hardening
+### Phase 9 – Roles, automations and playbooks
+
+Added by the project owner on 2026-12-21 (CSP-D-179) to build the [PRD change addendum](../changes/2026-12-21-approved-prd-change-addendum.md)
+§2 to §4, before hardening.
+
+Work: CS Leader, CS Manager and CS Operations get full write on every CSP object on every account, admin-only objects
+unchanged (CSP-D-170); the `sales` role is removed, with a migration step for existing memberships (CSP-D-171); every
+user gets every survey action, sends limited to accounts they can see, a `paused` survey state, respondent identity
+still restricted (CSP-D-169, CSP-D-172); automations gain schedule triggers, if/else branches, a template library,
+duplicate, archive, immutable versions and a test run that holds outbound actions (CSP-D-177); playbooks are checked
+end to end against addendum §4 and any gap closed. ROLE_MAPPING §6 and the `csp.security` matrix change together.
+Set up the Playwright end-to-end job (CSP-D-176) and the rehearsal verification (CSP-D-175) used from here on.
+
+Acceptance gate: addendum §3.1 and §4.1 pass for a CS Leader, a CS Manager and a CS Ops user each; authorization is
+tested through the UI and the API; configurations and runs persist across sign-out and restart; each workflow has a
+Playwright test and is verified in a us-east-2 rehearsal. **STOP and report.**
+
+### Phase 10 – Survey results in the CRM
+
+Work: the contract gains the survey projection write by pull request, with the Fake-CRM side built first (Fake-CRM PRD
+D-19, D-20); the CSP sends survey and version, invitation and completion status, scores and answers including free
+text, with the account, site and (non-anonymous only) contact; stable ids, idempotent upserts, version checks, retry,
+reconciliation and last-sync status (CSP-D-173). CLAUDE.md's three-writes rule is updated with the contract. Respondents
+are told not to include health information (CSP-D-174).
+
+Acceptance gate: addendum §6.6 passes; a CRM user can view results and cannot change any survey object through the UI
+or API; reprocessing creates no duplicates; a failed sync is visible, retryable and audited; anonymous responses never
+carry a contact. **STOP and report.**
+
+### Phase 11 – Data management and APIs
+
+Work: per-tenant API keys issued by tenant administrators, stored in the secret store and bound to an integration
+identity (CSP-D-178); documented create, update and archive APIs, bulk CSV import and update with preview and per-row
+results, duplicate detection and change history for tasks, activities, success plans and survey contacts; the CSP
+stops storing prospects and keeps former customers unscored (CSP-D-180).
+
+Acceptance gate: addendum §7 passes for the first object group; every API call carries tenant context and is audited;
+cross-tenant tests show a key never reaches another tenant. **STOP and report.**
+
+### Phase 12 – Tenant administration and hardening
+
+Formerly Phase 9 (CSP-D-179), now last so that its security sweep and load test cover Phases 9 to 11.
 
 Work: tenant lifecycle (suspend, restore, export, deprovision), platform support grants, per-tenant backup and
 restore, monitoring dimensions, security sweep (architecture §15, §19), performance with many small and a few large
@@ -221,6 +262,9 @@ As V1 guide §5 (twelve sections, from phase name and status to acceptance crite
 - tenant-isolation tests run and their result;
 - schema migration steps added, and whether they ran in every tenant database;
 - residency implications per region.
+- from Phase 9, each feature's status in the addendum's terms (CSP-D-175): specified, implemented, automated-tested,
+  manually tested in development, merged, deployed (us-east-2 rehearsal), verified in the running application; and its
+  Playwright test (CSP-D-176).
 
 Do not mark a phase complete while a required criterion has failed or is unverified.
 

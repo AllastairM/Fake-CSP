@@ -2,9 +2,9 @@
 
 | Field | Value |
 |---|---|
-| Version | 2.0 — working draft |
-| Status | Draft for product-owner review |
-| Date | 2026-12-14 |
+| Version | 2.1 — working draft |
+| Status | Draft for product-owner review; the [PRD change addendum of 2026-12-21](../changes/2026-12-21-approved-prd-change-addendum.md) is reconciled in §5.8 |
+| Date | 2026-12-21 (2.0: 2026-12-14) |
 | Related architecture | [V2 Technical Architecture](TECHNICAL_ARCHITECTURE.md) |
 
 ## 1. Executive summary
@@ -51,11 +51,13 @@ Quantitative targets for provisioning time, performance, availability, adoption,
 
 **Tenant Administrator / CS Operations:** manages users, teams, roles, integrations and configuration; builds and publishes health models, surveys, prompts and dashboards.
 
-**CS Leader / Manager:** defines team practices and reviews portfolio health, retention, renewal and expansion performance.
+**CS Leader / Manager:** defines team practices and reviews portfolio health, retention, renewal and expansion performance. CS Leaders, CS Managers and CS Operations have full access to every CSP capability on every account; only tenant administration (users, integration credentials, audit) needs the administrator flag (CSP-D-170).
 
 **Customer Success Manager:** manages assigned accounts, activities, success plans, playbooks and customer outcomes.
 
-**Analyst / Read-only User:** views authorized customer and performance information without configuration privileges.
+**Analyst / Read-only User:** views authorized customer and performance information without configuration privileges, except surveys: every CSP user may perform every survey action (CSP-D-172).
+
+**Sales:** has no access to the CSP (CSP-D-171). Sales follows expansion through the CRM's Expansion opportunities and reviews survey results read-only in the CRM for their assigned accounts (CSP-D-173).
 
 **Platform Operations Administrator:** provisions, suspends and deprovisions tenants; manages regional placement and platform health. This role does not automatically grant access to tenant business data.
 
@@ -137,7 +139,7 @@ Requirements:
 
 Extend V1 surveys and immutable published survey versions.
 
-Administrators can:
+Every CSP user can (CSP-D-172; sends go only to accounts the user can see):
 - Create surveys from templates or from scratch.
 - Maintain a reusable question library.
 - Configure supported question types, required fields, answer options and validation.
@@ -146,7 +148,7 @@ Administrators can:
 - Configure tenant branding, introduction and completion messages.
 - Configure distribution triggers and eligible audiences using approved data and permission scopes.
 - Preview desktop and mobile respondent experiences.
-- Publish immutable versions and retire old versions.
+- Publish immutable versions, pause a survey, and retire old versions.
 - Review response rates and survey analytics.
 
 Requirements:
@@ -210,6 +212,24 @@ V2 retains Customer 360 and CRM synchronization; CSM assignments and teams; heal
 
 V2 may improve their administration and configuration, but must not remove functionality without an approved change.
 
+### 5.8 Approved change addendum (2026-12-21)
+
+The [PRD change addendum](../changes/2026-12-21-approved-prd-change-addendum.md) is approved; the decisions below settle its open questions. Where it conflicts with earlier role mappings or survey permissions, it takes precedence. It is built in Phases 9 to 11 (§10).
+
+**Roles.** CS Leader, CS Manager and CS Operations can view, create, edit, configure, publish, activate, deactivate and archive every CSP capability on every account (CSP-D-170). Administrator-only functions stay behind the administrator flag. Sales has no CSP access (CSP-D-171).
+
+**Automations, end to end** (addendum §3; CSP-D-177). Create from scratch or a template; event and schedule triggers; conditions and if/else branches without expressions; one or more actions; validation with actionable errors; a safe test run against a chosen account (internal actions run and are marked as test, email and CRM writes are recorded, not sent); drafts, activate, deactivate, duplicate, archive; execution history with outcome, error and retry state; idempotent retry; every run names its immutable automation version. Configurations and runs persist across sign-out and restart.
+
+**Playbooks, end to end** (addendum §4). Templates from scratch or the library; steps, tasks, owners, due dates, dependencies, conditions, branches, waits, notifications, assignments, surveys, milestones and escalations; validation before publishing; launch by hand or from an automation; reassign; pause, resume and cancel; step status, blockers and history; each execution keeps the template version it launched with.
+
+**Surveys.** Every CSP user may perform every survey action (CSP-D-172). Respondent identity stays restricted to CS Leaders, CS Managers, CSMs and CS Operations, and is never shown for anonymous surveys (CSP-D-169). The CSP is the system of record for survey design, distribution, invitations, responses, scores and analytics; results, including free-text answers, are projected read-only to the CRM (CSP-D-173, §7). Respondents are told not to include health information; HIPAA compliance is a requirement still to be evidenced (CSP-D-174).
+
+**Data management** (addendum §7; CSP-D-178). CSP-owned records are created, updated and archived through the UI and documented APIs, with bulk import and update (preview, per-row results), duplicate detection, change history and controlled deletion. Integrations authenticate with per-tenant API keys. Tasks, activities, success plans and survey contacts come first.
+
+**Account types.** The CSP keeps CRM customers and former customers; prospects are not stored, and former customers are kept for history and revenue figures but not scored (CSP-D-180).
+
+**Dashboards and reporting** are unchanged by the addendum; no general-purpose report designer is added.
+
 ## 6. Tenant administration and lifecycle
 
 Tenant lifecycle states:
@@ -230,6 +250,7 @@ Fake CRM remains the source of truth for accounts, contacts, hierarchy, products
 - Continue using documented CRM service APIs, signed acting-user assertions, signed events, batch synchronization and idempotent write-backs.
 - Each tenant has its own CRM connection configuration, credentials, sync checkpoints, event inbox/outbox, mappings and health status.
 - Never access a CRM database directly.
+- **Survey results flow from the CSP to the CRM only** (CSP-D-173), as a fourth contract write beside CSM assignment, health summary and expansion opportunity: survey and version, invitation and completion status, scores and answers including free text, with the account, site and (non-anonymous only) contact. The CRM shows them read-only and has no write path for any survey object. Idempotent, version-checked, retried and reconciled, with last-sync status visible in both systems.
 - Preserve the rule that CRM decides which records and fields a user may see.
 - Associate and validate each CRM connection against its tenant.
 
@@ -283,7 +304,10 @@ UX:
 | 6 | Survey Studio | Authoring, publishing, distribution and analytics |
 | 7 | Health Score Studio | Builder, simulation, controlled signals, publishing and rollback |
 | 8 | Tenant integrations | Tenants' own email providers (or Gmail as the platform's) and their own AI engines (added 2026-12-20, CSP-D-155) |
-| 9 | Tenant administration and hardening | Lifecycle, export/restore, monitoring, security, regional and performance gates |
+| 9 | Roles, automations and playbooks | Addendum §2 to §4: full-access roles, Sales removed, survey access for every user, automations and playbooks end to end (added 2026-12-21, CSP-D-179) |
+| 10 | Survey results in the CRM | Contract change and Fake-CRM projection first; CSP outbound sync, retry and reconciliation (CSP-D-173) |
+| 11 | Data management and APIs | Per-tenant API keys, create/update/archive APIs, bulk import and update for the first object group (CSP-D-178) |
+| 12 | Tenant administration and hardening | Lifecycle, export/restore, monitoring, security, regional and performance gates (formerly Phase 9) |
 
 This sequence is proposed and may change after the Phase 0 audit. Broad feature implementation must not begin before tenant architecture and V1 migration are approved.
 
@@ -309,6 +333,12 @@ This sequence is proposed and may change after the Phase 0 audit. Broad feature 
 - Survey responses retain the exact survey version presented.
 - Customer Intelligence respects permissions, approved sources and AI policy.
 - Dashboards use canonical metrics and enforce viewer access independently of dashboard ownership.
+
+**Workflows and release** (addendum §9; CSP-D-175, CSP-D-176)
+- A capability is accepted only when its workflow is reachable in the running application, UI and API authorization match the approved roles, its operations persist, validation and error states are handled, audit is available, and automated tests cover success, failure, permissions and persistence.
+- Each accepted workflow has a Playwright end-to-end test in CI.
+- Each accepted workflow is verified in a us-east-2 staging rehearsal of the release.
+- Reports state each feature as specified, implemented, automated-tested, manually tested in development, merged, deployed (rehearsal) or verified; a development test is never described as deployed functionality.
 
 **Regression and operations**
 - V1 regression suite passes against tenant databases.
