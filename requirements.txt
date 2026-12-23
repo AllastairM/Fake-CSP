@@ -1,5 +1,5 @@
 # Runtime dependencies (pinned; Dependabot proposes updates through pull requests)
-fastapi==0.168.0
+fastapi==0.168.3
 starlette==1.10.0
 uvicorn==0.56.0
 Jinja2==3.1.6
