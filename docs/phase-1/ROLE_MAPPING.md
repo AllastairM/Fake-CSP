@@ -13,16 +13,17 @@ A CSP user has exactly one role, plus an optional `is_admin` flag. Admin is a fl
 | CSP role | PRD persona | Purpose |
 |---|---|---|
 | `executive` | Executive | Portfolio, retention and growth reporting; read-only |
-| `cs_leader` | Director / VP Customer Success / Chief Customer Officer | Whole CS portfolio, standards, overrides |
-| `cs_manager` | CS Manager / Team Lead | Team portfolio, assignment, workload |
+| `cs_leader` | Director / VP Customer Success / Chief Customer Officer | Whole CS portfolio, standards, overrides; full write on every CSP object (CSP-D-170) |
+| `cs_manager` | CS Manager / Team Lead | Team portfolio, assignment, workload; full write on every CSP object on every account (CSP-D-170) |
 | `csm` | Customer Success Manager | Assigned customers |
-| `cs_ops` | Customer Success Operations Administrator | Health models, segments, playbooks, automations, surveys, integration errors |
+| `cs_ops` | Customer Success Operations Administrator | Health models, segments, playbooks, automations, surveys, integration errors; full write on every CSP object (CSP-D-170) |
 | `onboarding` | (CRM collaborator) | Reads CS context, works playbook tasks assigned to them |
 | `support` | (CRM collaborator) | Reads health and CS context for accounts they support |
-| `sales` | (CRM collaborator: AE, SDR, sales leadership) | Reads health, renewal assessments and CSQLs |
 | `is_admin` flag | System Administrator | Users, configuration, security, integrations, audit |
 
 **Change from the Phase 1 skeleton (PR #3):** adds `cs_manager` (approved 2026-12-09). The skeleton's seven roles are otherwise unchanged.
+
+**Change in V2 Phase 9 (PRD change addendum of 2026-12-21):** the `sales` role is removed from the CSP entirely (CSP-D-171). Existing `sales` memberships are disabled by the control plane (`ControlPlane.retire_unknown_roles`, audited `membership_role_retired`), a membership whose role is not one of the seven is refused at sign-in, and tenant migration step 10 deactivates `sales` users and keeps `removed_role` for the record. CS Leader, CS Manager and CS Operations get full write on every CSP object on every account their grant shows; admin-only objects are unchanged (CSP-D-170). Every role gets every survey action, with sends limited to accounts the person can see; respondent identity stays restricted (CSP-D-169, CSP-D-172).
 
 ## 2. Identity matching (Google user → CSP user → CRM user)
 
@@ -44,7 +45,7 @@ When importing users, the CSP suggests a role from the CRM role. An administrato
 | `csm` | `csm` | Administrator promotes team leads to `cs_manager` |
 | `onboarding` | `onboarding` | |
 | `support` | `support` | |
-| `vp_sales`, `ae`, `sdr` | `sales` | |
+| `vp_sales`, `ae`, `sdr` | none | No CSP access: the `sales` role was removed in V2 Phase 9 (CSP-D-171) |
 | `ops` | `cs_ops` | Only if the person works in CS operations; otherwise no access |
 | `head_eng`, `vp_marketing`, `marketing`, `finance`, `hr` | none | No CSP access unless an administrator decides otherwise |
 | — (integration user) | none | `usr_csp_integration` never signs in |
@@ -77,45 +78,49 @@ Because the CSP owns CSM assignment and projects it to `accounts.csm_id`, a reas
 
 | CSP class | Fields | Readable by |
 |---|---|---|
-| `CS_INTERNAL` | Renewal strategy and notes, risk notes, escalation notes | `executive`, `cs_leader`, `cs_manager`, `csm`, `cs_ops`, `sales` |
+| `CS_INTERNAL` | Renewal strategy and notes, risk notes, escalation notes | `executive`, `cs_leader`, `cs_manager`, `csm`, `cs_ops` |
 | `AI_INSIGHT` | AI summaries, sentiment, topics | `executive`, `cs_leader`, `cs_manager`, `csm`, `cs_ops`, `onboarding` |
 | `SURVEY_IDENTITY` | Respondent identity on non-anonymous responses | `cs_leader`, `cs_manager`, `csm`, `cs_ops`. Never shown for anonymous surveys |
 
 ## 6. Permission matrix
 
-R = read, W = create and change, A = only for assigned accounts, T = only for the team's accounts, — = no access. Every account-scoped cell also requires the account to be in the user's access grant. Admin-only objects need `is_admin` regardless of role.
+R = read, W = create and change, A = only for assigned accounts, — = no access. Every account-scoped cell also requires the account to be in the user's access grant. Admin-only objects need `is_admin` regardless of role. This table and `_MATRIX` in `csp.security` change together.
 
-| Object | executive | cs_leader | cs_manager | csm | cs_ops | onboarding | support | sales |
-|---|---|---|---|---|---|---|---|---|
-| CRM data in Customer 360 (read-only) | R | R | R | R | R | R | R | R |
-| CRM-owned account fields | R | R | R | R | R | R | R | R |
-| CSM assignment, CS team | R | W | W(T) | R | W | R | R | R |
-| CS segment, health model assignment | R | W | R | R | W | R | — | — |
-| Contact relationship context | R | W | W(T) | W(A) | R | W(A) | R | R |
-| Health scores, history, explanations | R | R | R | R | R | R | R | R |
-| Manual recalculation | — | W | W(T) | W(A) | W | — | — | — |
-| Health override (with reason) | — | W | W(T) | — | — | — | — | — |
-| Health models, categories, rules, thresholds | R | R | R | — | W | — | — | — |
-| Health alerts (configure) | — | W | R | — | W | — | — | — |
-| CS activities and notes | R | W | W(T) | W(A) | R | W(A) | R | R |
-| Tasks | R | W | W(T) | W(A) | W | W(A) | — | — |
-| Customer intelligence, AI summaries | R | R | R | R | R | R | — | — |
-| AI feedback and corrections | — | W | W(T) | W(A) | W | — | — | — |
-| Renewal assessments | R | W | W(T) | W(A) | R | — | — | R |
-| CSQLs (create, submit to CRM) | R | W | W(T) | W(A) | R | — | — | R |
-| Revenue reporting (ARR, GRR, NRR) | R | R | R | R | R | — | — | R |
-| Playbook templates and workflows | R | W | R | R | W | R | — | — |
-| Playbook executions | R | W | W(T) | W(A) | W | W(A) | — | — |
-| Success plans | R | W | W(T) | W(A) | R | W(A) | — | — |
-| Automations | — | R | R | — | W | — | — | — |
-| Survey templates | R | W | R | R | W | — | — | — |
-| Survey distribution | — | W | W(T) | W(A) | W | — | — | — |
-| Survey responses and analytics | R | R | R | R | R | R | R | — |
-| Dashboards and saved views (own) | W | W | W | W | W | W | W | W |
-| Dashboard library: share dashboards, role and team defaults (V2 Phase 4, CSP-D-136) | R | W | R | — | W | — | — | — |
-| Integration health (view, retry errors) | — | R | — | — | W | — | — | — |
-| Configuration, users, audit log | admin | admin | admin | admin | admin | admin | admin | admin |
-| Email & AI connections (`tenant_integrations`, V2 Phase 8) | admin | admin | admin | admin | admin | admin | admin | admin |
+Since V2 Phase 9 (CSP-D-170) `cs_leader`, `cs_manager` and `cs_ops` (`FULL_ACCESS_ROLES`) have W on every writable CSP object on every account their grant shows; the team scope W(T) is no longer used. The `sales` column is gone (CSP-D-171). Survey objects are W for every role (CSP-D-172): sends reach only accounts the person can see and may survey, and respondent identity stays restricted (section 5).
+
+| Object | executive | cs_leader | cs_manager | csm | cs_ops | onboarding | support |
+|---|---|---|---|---|---|---|---|
+| CRM data in Customer 360 (read-only) | R | R | R | R | R | R | R |
+| CRM-owned account fields | R | R | R | R | R | R | R |
+| CSM assignment, CS team | R | W | W | R | W | R | R |
+| CS segment, health model assignment | R | W | W | R | W | R | — |
+| Contact relationship context | R | W | W | W(A) | W | W(A) | R |
+| Health scores, history, explanations | R | R | R | R | R | R | R |
+| Manual recalculation | — | W | W | W(A) | W | — | — |
+| Health override (with reason) | — | W | W | — | W | — | — |
+| Health models, categories, rules, thresholds | R | W | W | — | W | — | — |
+| Health alerts (configure, acknowledge) | — | W | W | — | W | — | — |
+| CS activities and notes | R | W | W | W(A) | W | W(A) | R |
+| Tasks | R | W | W | W(A) | W | W(A) | — |
+| Customer intelligence, AI summaries | R | R | R | R | R | R | — |
+| AI feedback and corrections | — | W | W | W(A) | W | — | — |
+| AI settings and prompts | R | W | W | — | W | — | — |
+| Renewal assessments | R | W | W | W(A) | W | — | — |
+| CSQLs (create, submit to CRM) | R | W | W | W(A) | W | — | — |
+| Revenue reporting (ARR, GRR, NRR) | R | R | R | R | R | — | — |
+| Revenue settings | R | W | W | — | W | — | — |
+| Playbook templates and workflows | R | W | W | R | W | R | — |
+| Playbook executions | R | W | W | W(A) | W | W(A) | — |
+| Success plans | R | W | W | W(A) | W | W(A) | — |
+| Automations | — | W | W | — | W | — | — |
+| Survey templates and question library | W | W | W | W | W | W | W |
+| Survey distribution (accounts the person can see) | W | W | W | W | W | W | W |
+| Survey responses and analytics (accounts the person can see) | W | W | W | W | W | W | W |
+| Dashboards and saved views (own) | W | W | W | W | W | W | W |
+| Dashboard library: share dashboards, role and team defaults (V2 Phase 4, CSP-D-136) | R | W | W | — | W | — | — |
+| Integration health (view, retry errors) | — | W | W | — | W | — | — |
+| Configuration, users, audit log | admin | admin | admin | admin | admin | admin | admin |
+| Email & AI connections (`tenant_integrations`, V2 Phase 8) | admin | admin | admin | admin | admin | admin | admin |
 
 ## 7. Enforcement points
 

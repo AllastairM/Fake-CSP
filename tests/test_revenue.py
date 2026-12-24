@@ -352,8 +352,6 @@ def test_periods_close_only_when_ended_synced_past_and_in_order(app, db):
 def test_cs_ops_can_close_an_ended_period_early_and_others_cannot(app, db):
     db.sync_checkpoints.update_one({"_id": "arr_movement"}, {"$set": {"watermark": "2027-01-02T00:00:00Z"}})
     with pytest.raises(Forbidden):
-        revenue.close(db, "month", "2026-12", _user(db, "csu_vpcx"), now=_at(2027, 1, 2), ignore_grace=True)
-    with pytest.raises(Forbidden):
         revenue.close(db, "month", "2026-12", _user(db, "csu_csm1"), now=_at(2027, 1, 2), ignore_grace=True)
     with pytest.raises(Invalid, match="has not ended"):
         revenue.close(db, "month", "2026-12", _user(db, "csu_ops1"), now=_at(2026, 12, 30), ignore_grace=True)
@@ -384,7 +382,7 @@ def test_settings_are_validated_versioned_and_audited(app, db):
             "renewal_horizon_days": "120", "utilisation_signal_pct": "85", "min_estimated_arr": "5000",
             "max_close_days": "180", "min_components": "3", "required_components": ["champion"]}
     with pytest.raises(Forbidden):
-        revenue.save_settings(db, _user(db, "csu_vpcx"), form, tuple(expansion.COMPONENTS))
+        revenue.save_settings(db, _user(db, "csu_csm1"), form, tuple(expansion.COMPONENTS))
     with pytest.raises(Invalid):
         revenue.save_settings(db, ops, {**form, "history_months": "40"}, tuple(expansion.COMPONENTS))
     with pytest.raises(Invalid):

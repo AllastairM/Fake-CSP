@@ -126,15 +126,13 @@ def test_quiet_period_open_invitations_and_audience_rules(db, env, user):
 
 def test_csm_surveys_only_their_accounts_and_needs_a_published_survey(db, env, user):
     other = next(a["_id"] for a in db.crm_accounts.find({"record.account_type": "Customer"})
-                 if a["_id"] != ACC and not survey_sends.may_write(db, user("csu_csm1"), "survey_distribution",
-                                                                  {"id": a["_id"], **a["record"]}))
+                 if a["_id"] != ACC and not env.grant("csu_csm1").sees(a["_id"]))
     out = _email(db, env, user, uid="csu_csm1", accounts=(ACC, other))
     assert out["invited"] == 3
-    assert {s["reason"] for s in out["skipped"]} <= {"you cannot survey this account", "not an account you can see"}
+    assert {s["reason"] for s in out["skipped"]} == {"not an account you can see"}  # CSP-D-172
     ops = survey_sends.send_email(db, user("csu_ops1"), env.grant("csu_ops1"), _sid(db, "csat"), [ACC], "all")
     assert ops["invited"] == 0 and ops["skipped"][0]["reason"].startswith("the CRM does not let you see")
-    with pytest.raises(Forbidden):
-        survey_sends.send_email(db, user("csu_sup1"), env.grant("csu_sup1"), _sid(db, "csat"), [ACC], "all")
+    survey_sends.send_email(db, user("csu_sup1"), env.grant("csu_sup1"), _sid(db, "csat"), [ACC], "all")  # every role
     draft = surveys.create(db, user("csu_ops1"), {"name": "Unpublished", "type": "nps"})
     with pytest.raises(Invalid, match="published survey"):
         survey_sends.send_email(db, user("csu_ops1"), env.grant("csu_ops1"), draft, [ACC], "all")
@@ -255,8 +253,7 @@ def test_links_for_a_contact_an_account_and_anyone(db, env, user):
     with pytest.raises(Invalid, match="fully anonymous survey"):
         survey_sends.create_link(db, ops, env.grant("csu_ops1"), sid, "open", "", "", 7)
     anon = _set_anonymity(db, user, "ces", "anonymous")
-    with pytest.raises(Forbidden):
-        survey_sends.create_link(db, csm, env.grant("csu_csm1"), anon, "open", "", "", 7)
+    survey_sends.create_link(db, csm, env.grant("csu_csm1"), anon, "open", "", "", 7, 10)  # every role (CSP-D-172)
     tok3, dist3 = survey_sends.create_link(db, ops, env.grant("csu_ops1"), anon, "open", "", "", 7, 100)
     assert dist3["account_id"] is None
     assert survey_responses.submit(db, tok3, {"a_q1": "6"})["account_id"] is None
@@ -382,7 +379,7 @@ def test_requests_recorded_before_phase_9_wait_for_a_decision(db, env, user):
     assert db.survey_requests.find_one({"_id": "sreq_2"})["status"] == "dismissed"
     with pytest.raises(Invalid, match="already been handled"):
         survey_sends.resolve_request(db, ops, "sreq_2", "dismiss")
-    with pytest.raises(Forbidden):
+    with pytest.raises(Invalid, match="already been handled"):  # any role may decide now (CSP-D-172)
         survey_sends.resolve_request(db, user("csu_csm1"), "sreq_1", "dismiss")
 
 
@@ -480,7 +477,7 @@ def test_inapp_never_reveals_unknown_contacts_and_dismiss_closes(db, user, clien
 
 def test_only_cs_ops_register_apps_and_origins_must_be_https(db, user):
     with pytest.raises(Forbidden):
-        survey_inapp.register_app(db, user("csu_vpcx"), {"name": "X", "origin": "https://x.example.com",
+        survey_inapp.register_app(db, user("csu_csm1"), {"name": "X", "origin": "https://x.example.com",
                                                          "public_key": "x"}, allow_http=False)
     with pytest.raises(Invalid):
         survey_inapp.register_app(db, user("csu_ops1"), {"name": "X", "origin": "http://x.example.com",

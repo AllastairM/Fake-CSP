@@ -369,7 +369,7 @@ def create_link(db: Database, user: CurrentUser, grant: Grant, survey_id: str, a
             raise Invalid("A link for anyone is only possible for a fully anonymous survey.")
         if not can(user, "survey_template", "write"):
             audit(db, user, "permission_denied", "survey_distribution", survey_id, detail={"action": "open_link"})
-            raise Forbidden("Only CS Ops and CS leaders can create a link for anyone.")
+            raise Forbidden("You do not have survey access.")
         account_id = ""
         cap = _cap(max_responses, 5000)
     else:
@@ -426,6 +426,9 @@ def _send_message(db: Database, item: dict, now: datetime) -> None:
     if msg is None or msg["status"] != "queued":
         return
     dist = db.survey_distributions.find_one({"_id": msg["distribution_id"]}) or {}
+    if dist.get("survey_id") and surveys.is_paused(db, dist["survey_id"]):
+        _hold(db, item, now)  # paused (CSP-D-172): the message waits and goes once the survey is resumed
+        return
     if dist.get("status") not in OPEN:
         db.survey_messages.update_one({"_id": msg["_id"]}, {"$set": {"status": "skipped", **_redact(msg),
                                                                      "error": f"invitation {dist.get('status')}"}})
@@ -458,6 +461,15 @@ def _send_message(db: Database, item: dict, now: datetime) -> None:
                                        {"$set": {"status": status, "sent_at": now}})
 
 
+PAUSE_RECHECK = timedelta(hours=1)
+
+
+def _hold(db: Database, item: dict, now: datetime) -> None:
+    """Queue this message or reminder again for later, while its survey is paused."""
+    workqueue.enqueue(db, item["kind"], item["args"], run_after=now + PAUSE_RECHECK, account_id=item.get("account_id"),
+                      ref=item.get("ref"), now=now)
+
+
 def _active_email_id(db: Database) -> str | None:
     doc = integrations.active_email(db)
     return doc["_id"] if doc else None
@@ -467,6 +479,9 @@ def _active_email_id(db: Database) -> str | None:
 def _remind(db: Database, item: dict, now: datetime) -> None:
     dist = db.survey_distributions.find_one({"_id": item["args"]["distribution_id"]})
     if dist is None or dist["status"] not in OPEN or as_utc(dist["expires_at"]) <= now:
+        return
+    if surveys.is_paused(db, dist["survey_id"]):
+        _hold(db, item, now)  # paused: the reminder waits (and lapses if the invitation expires first)
         return
     if db.survey_messages.find_one({"distribution_id": dist["_id"], "kind": "reminder",
                                     "number": item["args"]["number"]}, {"_id": 1}):
@@ -540,7 +555,7 @@ def cancel_send(db: Database, user: CurrentUser, send_id: str) -> int:
         raise LookupError(send_id)
     if send.get("created_by") != user.id and not can(user, "survey_template", "write"):
         audit(db, user, "permission_denied", "survey_send", send_id, detail={"action": "cancel"})
-        raise Forbidden("Only the person who sent it, CS Ops or CS leaders can cancel a send.")
+        raise Forbidden("You do not have survey access.")
     res = db.survey_distributions.update_many({"send_id": send_id, "status": {"$in": list(OPEN)}},
                                               {"$set": {"status": "cancelled", "cancelled_by": user.id}})
     db.survey_messages.update_many({"send_id": send_id, "status": "queued"}, {"$set": {"status": "skipped",
@@ -555,7 +570,7 @@ def cancel_distribution(db: Database, user: CurrentUser, grant: Grant, distribut
         raise LookupError(distribution_id)
     if d.get("created_by") != user.id and not can(user, "survey_template", "write"):
         audit(db, user, "permission_denied", "survey_distribution", distribution_id, detail={"action": "cancel"})
-        raise Forbidden("Only the person who made it, CS Ops or CS leaders can cancel this.")
+        raise Forbidden("You do not have survey access.")
     res = db.survey_distributions.update_one({"_id": distribution_id, "status": {"$in": list(OPEN)}},
                                              {"$set": {"status": "cancelled", "cancelled_by": user.id}})
     if not res.modified_count:
@@ -612,18 +627,29 @@ def for_account(db: Database, account_id: str, limit: int = 100) -> list[dict]:
     return list(db.survey_distributions.find({"account_id": account_id}).sort("created_at", -1).limit(limit))
 
 
-def outbox(db: Database, limit: int = 100) -> list[dict]:
-    return list(db.survey_messages.find().sort("created_at", -1).limit(limit))
+def outbox(db: Database, limit: int = 100, grant: Grant | None = None) -> list[dict]:
+    """The latest messages; with a grant, only those on accounts it shows (CSP-D-172)."""
+    if grant is None:
+        return list(db.survey_messages.find().sort("created_at", -1).limit(limit))
+    out = []
+    for m in db.survey_messages.find().sort("created_at", -1):
+        if m.get("account_id") and grant.sees(m["account_id"]):
+            out.append(m)
+            if len(out) >= limit:
+                break
+    return out
 
 
 # ---- requests recorded before guide Phase 9 -----------------------------------------------------------
 
-def pending_requests(db: Database) -> list[dict]:
-    return list(db.survey_requests.find({"status": "awaiting_phase_9"}).sort("requested_at", -1))
+def pending_requests(db: Database, grant: Grant | None = None) -> list[dict]:
+    """Requests waiting for a decision; with a grant, only those on accounts it shows (CSP-D-172)."""
+    rows = list(db.survey_requests.find({"status": "awaiting_phase_9"}).sort("requested_at", -1))
+    return [r for r in rows if grant is None or grant.sees(r["account_id"])]
 
 
 def resolve_request(db: Database, user: CurrentUser, request_id: str, action: str, survey_id: str = "",
-                    rule: str = "primary") -> str:
+                    rule: str = "primary", grant: Grant | None = None) -> str:
     """Playbook steps and automations that asked for a survey before surveys existed recorded a request. CS Ops
     decide what happens to each: send a survey now, or dismiss it. Nothing is sent without that decision."""
     if not can(user, "survey_template", "write"):
@@ -631,6 +657,8 @@ def resolve_request(db: Database, user: CurrentUser, request_id: str, action: st
     req = db.survey_requests.find_one({"_id": request_id, "status": "awaiting_phase_9"})
     if req is None:
         raise Invalid("That request has already been handled.")
+    if grant is not None and not grant.sees(req["account_id"]):
+        raise LookupError(request_id)  # sends only to accounts the person can see (CSP-D-172)
     if action == "dismiss":
         db.survey_requests.update_one({"_id": request_id}, {"$set": {"status": "dismissed", "handled_by": user.id,
                                                                      "handled_at": utcnow()}})

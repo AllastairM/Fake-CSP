@@ -166,6 +166,7 @@
   {% endif %}
   {% if can_manage %}
   <div class="inline">
+    {% if s.status in ('published', 'paused') %}<form method="post" action="/surveys/{{ s._id }}/pause">{{ csrf_input() }}<input type="hidden" name="pause" value="{{ '0' if s.status == 'paused' else '1' }}"><button class="btn small secondary" type="submit">{{ 'Resume' if s.status == 'paused' else 'Pause' }}</button></form>{% endif %}
     <form method="post" action="/surveys/{{ s._id }}/duplicate">{{ csrf_input() }}<button class="btn small secondary" type="submit">Duplicate</button></form>
     <form method="post" action="/surveys/{{ s._id }}/archive">{{ csrf_input() }}<input type="hidden" name="archive" value="{{ '0' if s.status == 'archived' else '1' }}"><button class="btn small {{ 'secondary' if s.status == 'archived' else 'danger' }}" type="submit">{{ 'Restore' if s.status == 'archived' else 'Archive' }}</button></form>
   </div>

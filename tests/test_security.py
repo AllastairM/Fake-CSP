@@ -22,17 +22,21 @@ from csp.security import ROLES, Forbidden, can, in_scope, require, write_scope
     ("csu_csm1", "health_override", "write", False),
     ("csu_vpcx", "health_override", "write", True),
     ("csu_ops1", "health_model", "write", True),
-    ("csu_vpcx", "health_model", "write", False),
+    ("csu_vpcx", "health_model", "write", True),  # CSP-D-170
+    ("csu_csm1", "health_model", "write", False),
     # CSP work objects
     ("csu_csm1", "success_plan", "write", True),
     ("csu_sup1", "success_plan", "read", False),
     ("csu_ceo", "success_plan", "write", False),
-    ("csu_vps", "renewal_assessment", "read", True),
-    ("csu_vps", "renewal_assessment", "write", False),
+    ("csu_ceo", "renewal_assessment", "read", True),
+    ("csu_ceo", "renewal_assessment", "write", False),
+    ("csu_csm5", "playbook_template", "write", True),  # CSP-D-170: CS managers write every CSP object
+    ("csu_ops1", "health_override", "write", True),
+    ("csu_vpcx", "automation", "write", True),
     ("csu_onb1", "revenue", "read", False),
     ("csu_csm1", "playbook_template", "write", False),
     ("csu_vpcx", "playbook_template", "write", True),
-    ("csu_vps", "saved_view", "write", True),
+    ("csu_sup1", "saved_view", "write", True),
     # Admin-only objects need the flag whatever the role
     ("csu_ops1", "audit", "read", False),
     ("csu_csm1", "audit", "read", False),
@@ -55,7 +59,7 @@ def test_matrix_rows_cover_every_role():
     ("csu_csm1", {"primary_csm_id": "csu_csm2"}, frozenset(), False),
     ("csu_csm5", {"cs_team_manager_id": "csu_csm5"}, frozenset(), True),
     ("csu_csm5", {"primary_csm_id": "csu_csm2"}, frozenset({"csu_csm2"}), True),
-    ("csu_csm5", {"primary_csm_id": "csu_csm3"}, frozenset({"csu_csm2"}), False),
+    ("csu_csm5", {"primary_csm_id": "csu_csm3"}, frozenset({"csu_csm2"}), True),  # CSP-D-170: not team-limited
     ("csu_vpcx", {"primary_csm_id": "csu_csm3"}, frozenset(), True),
     ("csu_sup1", {"primary_csm_id": "csu_sup1"}, frozenset(), False),
 ])
@@ -65,7 +69,7 @@ def test_record_level_write_scope(user, uid, assignment, team, expected):
 
 def test_write_scope_labels(user):
     assert write_scope(user("csu_vpcx"), "success_plan") == "all"
-    assert write_scope(user("csu_csm5"), "success_plan") == "team"
+    assert write_scope(user("csu_csm5"), "success_plan") == "all"  # CSP-D-170
     assert write_scope(user("csu_csm1"), "success_plan") == "assigned"
     assert write_scope(user("csu_sup1"), "success_plan") is None
 

@@ -11,6 +11,7 @@
   {% if can('playbook_template', 'write') %}
   <div class="inline">
     {% if editable %}<form method="post" action="/playbooks/templates/{{ t._id }}/publish">{{ csrf_input() }}<input type="hidden" name="version" value="{{ t.version }}"><button class="btn" type="submit"{{ ' disabled' if problems or not t.draft_changed }}>{{ ('Publish version ' ~ ((t.current_version or 0) + 1)) if t.draft_changed else 'No changes to publish' }}</button></form>{% endif %}
+    {% if t.status == 'published' %}<form method="post" action="/playbooks/templates/{{ t._id }}/unpublish">{{ csrf_input() }}<button class="btn secondary" type="submit">Unpublish</button></form>{% endif %}
     <form method="post" action="/playbooks/templates/{{ t._id }}/duplicate">{{ csrf_input() }}<button class="btn secondary" type="submit">Duplicate</button></form>
     {% if t.status == 'archived' %}<form method="post" action="/playbooks/templates/{{ t._id }}/restore">{{ csrf_input() }}<button class="btn secondary" type="submit">Restore</button></form>
     {% elif not t.hidden %}<form method="post" action="/playbooks/templates/{{ t._id }}/archive">{{ csrf_input() }}<button class="btn danger" type="submit">Archive</button></form>{% endif %}
@@ -19,6 +20,17 @@
 </div>
 
 {% if t.status == 'archived' %}<p class="source stale">Archived: it cannot be launched or edited. Executions already running carry on. Restore it to change it.</p>{% endif %}
+{% if t.status == 'draft' and t.unpublished_at %}<p class="source">Unpublished {{ fdt(t.unpublished_at) }}: it cannot be launched, by hand, by its trigger or by an automation. Executions already running carry on. Publish it again to use it.</p>{% endif %}
+{% if can_test and t.status != 'archived' and not t.hidden %}
+<div class="card"><h2>Test</h2>
+  <form method="post" action="/playbooks/templates/{{ t._id }}/test" class="inline">{{ csrf_input() }}
+    <div class="field"><label for="pt-acc">Account</label><select id="pt-acc" name="account_id" required>{% for x in test_accounts %}<option value="{{ x.id }}">{{ x.name }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="pt-use">Test</label><select id="pt-use" name="use"><option value="draft">The draft</option>{% if t.current_version %}<option value="published">Published version {{ t.current_version }}</option>{% endif %}</select></div>
+    <button class="btn secondary" type="submit"{{ ' disabled' if problems and not t.current_version }}>Run a test</button>
+  </form>
+  <p class="small muted">A test walks the path the conditions choose for this account, now. Tasks and in-app notifications go to you and are marked as a test; waits are skipped; email, surveys, milestones, escalations and owner changes are only recorded as what would happen.</p>
+</div>
+{% endif %}
 {% if t.hidden %}<p class="source">This template holds risk plays imported from the CRM. It cannot be launched by hand.</p>{% endif %}
 {% if editable %}
   {% if problems %}

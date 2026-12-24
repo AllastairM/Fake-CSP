@@ -11,7 +11,7 @@
 {% if view == 'surveys' %}
 <form class="filters" method="get" action="/surveys" aria-label="Filter surveys">
   <input type="hidden" name="view" value="surveys">
-  <div class="field"><label for="f-status">Status</label><select id="f-status" name="status"><option value="">Any</option>{% for s in ['draft', 'published', 'archived'] %}<option value="{{ s }}"{{ ' selected' if status == s }}>{{ s | capitalize }}</option>{% endfor %}</select></div>
+  <div class="field"><label for="f-status">Status</label><select id="f-status" name="status"><option value="">Any</option>{% for s in ['draft', 'published', 'paused', 'archived'] %}<option value="{{ s }}"{{ ' selected' if status == s }}>{{ s | capitalize }}</option>{% endfor %}</select></div>
   <button class="btn secondary" type="submit">Apply</button>
 </form>
 <div class="card">

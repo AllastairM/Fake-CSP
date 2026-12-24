@@ -137,7 +137,7 @@ async def prompt_preview_run(request: Request, key: str):
     kept = {"version": which, "account_id": account_id, "sample_notes": notes_raw[:6000]}
     if which == "draft":
         if not (tenant(request).is_home and can(user, "ai_settings", "write")):
-            return _page(request, key, user, db, grant, error="Only CS Ops preview a draft, in the home region.",
+            return _page(request, key, user, db, grant, error="Only CS leaders, CS managers and CS Ops preview a draft, in the home region.",
                          form=kept)
         d = lifecycle.draft(db, cap.config_key)
         if not d:

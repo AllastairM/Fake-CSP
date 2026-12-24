@@ -107,9 +107,9 @@ def test_a_closed_crm_renewal_is_read_only(app, db, user):
 def test_assessment_permissions_follow_role_and_assignment(app, db, user):
     _, grant2, acc = _ctx(app, db, user, "csu_csm2", "acc_00112")
     assert acc is None  # Sam's account is not in the other CSM's CRM grant
-    vps, grant, acc = _ctx(app, db, user, "csu_vps", "acc_00112")
+    exe, grant, acc = _ctx(app, db, user, "csu_ceo", "acc_00112")
     with pytest.raises(Forbidden):
-        renewals.save(db, vps, grant, acc, "ren_00084", _assessment())  # Sales reads, never writes
+        renewals.save(db, exe, grant, acc, "ren_00084", _assessment())  # executives read, never write
     lead, grant, acc = _ctx(app, db, user, "csu_vpcx", "acc_00112")
     renewals.save(db, lead, grant, acc, "ren_00084", _assessment())
     assert _post(_login(app, "csu_csm2"), "/accounts/acc_00112/renewals/ren_00084/assessment",
@@ -299,9 +299,9 @@ def test_csqls_only_on_active_customers_and_by_people_who_may_write(app, db, use
     u, grant, acc = _ctx(app, db, user, "csu_csm1", "acc_00142")  # Former Customer
     with pytest.raises(Invalid, match="active customer"):
         expansion.create(db, u, grant, acc, _csql_form(db), {_product(db)})
-    vps, grant, acc = _ctx(app, db, user, "csu_vps", "acc_00112")
+    exe, grant, acc = _ctx(app, db, user, "csu_ceo", "acc_00112")
     with pytest.raises(Forbidden):
-        expansion.create(db, vps, grant, acc, _csql_form(db), {_product(db)})
+        expansion.create(db, exe, grant, acc, _csql_form(db), {_product(db)})
     assert _login(app, "csu_sup1").get("/accounts/acc_00112/csqls/new").status_code == 403
 
 
@@ -317,15 +317,15 @@ def test_withdraw_only_before_the_crm_has_it(app, db, user):
         expansion.withdraw(db, u, grant, acc, q2["_id"], "")
 
 
-def test_sales_sees_csqls_and_amounts_follow_the_crm_commercial_class(app, db, user):
+def test_executives_see_csqls_and_amounts_follow_the_crm_commercial_class(app, db, user):
     _, _, _, q = _create(app, db, user)
-    vps = user("csu_vps")
-    rows = expansion.visible_csqls(db, vps, access.grant_for(db, app.state.crm, vps))
+    exe = user("csu_ceo")  # Sales left the CSP (CSP-D-171); executives read CSQLs
+    rows = expansion.visible_csqls(db, exe, access.grant_for(db, app.state.crm, exe))
     assert [r["_id"] for r in rows] == [q["_id"]] and rows[0]["estimated_arr_usd"] == 18000
     ops = user("csu_ops1")  # CS Ops: no commercial class in the CRM
     rows = expansion.visible_csqls(db, ops, access.grant_for(db, app.state.crm, ops))
     assert rows[0]["redacted"] and rows[0]["estimated_arr_usd"] is None
-    html = _login(app, "csu_vps").get("/revenue/expansion").text
+    html = _login(app, "csu_ceo").get("/revenue/expansion").text
     assert "Silverline - extra sites" in html
 
 

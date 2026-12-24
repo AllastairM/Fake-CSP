@@ -5,11 +5,13 @@
 {% block content %}
 <p class="small"><a href="/accounts/{{ account.id }}?tab=playbooks">← {{ account.display_name }}</a> · <a href="/playbooks?view=running">All executions</a></p>
 <div class="page-head">
-  <div><h1>{{ ex.template_name }} {{ pb.status(ex.status) }}{% if ex.escalated %} <span class="badge bad"><span aria-hidden="true">!</span> Escalated</span>{% endif %}</h1>
-    <p class="muted">{{ account.display_name }} · owner {{ names.get(ex.owner_id, '—') }} · <a href="/playbooks/templates/{{ ex.template_id }}/versions/{{ ex.version }}">version {{ ex.version }}</a> · started {{ fdt(ex.started_at) }}{% if ex.started_by %} by {{ names.get(ex.started_by) }}{% endif %} · {{ (ex.trigger or {}).summary }}</p></div>
+  <div><h1>{{ ex.template_name }} {{ pb.status(ex.status) }}{% if ex.escalated %} <span class="badge bad"><span aria-hidden="true">!</span> Escalated</span>{% endif %}{% if ex.test %} <span class="badge info"><span aria-hidden="true">•</span> Test</span>{% endif %}</h1>
+    <p class="muted">{{ account.display_name }} · owner {{ names.get(ex.owner_id, '—') }} · {% if ex.version == 'draft' %}the draft (test){% else %}<a href="/playbooks/templates/{{ ex.template_id }}/versions/{{ ex.version }}">version {{ ex.version }}</a>{% endif %} · started {{ fdt(ex.started_at) }}{% if ex.started_by %} by {{ names.get(ex.started_by) }}{% endif %} · {{ (ex.trigger or {}).summary }}</p></div>
 </div>
 {% if imported_locked %}<p class="source">Imported from the CRM risk play {{ ex.crm_risk_play_id }}. The CRM still owns risk plays, so this is read-only here until the risk play cutover.</p>
 {% elif ex.source == 'migration' %}<p class="source">Imported from the CRM risk play {{ ex.crm_risk_play_id }}.</p>{% endif %}
+{% if ex.test %}<p class="source">A test: tasks and notifications went to {{ names.get(ex.owner_id, 'the tester') }} and are marked as a test; waits were skipped; outbound steps were only recorded as what would happen. It counts in no report.</p>{% endif %}
+{% if blockers %}<div class="card" role="status"><h2>Blockers</h2><ul>{% for b in blockers %}<li>{{ b }}</li>{% endfor %}</ul></div>{% endif %}
 {% if ex.status == 'failed' %}<div class="card" role="alert"><h2>This playbook stopped on an error</h2><p class="bad-text">{{ ex.error }}</p><p class="small muted">Fix the cause (for example, give back a permission or publish a fix as a new version for new runs), then retry the failed step.</p></div>{% endif %}
 
 <div class="grid g4 status-tiles">

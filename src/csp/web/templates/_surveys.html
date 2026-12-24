@@ -11,7 +11,7 @@
 {%- endmacro %}
 
 {% macro status(s) -%}
-{%- set kind = {'published': 'good', 'draft': 'warn', 'archived': '', 'pending': 'info', 'sent': 'info', 'delivered': 'info',
+{%- set kind = {'published': 'good', 'draft': 'warn', 'paused': 'warn', 'archived': '', 'pending': 'info', 'sent': 'info', 'delivered': 'info',
                 'opened': 'info', 'invited': 'info', 'responded': 'good', 'expired': '', 'cancelled': '', 'failed': 'bad', 'bounced': 'bad',
                 'dismissed': '', 'queued': 'info', 'skipped': ''}.get(s, '') -%}
 {%- set icon = {'good': '✓', 'warn': '!', 'bad': '✕', 'info': '•'}.get(kind, '·') -%}

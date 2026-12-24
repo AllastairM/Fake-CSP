@@ -80,7 +80,7 @@ def library(db: Database, status: str = "", category: str = "") -> list[dict]:
         q["category"] = category
     rows = list(db.playbook_templates.find(q, {"draft.graph": 0}).sort([("category", 1), ("name", 1)]))
     running = {r["_id"]: r["n"] for r in db.playbook_executions.aggregate([
-        {"$match": {"status": {"$in": ["running", "paused"]}}}, {"$group": {"_id": "$template_id", "n": {"$sum": 1}}}])}
+        {"$match": {"status": {"$in": ["running", "paused"]}, "test": {"$ne": True}}}, {"$group": {"_id": "$template_id", "n": {"$sum": 1}}}])}
     for r in rows:
         r["running"] = running.get(r["_id"], 0)
     return rows
@@ -97,7 +97,7 @@ def launchable(db: Database) -> list[dict]:
 def _require(db: Database, user: CurrentUser, action: str, record_id: str | None = None) -> None:
     if not can(user, "playbook_template", "write"):
         audit(db, user, "permission_denied", "playbook_template", record_id, detail={"action": action})
-        raise Forbidden("Only CS Ops and CS leaders can change playbook templates.")
+        raise Forbidden("Only CS leaders, CS managers and CS Ops can change playbook templates.")
 
 
 def blank_graph() -> dict:
@@ -490,7 +490,7 @@ def publish(db: Database, user: CurrentUser | None, template_id: str, expected: 
         raise Invalid("Someone else published this template at the same time. Reload and try again.") from None
     db.playbook_templates.update_one({"_id": template_id}, {
         "$set": {"status": "published", "current_version": number, "current_version_id": vdoc["_id"],
-                 "trigger": vdoc["trigger"], "draft_changed": False, "published_at": now,
+                 "trigger": vdoc["trigger"], "draft_changed": False, "published_at": now, "unpublished_at": None,
                  "published_by": getattr(user, "id", None), "updated_at": now}, "$inc": {"version": 1}})
     audit(db, user, "playbook_published", "playbook_template", template_id, detail={"version": number})
     return number
@@ -512,13 +512,36 @@ def duplicate(db: Database, user: CurrentUser, template_id: str) -> str:
     return new
 
 
+def unpublish(db: Database, user: CurrentUser, template_id: str) -> None:
+    """Retire the published version from use (addendum §4 item 2): the template can no longer be launched by hand,
+    by its trigger or by an automation, and goes back to draft. Its versions are kept, and executions already
+    running carry on with the version they started with. Publishing again makes it launchable."""
+    _require(db, user, "unpublish", template_id)
+    t = get(db, template_id)
+    if t is None:
+        raise LookupError(template_id)
+    if t["status"] != "published":
+        raise Invalid("Only a published template can be unpublished.")
+    now = utcnow()
+    db.playbook_templates.update_one({"_id": template_id, "status": "published"}, {
+        "$set": {"status": "draft", "unpublished_at": now, "unpublished_by": user.id, "draft_changed": True,
+                 "updated_at": now, "updated_by": user.id}, "$inc": {"version": 1}})
+    audit(db, user, "playbook_unpublished", "playbook_template", template_id,
+          detail={"version": t.get("current_version")})
+
+
 def set_archived(db: Database, user: CurrentUser, template_id: str, archived: bool) -> None:
     """Archived templates cannot be launched or edited; running executions carry on unchanged."""
     _require(db, user, "archive" if archived else "restore", template_id)
     t = get(db, template_id)
     if t is None:
         raise LookupError(template_id)
-    status = "archived" if archived else ("published" if t.get("current_version") else "draft")
+    if archived and t["status"] == "archived":
+        raise Invalid("This template is already archived.")
+    if not archived and t["status"] != "archived":
+        raise Invalid("Only an archived template can be restored.")
+    live = t.get("current_version") and not t.get("unpublished_at")
+    status = "archived" if archived else ("published" if live else "draft")
     db.playbook_templates.update_one({"_id": template_id}, {"$set": {"status": status, "updated_at": utcnow(),
                                                                      "updated_by": user.id}, "$inc": {"version": 1}})
     audit(db, user, "playbook_archived" if archived else "playbook_restored", "playbook_template", template_id)

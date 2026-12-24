@@ -265,7 +265,7 @@ def import_from_crm(db: Database, crm: CrmClient, user: CurrentUser | None) -> d
     import are left alone and counted as `kept`."""
     if user is not None and not can(user, "automation", "write"):
         audit(db, user, "permission_denied", "success_plan", None, detail={"action": "import"})
-        raise Forbidden("Only CS Ops can import the CRM's success plans.")
+        raise Forbidden("Only CS leaders, CS managers and CS Ops can import the CRM's success plans.")
     by_crm = {u["crm_user_id"]: u["_id"] for u in db.users.find({"crm_user_id": {"$ne": None}}, {"crm_user_id": 1})}
     acting, cursor, out = integration(getattr(user, "id", None)), None, {"imported": 0, "updated": 0, "kept": 0}
     now = utcnow()

@@ -282,7 +282,7 @@ def recalculate_all(db: Database, user: CurrentUser) -> int:
     from ..security import write_scope
     if write_scope(user, "health_recalculate") != "all":
         audit(db, user, "permission_denied", "health_recalculate", None, detail={"action": "all"})
-        raise Forbidden("Only CS leaders and CS Ops can recalculate every account.")
+        raise Forbidden("Only CS leaders, CS managers and CS Ops can recalculate every account.")
     n = enqueue_all(db, f"recalculate all by {user.id}")
     audit(db, user, "health_recalculate_all", "health", None, detail={"queued": n})
     return n
@@ -334,7 +334,7 @@ def import_legacy(db: Database, crm: CrmClient, user: CurrentUser | None) -> dic
     from ..security import write_scope
     if user is not None and write_scope(user, "health_model") != "all":
         audit(db, user, "permission_denied", "health_model", None, detail={"action": "import_legacy"})
-        raise Forbidden("Only CS Ops can import the CRM's health history.")
+        raise Forbidden("Only CS leaders, CS managers and CS Ops can import the CRM's health history.")
     acting, cursor, n = integration(getattr(user, "id", None)), None, 0
     while True:
         page = crm.sync_page(acting, "health_history", cursor=cursor, limit=200, region=residency.cell())

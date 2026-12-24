@@ -176,7 +176,7 @@ def test_settings_switch_processing_off_and_on(app, db):
     with pytest.raises(Invalid):
         intelligence.save_settings(db, ops, {**form, "period_days": "3"})
     with pytest.raises(Forbidden):
-        intelligence.save_settings(db, _user(db, "csu_vpcx"), form)
+        intelligence.save_settings(db, _user(db, "csu_csm1"), form)
 
 
 def test_a_region_left_out_is_not_processed(app, db):
@@ -293,8 +293,8 @@ def test_pages_and_permissions(app, db):
     assert "Novagen" in vp.get("/intelligence?sentiment=negative").text
     assert "Novagen" not in vp.get("/intelligence?sentiment=positive").text
     assert vp.get("/intelligence/settings").status_code == 200
-    assert _post(vp, "/intelligence/settings", period_days="30").status_code == 403
-    for uid in ("csu_sup1", "csu_vps"):
+    assert _post(_login(app, "csu_csm1"), "/intelligence/settings", period_days="30").status_code == 403
+    for uid in ("csu_sup1",):
         c = _login(app, uid)
         assert c.get("/intelligence").status_code == 403
         page = c.get(f"/accounts/{NOVAGEN}?tab=intelligence").text

@@ -374,7 +374,7 @@ async def import_assignments(request: Request):
     db = tdb(request)
     require(db, user, "csm_assignment", "write")
     if write_scope(user, "csm_assignment") != "all":
-        raise Forbidden("Only CS leaders and CS Ops can import assignments for every account.")
+        raise Forbidden("Only CS leaders, CS managers and CS Ops can import assignments for every account.")
     crm = tcrm(request)
     counts = assignments.import_from_crm(db, crm, user, assignments.ownership(db, crm))
     flash(request, "Import finished: " + ", ".join(f"{v} {k}" for k, v in counts.items()) + ".", "success")

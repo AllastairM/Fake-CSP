@@ -170,7 +170,7 @@ def run_now(db: Database, item_id: str, worker: str = "inline", now_fn=utcnow) -
 def _operator(db: Database, user: CurrentUser, item_id: str, action: str) -> dict:
     if not can(user, "automation", "write"):
         audit(db, user, "permission_denied", "work_item", item_id, detail={"action": action})
-        raise Forbidden("Only CS Ops can manage queued work.")
+        raise Forbidden("Only CS leaders, CS managers and CS Ops can manage queued work.")
     item = db.work_items.find_one({"_id": item_id})
     if item is None:
         raise LookupError(item_id)

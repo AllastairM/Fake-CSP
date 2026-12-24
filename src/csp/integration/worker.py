@@ -101,6 +101,7 @@ def _automation_hourly(db, crm, worker, now_fn):
             "survey_retired_closed": surveys.close_retired(db, now=now_fn()),
             "survey_schedules": survey_sends.run_schedules(db, now_fn()),
             "renewal_events": events.renewal_scan(db, cfg["renewal_thresholds"], now_fn().date()),
+            "scheduled_automation_runs": automations.run_schedules(db, now_fn()),
             "tasks_escalated": tasks.escalate_overdue(db, cfg["overdue_escalation_days"], now_fn())}
 
 
@@ -135,7 +136,7 @@ JOBS: dict[str, tuple[timedelta, Callable, str]] = {
                           "Aggregate-only figures for combined cross-region dashboards"),
     "automation": (timedelta(seconds=10), _automation, "Playbooks and automations: events, steps and retries"),
     "automation_hourly": (timedelta(hours=1), _automation_hourly,
-                          "Renewal-approaching events, overdue task escalation, survey expiry and schedules"),
+                          "Renewal-approaching events, scheduled automations, overdue task escalation, survey expiry and schedules"),
     "ops_metrics": (timedelta(minutes=1), _ops_metrics, "Operational metrics for monitoring and alarms"),
     "residency": (timedelta(hours=24), _residency, "Data residency check of this regional cell"),
 }

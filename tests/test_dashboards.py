@@ -23,7 +23,7 @@ from csp.services.metrics import DISTRIBUTION, GROUPS, SERIES, VALUE
 
 from .conftest import app_for, csrf_of, make_platform, make_settings
 
-ROLES = ["csu_ceo", "csu_vpcx", "csu_csm5", "csu_csm1", "csu_ops1", "csu_onb1", "csu_sup1", "csu_ae1"]
+ROLES = ["csu_ceo", "csu_vpcx", "csu_csm5", "csu_csm1", "csu_ops1", "csu_onb1", "csu_sup1"]
 LEADER, OPS, CSM, CSM3, SUPPORT, EXEC = "csu_vpcx", "csu_ops1", "csu_csm1", "csu_csm3", "csu_sup1", "csu_ceo"
 
 
@@ -128,7 +128,7 @@ def test_every_value_metric_matches_the_v1_executive_dashboard(db, app, uid):
                 assert want is None and m.family == "surveys", (m.id, flt)
 
 
-@pytest.mark.parametrize("uid", ["csu_ceo", "csu_vpcx", "csu_csm5", "csu_csm1", "csu_ae1", "csu_sup1"])
+@pytest.mark.parametrize("uid", ["csu_ceo", "csu_vpcx", "csu_csm5", "csu_csm1", "csu_sup1"])
 @pytest.mark.parametrize("kind", ["month", "quarter", "year"])
 def test_revenue_trends_match_the_v1_revenue_report(db, app, uid, kind):
     user, grant = _as(db, uid)
@@ -184,7 +184,7 @@ def test_health_figures_match_the_v1_health_reports(db, app, uid):
                         assert mine[r["group"]]["counts"] == {s: r[s] for s in (*reports.STATUSES, "Not scored")}
 
 
-@pytest.mark.parametrize("uid", ["csu_ceo", "csu_csm5", "csu_ae1"])
+@pytest.mark.parametrize("uid", ["csu_ceo", "csu_csm5"])
 def test_grouped_revenue_matches_v1_figures_filtered_to_each_group(db, app, uid):
     """Each group's figure is what V1 shows for the same scope filtered to that group."""
     user, grant = _as(db, uid)
@@ -328,7 +328,7 @@ def test_the_studio_never_edits_dashboards_directly(db, app):
 
 
 def test_combined_figures_need_access_to_every_account(db, app):
-    for uid in (CSM, "csu_csm5", "csu_ae1"):
+    for uid in (CSM, "csu_csm5"):
         with pytest.raises(metrics.Denied, match="covers only some"):
             compute(db, uid, "arr", opts={"regions": "all"}, regions=("local",))
     with pytest.raises(metrics.Denied, match="filters cannot apply"):

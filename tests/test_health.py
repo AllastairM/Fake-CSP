@@ -172,7 +172,7 @@ def test_criteria_and_categories_are_configuration(db, user):
 
 def test_only_cs_ops_changes_models(db, user):
     m = health_models.models(db)[0]
-    for uid in ("csu_vpcx", "csu_csm1"):
+    for uid in ("csu_csm1", "csu_onb1"):  # leaders and managers write models since CSP-D-170
         with pytest.raises(Forbidden):
             health_models.add_category(db, user(uid), m["_id"], "X", 10)
     assert db.audit_log.count_documents({"action": "permission_denied", "object": "health_model"}) == 2
@@ -306,7 +306,7 @@ def test_alert_rules_are_configuration(app, db, user):
     with pytest.raises(Invalid, match="Choose who is told"):
         health_alerts.save_rule(db, vp, {"name": "Nobody", "kind": "critical_input"})
     with pytest.raises(Forbidden):
-        health_alerts.save_rule(db, user("csu_csm5"), {"name": "x", "kind": "critical_input", "primary_csm": "1"})
+        health_alerts.save_rule(db, user("csu_csm1"), {"name": "x", "kind": "critical_input", "primary_csm": "1"})
     health_alerts.set_active(db, vp, rid, False)
     assert rid not in {r["_id"] for r in health_alerts.rules(db, active_only=True)}
 
@@ -398,7 +398,7 @@ def test_an_override_is_what_the_crm_shows(owned, db, user):
 
 def test_legacy_crm_history_import(app, db, user):
     with pytest.raises(Forbidden):
-        health.import_legacy(db, app.state.crm, user("csu_vpcx"))
+        health.import_legacy(db, app.state.crm, user("csu_csm1"))
     assert health.import_legacy(db, app.state.crm, user("csu_ops1")) == {"rows": 26}  # accounts the CRM scored
     row = db.health_legacy_history.find_one({"account_id": NOVAGEN})
     assert row["source"] == "crm" and row["score"] == 79
@@ -429,7 +429,7 @@ def test_health_pages_and_permissions(app, db):
     html = vp.get("/health").text
     assert "Shadow comparison with the CRM" in html and "Novagen Biosciences" in html and "Healthy" in html
     assert "Critical" in vp.get("/health?status=Critical").text
-    assert vp.get("/health/models").status_code == 200 and "Create draft" not in vp.get("/health/models").text
+    assert vp.get("/health/models").status_code == 200 and "Create draft" in vp.get("/health/models").text
     sam = _login(app, "csu_csm1")
     assert sam.get("/health").status_code == 200 and sam.get("/health/models").status_code == 403
     assert "Quantia" not in sam.get("/health").text  # only accounts the CRM shows Sam
@@ -460,5 +460,5 @@ def test_model_admin_through_the_pages(app, db):
     assert _post(ops, f"/health/models/{mid}/publish", note="Canada").status_code == 303
     health.process_queue(db, app.state.crm)
     assert db.health_current.find_one({"_id": "acc_00008"})["model_name"] == "Enterprise"  # Pioneer, CA
-    vp = _login(app, "csu_vpcx")
-    assert _post(vp, f"/health/models/{mid}/publish").status_code == 403
+    sam = _login(app, "csu_csm1")
+    assert _post(sam, f"/health/models/{mid}/publish").status_code == 403

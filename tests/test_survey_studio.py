@@ -12,7 +12,7 @@ import pytest
 from csp import access, seed
 from csp.config_studio import fanout, lifecycle
 from csp.db import migrations, new_id, utcnow
-from csp.security import CurrentUser, Forbidden
+from csp.security import CurrentUser
 from csp.services import (
     Invalid,
     survey_analytics,
@@ -124,8 +124,6 @@ def test_retiring_a_version_closes_its_open_invitations_and_keeps_answers(db, en
     assert db.survey_responses.find_one({"_id": answered["_id"]})["version"] == 1
     with pytest.raises(Invalid, match="already retired"):
         surveys.retire_version(db, user(OPS), sid, 1)
-    with pytest.raises(Forbidden):
-        surveys.retire_version(db, user(CSM), sid, 1)
     assert db.audit_log.find_one({"action": "survey_version_retired", "record_id": sid})
 
 
@@ -294,9 +292,7 @@ def test_eligibility_applies_to_every_channel(db, env, user):
 def test_the_question_library_copies_questions_into_drafts(db, user):
     assert survey_questions.ensure_starters(db) == len(survey_questions.STARTERS)
     assert survey_questions.ensure_starters(db) == 0
-    with pytest.raises(Forbidden):
-        survey_questions.create(db, user(CSM), {"kind": "text", "text": "Anything else?"})
-    assert db.audit_log.find_one({"action": "permission_denied", "object": "survey_question"})
+    assert survey_questions.create(db, user(CSM), {"kind": "text", "text": "Anything else?"})  # CSP-D-172
     with pytest.raises(Invalid, match="looks like it contains"):
         survey_questions.create(db, user(OPS), {"kind": "text", "text": "Email us at pat@example.com"})
     qid = survey_questions.create(db, user(OPS), {"kind": "single", "text": "Which plan are you on?",
@@ -483,8 +479,9 @@ def test_the_studio_pages(db, client_for, user):
                  follow_redirects=False)
     assert r.status_code == 303 and db.survey_questions.find_one({"text": "What else?"})
     csm = client_for(CSM)
-    r = csm.post("/surveys/library", data={"csrf_token": csrf_of(csm, "/surveys"), "kind": "text", "text": "No"})
-    assert r.status_code == 403
+    r = csm.post("/surveys/library", data={"csrf_token": csrf_of(csm, "/surveys"), "kind": "text", "text": "Yes"},
+                 follow_redirects=False)
+    assert r.status_code == 303  # every role manages the question library (CSP-D-172)
     assert ops.get("/config/survey_branding").status_code == 200
 
 

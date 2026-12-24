@@ -116,9 +116,10 @@ def test_template_permissions(db, user):
     with pytest.raises(Forbidden):
         playbooks.create(db, user("csu_csm1"), {"name": "Mine", "category": "Other"})
     with pytest.raises(Forbidden):
-        playbooks.duplicate(db, user("csu_csm5"), _tid(db, "adoption"))  # CS managers read templates only
-    new = playbooks.duplicate(db, user("csu_vpcx"), _tid(db, "adoption"))  # CS leaders write them
-    assert playbooks.get(db, new)["status"] == "draft"
+        playbooks.duplicate(db, user("csu_onb1"), _tid(db, "adoption"))  # onboarding reads templates only
+    for uid in ("csu_vpcx", "csu_csm5"):  # CS leaders and managers write them (CSP-D-170)
+        new = playbooks.duplicate(db, user(uid), _tid(db, "adoption"))
+        assert playbooks.get(db, new)["status"] == "draft"
     assert db.audit_log.count_documents({"action": "permission_denied", "object": "playbook_template"}) == 2
 
 

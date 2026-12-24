@@ -32,8 +32,6 @@ USERS: list[tuple[str, str, str, str, str, bool]] = [
     ("csu_onb2", "Kofi Asante", "kofi.asante@example.com", "onboarding", "Onboarding", False),
     ("csu_sup1", "Zoe Hart", "zoe.hart@example.com", "support", "Support", False),
     ("csu_sup2", "Ahmed Farouk", "ahmed.farouk@example.com", "support", "Support", False),
-    ("csu_vps", "Rachel Kim", "rachel.kim@example.com", "sales", "Sales", False),
-    ("csu_ae1", "Sofia Marquez", "sofia.marquez@example.com", "sales", "Sales", False),
     ("csu_ops1", "Tessa Wright", "tessa.wright@example.com", "cs_ops", "Operations", False),
     # CSP administrator: no CRM user has this email, so it is never linked and sees no CRM records.
     ("csu_admin", "CSP Administrator", "csp.admin@example.com", "cs_ops", "Operations", True),

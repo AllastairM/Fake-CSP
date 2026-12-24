@@ -34,12 +34,13 @@ def test_survey_pages_render_for_each_role(db, client_for):
         assert ' style="' not in r.text, path
     csm = client_for("csu_csm1")
     assert csm.get(f"/surveys/{sid}/send?account={ACC}").status_code == 200
-    assert csm.get("/surveys?view=outbox").status_code == 403  # CS Ops and leaders only
-    sup = client_for("csu_sup1")  # support reads results, not survey definitions
-    r = sup.get("/surveys")
+    assert csm.get("/surveys?view=outbox").status_code == 200  # every role, own accounts only (CSP-D-172)
+    sup = client_for("csu_sup1")
+    assert sup.get("/surveys").status_code == 200  # the survey studio, as for every role (CSP-D-172)
+    r = sup.get("/surveys/results")
     assert r.status_code == 200 and "Survey results" in r.text
-    assert sup.get(f"/surveys/{sid}").status_code == 403
-    assert client_for("csu_ae1").get("/surveys/results").status_code == 403  # sales: no survey access
+    assert sup.get(f"/surveys/{sid}").status_code == 200
+    assert client_for("csu_onb1").get("/surveys/results").status_code == 200  # CSP-D-172: every role, surveys
     assert csm.get(f"/accounts/{ACC}?tab=surveys").status_code == 200
 
 
@@ -132,7 +133,7 @@ def test_inapp_admin_page_and_registration(db, client_for):
     r = ops.post("/surveys/inapp/apps", data={"csrf_token": tok, "name": "Partner portal",
                                               "origin": "https://portal.example.com", "public_key": pem})
     assert r.status_code == 200 and "Partner portal" in r.text
-    lead = client_for("csu_vpcx")
+    lead = client_for("csu_csm1")  # registering apps stays with CS leaders, managers and Ops
     r = lead.post("/surveys/inapp/apps", data={"csrf_token": csrf_of(lead, "/surveys"), "name": "X",
                                                "origin": "https://x.example.com", "public_key": pem})
     assert r.status_code == 403 and not db.survey_apps.find_one({"name": "X"})

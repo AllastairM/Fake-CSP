@@ -7,8 +7,8 @@
 <div class="field"><label for="{{ name }}">{{ label }}</label>{{ pb.selector(name, value, sel, multiple, kind) }}{% if multiple %}<p class="small muted">Hold Ctrl or ⌘ to choose more than one.</p>{% endif %}</div>
 {%- endmacro %}
 
-{% macro action_fields(n, t, c) -%}
-{% set p = 'a_' ~ n ~ '_' ~ t ~ '_' %}
+{% macro action_fields(n, t, c, side='a') -%}
+{% set p = side ~ '_' ~ n ~ '_' ~ t ~ '_' %}
 {% if t == 'create_task' %}
   <div class="field"><label for="{{ p }}title">Task</label><input id="{{ p }}title" name="{{ p }}title" value="{{ c.title or '' }}" maxlength="120"></div>
   <div class="field"><label for="{{ p }}description">Instructions</label><textarea id="{{ p }}description" name="{{ p }}description" rows="2" maxlength="1000">{{ c.description or '' }}</textarea></div>
@@ -57,19 +57,30 @@
     {% if a %}<p class="muted">Version {{ a.version }}{% if a.run_as %} · runs as {{ names.get(a.run_as) }}{% endif %} · updated {{ fdt(a.updated_at) }} by {{ names.get(a.updated_by, '—') }}</p>{% endif %}</div>
   {% if a and can('automation', 'write') %}<div class="inline">
     {% if a.status == 'active' %}<form method="post" action="/automation/{{ a._id }}/deactivate">{{ csrf_input() }}<button class="btn danger" type="submit">Deactivate</button></form>
-    {% else %}<form method="post" action="/automation/{{ a._id }}/activate">{{ csrf_input() }}<button class="btn" type="submit">Activate</button></form>{% endif %}
+    {% elif a.status == 'archived' %}<form method="post" action="/automation/{{ a._id }}/restore">{{ csrf_input() }}<button class="btn" type="submit">Restore</button></form>
+    {% else %}<form method="post" action="/automation/{{ a._id }}/activate">{{ csrf_input() }}<button class="btn" type="submit">Activate</button></form>
+    <form method="post" action="/automation/{{ a._id }}/archive">{{ csrf_input() }}<button class="btn secondary" type="submit">Archive</button></form>{% endif %}
+    <form method="post" action="/automation/{{ a._id }}/duplicate">{{ csrf_input() }}<button class="btn secondary" type="submit">Duplicate</button></form>
   </div>{% endif %}
 </div>
 {% if a and a.status == 'active' %}<p class="source">Active automations cannot be edited. Deactivate it first; queued runs are cancelled and the next activation freezes a new version.</p>{% endif %}
+{% if a and a.status == 'archived' %}<p class="source">Archived: it cannot run, be edited or be activated. Restore it to use it again.</p>{% endif %}
+{% if a and problems %}<div class="card" role="status"><h2>Before it can be activated</h2><ul>{% for x in problems %}<li>{{ x }}</li>{% endfor %}</ul></div>{% endif %}
 
-{% if a and can('automation', 'write') %}
+{% if a and can('automation', 'write') and a.status != 'archived' %}
 <div class="card"><h2>Test</h2>
+  <form method="post" action="/automation/{{ a._id }}/test-run" class="inline">{{ csrf_input() }}
+    <div class="field"><label for="tr-acc">Account</label><select id="tr-acc" name="account_id" required>{% for x in test_accounts %}<option value="{{ x.id }}">{{ x.name }}</option>{% endfor %}</select></div>
+    <button class="btn" type="submit">Run a test</button>
+  </form>
+  <p class="small muted">A test run uses this definition as it stands, against a test event on the chosen account. Tasks, in-app notifications and playbook launches are created for you and marked as a test; email, surveys, CRM operations, escalations and changes to existing records are only recorded as what would happen.</p>
+  {% if test_runs %}<h3>Recent test runs</h3><ul class="plain small">{% for r in test_runs %}<li><a href="/automation/runs/{{ r._id }}">{{ fdt(r.created_at) }}</a> · {{ pb.status(r.status) }} · {{ r.account_id }} · {{ 'otherwise branch' if r.branch == 'else' else ('then branch' if r.branch == 'then' else 'no branch') }}</li>{% endfor %}</ul>{% endif %}
   <form method="get" action="/automation/{{ a._id }}" class="inline">
-    <div class="field"><label for="t-acc">Account id</label><input id="t-acc" name="test_account" value="{{ test.account_id if test else '' }}" placeholder="acc_00001" maxlength="40" required></div>
-    <button class="btn secondary" type="submit">Test against this account</button>
+    <div class="field"><label for="t-acc">Check the conditions only, for account id</label><input id="t-acc" name="test_account" value="{{ test.account_id if test else '' }}" placeholder="acc_00001" maxlength="40" required></div>
+    <button class="btn secondary" type="submit">Check conditions</button>
   </form>
   {% if test %}
-  <p><strong>{{ test.account_name }}</strong>: {{ 'the conditions match, so these actions would run:' if test.matched else 'the conditions do not match, so nothing would run.' }}</p>
+  <p><strong>{{ test.account_name }}</strong>: {{ 'the conditions match, so these actions would run:' if test.matched else ('the conditions do not match, so the otherwise actions would run:' if test.branch == 'else' else 'the conditions do not match, so nothing would run.') }}</p>
   {{ pb.explain(test.explain) }}
   {% if test.actions %}<ol>{% for x in test.actions %}<li>{{ x }}</li>{% endfor %}</ol>{% endif %}
   <p class="source">A test changes nothing. It uses the account's current data; event details such as the new health status are empty in a test.</p>
@@ -83,36 +94,54 @@
   {{ csrf_input() }}{% if a %}<input type="hidden" name="lock" value="{{ a.lock }}">{% endif %}
   <div class="field"><label for="f-name">Name</label><input id="f-name" name="name" value="{{ a.name if a else '' }}" maxlength="120" required></div>
   <div class="field"><label for="f-desc">Description</label><textarea id="f-desc" name="description" rows="2" maxlength="500">{{ (a.description or '') if a }}</textarea></div>
-  <div class="field"><label for="f-trig">When</label><select id="f-trig" name="trigger">{% for k, tr in triggers.items() %}<option value="{{ k }}"{{ ' selected' if a and a.trigger.type == k }}>{{ tr[0] }}{{ ' (guide Phase 9)' if not tr[2] }}</option>{% endfor %}</select></div>
-  {{ pb.condition_editor('c', a.conditions if a else None, fields, ops, 'And only if') }}
-  <h3>Then</h3>
-  {% set acts = (a.actions if a else []) %}
+  {% set sch = (a.trigger.schedule if a and a.trigger.type == 'schedule' else {}) or {} %}
+  <div class="field"><label for="f-trig">When</label><select id="f-trig" name="trigger">{% for k, tr in triggers.items() %}<option value="{{ k }}"{{ ' selected' if (a and a.trigger.type == k) or (not a and from_key == k) }}>{{ tr[0] }}{{ ' (guide Phase 9)' if not tr[2] }}</option>{% endfor %}<option value="schedule"{{ ' selected' if a and a.trigger.type == 'schedule' }}>On a schedule (set below)</option></select></div>
+  <fieldset class="conditions"><legend>Schedule (when “On a schedule” is chosen)</legend>
+    <div class="form-grid">
+      <div class="field"><label for="s-freq">How often</label><select id="s-freq" name="s_frequency">{% for k, l in frequencies.items() %}<option value="{{ k }}"{{ ' selected' if sch.frequency == k }}>{{ l }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="s-hour">Hour (UTC)</label><input id="s-hour" name="s_hour" type="number" min="0" max="23" value="{{ sch.hour if sch.hour is not none else 9 }}"></div>
+      <div class="field"><label for="s-wd">Day of the week (weekly)</label><select id="s-wd" name="s_weekday">{% for d in weekdays %}<option value="{{ loop.index0 }}"{{ ' selected' if (sch.weekday or 0) == loop.index0 }}>{{ d }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="s-day">Day of the month (monthly)</label><input id="s-day" name="s_day" type="number" min="1" max="28" value="{{ sch.day or 1 }}"></div>
+    </div>
+    <div class="form-grid">
+      <div class="field"><label for="s-seg">Audience: only accounts whose</label><select id="s-seg" name="s_segment_field"><option value="">(every customer account)</option>{% for k, l in segment_fields.items() %}<option value="{{ k }}"{{ ' selected' if (sch.segment or {}).field == k }}>{{ l }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="s-segv">is one of (comma-separated)</label><input id="s-segv" name="s_segment_values" value="{{ ', '.join((sch.segment or {}).get('values') or []) }}" maxlength="400"></div>
+    </div>
+    <p class="small muted">Each time the schedule comes round, the automation runs once for every customer account in the audience; the conditions below then choose what happens on each.</p>
+  </fieldset>
+  {{ pb.condition_editor('c', a.conditions if a else None, fields, ops, 'If') }}
+  {% for side, title, key in [('a', 'Then', 'actions'), ('e', 'Otherwise (the conditions do not hold)', 'else_actions')] %}
+  <h3>{{ title }}</h3>
+  {% set acts = ((a[key] or []) if a else []) %}
   {% for n in range(1, 6) %}{% set cur = acts[n - 1] if acts | length >= n else None %}
   {% if cur or n == acts | length + 1 %}
-  <fieldset class="conditions"><legend>Action {{ n }}</legend>
-    <div class="field"><label for="a_type_{{ n }}">Do</label><select id="a_type_{{ n }}" name="a_type_{{ n }}"><option value="">{{ 'Remove this action' if cur else 'Nothing' }}</option>{% for k, at in action_types.items() %}<option value="{{ k }}"{{ ' selected' if cur and cur.type == k }}>{{ at[0] }}</option>{% endfor %}</select></div>
+  <fieldset class="conditions"><legend>{{ title.split(' ')[0] }}: action {{ n }}</legend>
+    <div class="field"><label for="{{ side }}_type_{{ n }}">Do</label><select id="{{ side }}_type_{{ n }}" name="{{ side }}_type_{{ n }}"><option value="">{{ 'Remove this action' if cur else 'Nothing' }}</option>{% for k, at in action_types.items() %}<option value="{{ k }}"{{ ' selected' if cur and cur.type == k }}>{{ at[0] }}</option>{% endfor %}</select></div>
     {% for k, at in action_types.items() %}
-    <details{{ ' open' if cur and cur.type == k }}><summary class="small">Settings for “{{ at[0] }}”</summary>{{ action_fields(n, k, cur.config if cur and cur.type == k else {}) }}</details>
+    <details{{ ' open' if cur and cur.type == k }}><summary class="small">Settings for “{{ at[0] }}”</summary>{{ action_fields(n, k, cur.config if cur and cur.type == k else {}, side) }}</details>
     {% endfor %}
   </fieldset>
   {% endif %}{% endfor %}
-  <p class="small muted">Choose what to do, open its settings and fill them in; only the settings of the chosen action are used. Save to add another action (up to five).</p>
+  {% endfor %}
+  <p class="small muted">Choose what to do, open its settings and fill them in; only the settings of the chosen action are used. Save to add another action (up to five per branch). Otherwise actions need at least one condition.</p>
+  {% if not a %}<div class="field"><label for="f-status">After saving</label><select id="f-status" name="status"><option value="draft">Keep it as a draft</option><option value="active">Activate it</option></select></div>{% endif %}
   <button class="btn" type="submit">Save</button>
 </form>
 {% else %}
-  <p><strong>When:</strong> {{ triggers.get(a.trigger.type, [a.trigger.type])[0] }}</p>
-  <p><strong>And only if:</strong> {{ describe_conditions(a.conditions) }}</p>
-  <p><strong>Then:</strong></p><ol>{% for x in a.actions %}<li>{{ describe(x) }}</li>{% endfor %}</ol>
+  <p><strong>When:</strong> {{ describe_trigger(a.trigger) }}</p>
+  <p><strong>If:</strong> {{ describe_conditions(a.conditions) }}</p>
+  <p><strong>Then:</strong></p><ol>{% for x in a.actions %}<li>{{ describe(x) }}</li>{% else %}<li>Nothing</li>{% endfor %}</ol>
+  {% if a.else_actions %}<p><strong>Otherwise:</strong></p><ol>{% for x in a.else_actions %}<li>{{ describe(x) }}</li>{% endfor %}</ol>{% endif %}
 {% endif %}
 </div>
 
 {% if a %}
 <div class="grid g2">
 <div class="card"><h2>Recent runs</h2>
-  {% if recent %}<ul class="plain small">{% for r in recent %}<li><a href="/automation/runs/{{ r._id }}">{{ fdt(r.created_at) }}</a> · {{ pb.status(r.status) }} · {{ r.account_id or '' }}</li>{% endfor %}</ul>{% else %}<p class="empty">No runs yet.</p>{% endif %}
+  {% if recent %}<ul class="plain small">{% for r in recent %}<li><a href="/automation/runs/{{ r._id }}">{{ fdt(r.created_at) }}</a> · {{ pb.status(r.status) }} · v{{ r.version }} · {{ r.account_id or '' }}</li>{% endfor %}</ul>{% else %}<p class="empty">No runs yet.</p>{% endif %}
 </div>
 <div class="card"><h2>Activated versions</h2>
-  {% if versions %}<ul class="plain small">{% for v in versions %}<li>Version {{ v.version }} · {{ fdt(v.frozen_at) }} by {{ names.get(v.frozen_by, '—') }}</li>{% endfor %}</ul>{% else %}<p class="empty">Never activated.</p>{% endif %}
+  {% if versions %}<ul class="plain small">{% for v in versions %}<li>Version {{ v.version }} · {{ fdt(v.frozen_at) }} by {{ names.get(v.frozen_by, '—') }} · {{ describe_trigger(v.definition.trigger) }}</li>{% endfor %}</ul>{% else %}<p class="empty">Never activated.</p>{% endif %}
   <p class="source">Each run uses the version that was active when its event arrived.</p>
 </div>
 </div>

@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 
 from .conftest import csrf_of
 
-ROLES = ["csu_ceo", "csu_vpcx", "csu_csm5", "csu_csm1", "csu_ops1", "csu_onb1", "csu_sup1", "csu_ae1", "csu_admin"]
+ROLES = ["csu_ceo", "csu_vpcx", "csu_csm5", "csu_csm1", "csu_ops1", "csu_onb1", "csu_sup1", "csu_admin"]
 PUBLIC = {"/login", "/auth/dev", "/auth/google", "/auth/callback", "/healthz", "/readyz", "/api/openapi.json",
           "/api/docs", "/docs/oauth2-redirect"}
 PUBLIC_PREFIXES = ("/s/", "/integrations/crm/events", "/api/surveys/", "/embed/")

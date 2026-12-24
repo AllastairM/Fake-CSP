@@ -642,7 +642,7 @@ def _tasks(db, user, grant, sc, f, now, out):
 def _playbooks(db, user, grant, sc, f, now, out):
     ids = [a["id"] for a in sc.accounts]
     groups: dict[str, list[dict]] = defaultdict(list)
-    for x in db.playbook_executions.find({"account_id": {"$in": ids}, "started_at": _window(f)},
+    for x in db.playbook_executions.find({"account_id": {"$in": ids}, "started_at": _window(f), "test": {"$ne": True}},
                                          {"template_name": 1, "status": 1, "started_at": 1, "completed_at": 1}):
         groups[x.get("template_name") or "Unknown"].append(x)
     cols = ("running", "waiting", "paused", "completed", "cancelled", "failed")
@@ -820,7 +820,7 @@ def renewals_summary(ren: list[dict], commercial: bool) -> dict:
 
 def open_playbooks(db: Database, ids: list[str]) -> int:
     return db.playbook_executions.count_documents(
-        {"account_id": {"$in": ids}, "status": {"$in": ["running", "waiting", "paused"]}})
+        {"account_id": {"$in": ids}, "status": {"$in": ["running", "waiting", "paused"]}, "test": {"$ne": True}})
 
 
 def open_plans(db: Database, ids: list[str]) -> int:

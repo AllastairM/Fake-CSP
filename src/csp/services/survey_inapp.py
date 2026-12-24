@@ -84,7 +84,7 @@ def check_origin(origin: str, allow_http: bool) -> str:
 def _require(db: Database, user: CurrentUser, action: str, record_id: str | None = None) -> None:
     if not can(user, "integration_health", "write"):
         audit(db, user, "permission_denied", "survey_app", record_id, detail={"action": action})
-        raise Forbidden("Only CS Ops can manage in-app survey apps.")
+        raise Forbidden("Only CS leaders, CS managers and CS Ops can manage in-app survey apps.")
 
 
 # ---- apps and placements -------------------------------------------------------------------------------

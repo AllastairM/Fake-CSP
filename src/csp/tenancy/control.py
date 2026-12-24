@@ -43,6 +43,18 @@ class ControlPlane:
         for coll, specs in INDEXES.items():
             for keys, opts in specs:
                 self.db[coll].create_index(keys, **opts)
+        self.retire_unknown_roles()
+
+    def retire_unknown_roles(self) -> int:
+        """Disable memberships whose role no longer exists (V2 Phase 9: `sales`, CSP-D-171). Idempotent; each one is
+        audited. The tenant user is deactivated by tenant migration step 10."""
+        n = 0
+        for m in self.db.tenant_memberships.find({"role": {"$nin": list(ROLES)}, "status": {"$ne": "disabled"}}):
+            self.db.tenant_memberships.update_one({"_id": m["_id"]}, {"$set": {
+                "status": "disabled", "retired_role": m.get("role"), "updated_at": utcnow()}})
+            self.audit(None, "membership_role_retired", m["tenant_id"], {"membership_id": m["_id"], "role": m.get("role")})
+            n += 1
+        return n
 
     # ---- tenants --------------------------------------------------------------------------------
     def tenant(self, tenant_id: str | None) -> dict | None:

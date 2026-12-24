@@ -1,6 +1,6 @@
 """Health alerts and health-triggered workflow events (PRD 7.7).
 
-Rules are configuration (`health_alert_rules`), edited by CS Ops and CS leaders. Each scoring run
+Rules are configuration (`health_alert_rules`), edited by CS leaders, CS managers and CS Ops. Each scoring run
 checks every active rule against the change from the previous score to the new one:
 
 * `status_entered`  - the account enters one of the chosen statuses (e.g. At Risk, Critical);
@@ -22,7 +22,7 @@ from pymongo.database import Database
 from ..access import Grant
 from ..audit import audit
 from ..db import as_utc, new_id, utcnow
-from ..security import CurrentUser, require
+from ..security import FULL_ACCESS_ROLES, CurrentUser, require
 from . import Invalid
 from .health_engine import STATUSES
 
@@ -235,7 +235,7 @@ def acknowledge(db: Database, grant: Grant, user: CurrentUser, alert_id: str, cl
     alert = db.health_alerts.find_one({"_id": alert_id})
     if not alert or not grant.sees(alert["account_id"]):
         raise LookupError("No such alert.")
-    if user.id not in alert["recipients"] and user.role not in ("cs_leader", "cs_ops"):
+    if user.id not in alert["recipients"] and user.role not in FULL_ACCESS_ROLES:
         raise Invalid("Only the people the alert went to can act on it.")
     now = utcnow()
     upd = {"acknowledged_at": alert.get("acknowledged_at") or now, "acknowledged_by": alert.get("acknowledged_by")

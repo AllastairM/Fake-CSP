@@ -1,5 +1,5 @@
-"""Automation (guide Phase 8, PRD 11): rules, their runs, the durable work queue, workflow events, settings and
-the migration imports. CS leaders and CS managers can look; CS Ops changes things."""
+"""Automation (guide Phase 8, PRD 11; addendum §3): rules, their runs, the durable work queue, workflow events,
+settings and the migration imports. CS leaders, CS managers and CS Ops change things (CSP-D-170)."""
 from __future__ import annotations
 
 from fastapi import APIRouter, Request
@@ -8,6 +8,7 @@ from fastapi.responses import RedirectResponse
 from ..db import utcnow
 from ..security import can, require
 from ..services import (
+    automation_library,
     automations,
     conditions,
     events,
@@ -43,9 +44,10 @@ async def automation_home(request: Request, view: str = "rules", status: str = "
     view = view if view in VIEWS else "rules"
     ctx: dict = {"view": view, "names": names(db), "can_edit": can(user, "automation", "write"),
                  "summary": workqueue.summary(db, utcnow())}
+    ctx["describe_trigger"] = automations.describe_trigger
     if view == "rules":
-        ctx["rules"] = automations.listing(db)
-        ctx["triggers"] = events.TRIGGERS
+        ctx.update(rules=automations.listing(db, status), triggers=events.TRIGGERS, status=status,
+                   rule_statuses=automations.STATUSES, library=automation_library.TEMPLATES)
     elif view == "runs":
         ctx.update(runs=automations.runs(db, automation, status), status=status, automation=automation,
                    statuses=automations.RUN_STATUSES, rules=automations.listing(db))
@@ -74,7 +76,9 @@ def _form_ctx(db) -> dict:
             "action_types": automations.ACTIONS, "assign_targets": automations.ASSIGN_TARGETS,
             "update_targets": automations.UPDATE_TARGETS, "crm_operations": automations.CRM_OPERATIONS,
             "priorities": playbooks.PRIORITIES, "templates": playbooks.launchable(db), "sel": _selectors(db),
-            "describe_conditions": conditions.describe}
+            "describe_conditions": conditions.describe, "describe_trigger": automations.describe_trigger,
+            "frequencies": automations.FREQUENCIES, "weekdays": automations.WEEKDAYS,
+            "segment_fields": playbooks.SEGMENT_FIELDS, "from_key": ""}
 
 
 @router.get("/automation/new")
@@ -83,7 +87,7 @@ async def automation_new(request: Request):
     db = tdb(request)
     require(db, user, "automation", "write")
     return render(request, "automation_form.html", user, a=None, test=None, editable=True, names=names(db),
-                  versions=[], **_form_ctx(db))
+                  versions=[], problems=[], test_runs=[], test_accounts=[], **_form_ctx(db))
 
 
 @router.post("/automation")
@@ -93,7 +97,27 @@ async def automation_create(request: Request):
     db = tdb(request)
     require(db, user, "automation", "write")
     aid = automations.save(db, user, form)
-    flash(request, "Automation saved as a draft. Test it, then activate it.", "success")
+    if form.get("status") == "active":
+        try:
+            automations.activate(db, user, aid)
+        except automations.Invalid as exc:
+            flash(request, f"Automation saved as a draft but not activated: {exc}", "error")
+            return RedirectResponse(f"/automation/{aid}", status_code=303)
+        flash(request, "Automation saved and active. It runs with your permissions, checked each time it runs.",
+              "success")
+    else:
+        flash(request, "Automation saved as a draft. Test it, then activate it.", "success")
+    return RedirectResponse(f"/automation/{aid}", status_code=303)
+
+
+@router.post("/automation/from-template/{key}")
+async def automation_from_template(request: Request, key: str):
+    await form_data(request)
+    user = current_user(request)
+    db = tdb(request)
+    require(db, user, "automation", "write")
+    aid = automations.from_template(db, user, key)
+    flash(request, "Draft created from the template. Review it, test it, then activate it.", "success")
     return RedirectResponse(f"/automation/{aid}", status_code=303)
 
 
@@ -185,12 +209,17 @@ async def automation_detail(request: Request, automation_id: str, test_account: 
     if a is None:
         raise LookupError(automation_id)
     test = None
-    if test_account and can(user, "automation", "write"):
-        test = automations.test(db, user, _grant(request, user), automation_id, test_account.strip())
+    editor = can(user, "automation", "write")
+    grant = _grant(request, user) if editor else None
+    if test_account and editor:
+        test = automations.test(db, user, grant, automation_id, test_account.strip())
     return render(request, "automation_form.html", user, a=a, test=test, names=names(db),
-                  editable=can(user, "automation", "write") and a["status"] != "active",
+                  editable=editor and a["status"] not in ("active", "archived"),
+                  problems=automations.problems(db, a) if a["status"] in ("draft", "inactive") else [],
+                  test_runs=automations.runs(db, automation_id, limit=5, test=True),
+                  test_accounts=automations.test_accounts(db, grant) if editor else [],
                   describe=lambda x: automations.describe_action(db, x),
-                  recent=automations.runs(db, automation_id, limit=20),
+                  recent=automations.runs(db, automation_id, limit=20, test=False),
                   versions=list(db.automation_versions.find({"automation_id": automation_id}).sort("version", -1)),
                   **_form_ctx(db))
 
@@ -208,7 +237,7 @@ async def automation_update(request: Request, automation_id: str):
 
 @router.post("/automation/{automation_id}/{action}")
 async def automation_action(request: Request, automation_id: str, action: str):
-    await form_data(request)
+    form = await form_data(request)
     user = current_user(request)
     db = tdb(request)
     require(db, user, "automation", "write", record_id=automation_id)
@@ -218,6 +247,18 @@ async def automation_action(request: Request, automation_id: str, action: str):
     elif action == "deactivate":
         n = automations.deactivate(db, user, automation_id)
         flash(request, f"Automation deactivated. {n} queued run(s) cancelled.", "success")
+    elif action == "duplicate":
+        new = automations.duplicate(db, user, automation_id)
+        flash(request, "Copied into a new draft.", "success")
+        return RedirectResponse(f"/automation/{new}", status_code=303)
+    elif action in ("archive", "restore"):
+        automations.set_archived(db, user, automation_id, action == "archive")
+        flash(request, "Automation archived." if action == "archive" else "Automation restored.", "success")
+    elif action == "test-run":
+        run = automations.test_run(db, user, _grant(request, user), automation_id, str(form.get("account_id") or ""))
+        flash(request, "Test run finished." if run["status"] != "failed" else "Test run finished with failures.",
+              "success" if run["status"] != "failed" else "error")
+        return RedirectResponse(f"/automation/runs/{run['_id']}", status_code=303)
     else:
         raise LookupError(action)
     return RedirectResponse(f"/automation/{automation_id}", status_code=303)
