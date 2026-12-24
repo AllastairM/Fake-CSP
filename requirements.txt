@@ -7,7 +7,7 @@ python-multipart==0.0.34
 itsdangerous==2.2.0
 pymongo==4.20.3
 mongomock==4.3.0
-Authlib==1.9.11
+Authlib==1.9.12
 httpx==0.29.0
 # Guide Phase 3: Ed25519 assertions, and checking CRM responses and events against contracts/
 cryptography==51.0.1
