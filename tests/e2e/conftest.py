@@ -5,6 +5,9 @@ They run only when CSP_E2E=1 (the CI job `e2e` sets it), because they need a bro
 
     python -m playwright install chromium
     $env:CSP_E2E="1"; python -m pytest tests/e2e
+
+To verify a deployed rehearsal (CSP-D-175) instead of a local server, set CSP_E2E_BASE_URL to its address. The tests
+then sign in there with dev sign-in and accept its self-signed certificate. A rehearsal holds synthetic data only.
 """
 from __future__ import annotations
 
@@ -38,8 +41,14 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
+REMOTE = (os.environ.get("CSP_E2E_BASE_URL") or "").rstrip("/")
+
+
 @pytest.fixture(scope="session")
 def base_url():
+    if REMOTE:
+        yield REMOTE
+        return
     port = _free_port()
     env = {**os.environ, "CSP_ENV": "development", "AUTH_MODE": "dev", "CRM_MODE": "fake", "SEED_ON_START": "true",
            "MONGODB_URI": "", "CONTROL_MONGODB_URI": "", "WORKER_ENABLED": "false", "SECRET_STORE": "memory",
@@ -89,10 +98,10 @@ def sign_in(browser, base_url):
     contexts = []
 
     def _sign_in(name: str):
-        ctx = browser.new_context(base_url=base_url)
+        ctx = browser.new_context(base_url=base_url, ignore_https_errors=bool(REMOTE))
         contexts.append(ctx)
         page = ctx.new_page()
-        page.set_default_timeout(20_000)
+        page.set_default_timeout(60_000 if REMOTE else 20_000)
         page.goto("/login")
         page.locator("form[action='/auth/dev'] button", has_text=name).first.click()
         page.wait_for_load_state()
