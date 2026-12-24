@@ -121,6 +121,24 @@ def _tenant_integrations(db: Database) -> None:
     db.integrations.create_index([("kind", 1), ("status", 1), ("active", 1)])
 
 
+def _roles_automations_playbooks(db: Database) -> None:
+    """V2 Phase 9 (CSP-D-171, CSP-D-177). Sales leaves the CSP: tenant users who still have the `sales` role are
+    deactivated and keep `removed_role` for the record (their memberships are disabled by the control plane,
+    `ControlPlane.retire_unknown_roles`). Automations gain `else_actions` (if/else), `last_slot` (schedules) and
+    run fields (`branch`, `test`); runs recorded before this step keep their actions and read as the "then" branch.
+    Published automation versions are not rewritten: a version without `else_actions` has none."""
+    now = utcnow()
+    db.users.update_many({"role": "sales"}, {"$set": {"active": False, "role": None, "removed_role": "sales",
+                                                      "deactivated_at": now, "deactivated_reason": "sales_removed"}})
+    db.automations.update_many({"else_actions": {"$exists": False}}, {"$set": {"else_actions": []}})
+    db.automations.update_many({"last_slot": {"$exists": False}}, {"$set": {"last_slot": None}})
+    db.automation_runs.update_many({"branch": {"$exists": False}, "matched": True}, {"$set": {"branch": "then"}})
+    db.automation_runs.update_many({"test": {"$exists": False}}, {"$set": {"test": False}})
+    db.automation_runs.create_index([("automation_id", 1), ("test", 1), ("created_at", -1)])
+    db.automations.create_index([("status", 1), ("trigger.type", 1)])
+    db.playbook_executions.create_index([("test", 1), ("status", 1)])
+
+
 STEPS: list[Step] = [
     Step(1, "v1_baseline", _v1_baseline),
     Step(2, "schema_migrations_index", _migrations_index),
@@ -131,6 +149,7 @@ STEPS: list[Step] = [
     Step(7, "survey_studio", _survey_studio),
     Step(8, "health_studio", _health_studio),
     Step(9, "tenant_integrations", _tenant_integrations),
+    Step(10, "roles_automations_playbooks", _roles_automations_playbooks),
 ]
 
 LATEST = STEPS[-1].number

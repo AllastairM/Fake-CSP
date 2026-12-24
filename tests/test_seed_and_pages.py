@@ -20,10 +20,10 @@ def test_exactly_one_admin_and_every_role_is_seeded(db):
     admins = list(db.users.find({"is_admin": True}))
     assert len(admins) == 1 and "crm_user_id" not in admins[0]
     assert {u["role"] for u in db.users.find()} == {"executive", "cs_leader", "cs_manager", "csm", "cs_ops",
-                                                    "onboarding", "support", "sales"}
+                                                    "onboarding", "support"}  # no sales (CSP-D-171)
 
 
-@pytest.mark.parametrize("uid", ["csu_csm1", "csu_csm5", "csu_vpcx", "csu_ceo", "csu_sup1", "csu_onb1", "csu_vps",
+@pytest.mark.parametrize("uid", ["csu_csm1", "csu_csm5", "csu_vpcx", "csu_ceo", "csu_sup1", "csu_onb1",
                                  "csu_ops1"])
 def test_navigation_shows_only_permitted_modules_and_each_page_renders(client_for, user, uid):
     c = client_for(uid)

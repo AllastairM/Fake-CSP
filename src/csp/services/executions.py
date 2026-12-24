@@ -15,6 +15,11 @@ Each step runs as a durable work item (`playbook.step`), keyed by execution, ste
 If the process dies between 3's two writes, the step's lease expires, the step runs again, sees that
 `current` has moved and queues the next step itself (`ensure_current`). `repair` sweeps for anything else.
 Waits are queued items with a future `run_after`; a task step that waits is resumed when its task closes.
+
+A **test** execution (`test: True`, addendum §4 item 6) previews a template, its draft or a published version, on
+one account: it carries its own graph, belongs to the person testing, and walks the path the conditions choose.
+Tasks and in-app notifications go to that person and are marked as a test; waits are skipped; email, surveys,
+milestones, escalations and reassignment are recorded as "would" and not done; completing one emits no event.
 """
 from __future__ import annotations
 
@@ -40,7 +45,13 @@ def get(db: Database, execution_id: str) -> dict | None:
     return db.playbook_executions.find_one({"_id": execution_id})
 
 
+HELD_IN_TEST = {"email": "Would email", "survey": "Would send the survey", "milestone": "Would add the milestone",
+                "escalation": "Would escalate", "assignment": "Would change the owner"}
+
+
 def graph_of(db: Database, ex: dict) -> dict:
+    if ex.get("graph"):  # test executions carry the graph they previewed
+        return ex["graph"]
     v = db.playbook_versions.find_one({"_id": ex["version_id"]}, {"graph": 1})
     return (v or {}).get("graph") or {"nodes": [], "edges": []}
 
@@ -100,7 +111,7 @@ def start(db: Database, version_doc: dict, account_id: str, owner_id: str | None
     audit(db, workflow.actor(db, started_by), "playbook_started", "playbook_execution", doc["_id"],
           detail={"account_id": account_id, "template_id": doc["template_id"], "version": doc["version"],
                   "trigger": trigger.get("kind")})
-    if owner_id and owner_id != started_by:
+    if owner_id and owner_id != started_by and not doc.get("test"):
         workflow.notify(db, [owner_id], "playbook", f"Playbook started: {doc['template_name']}",
                         workflow.account_name(db, account_id), f"/playbooks/executions/{doc['_id']}", account_id,
                         f"pbx_owner:{doc['_id']}", now)
@@ -137,7 +148,7 @@ def launch(db: Database, user: CurrentUser, grant: Grant, account: dict, templat
     if t is None or t.get("hidden") or t["status"] != "published" or not t.get("current_version"):
         raise Invalid("Choose a published playbook.")
     if db.playbook_executions.find_one({"template_id": template_id, "account_id": account["id"],
-                                        "status": {"$in": list(ACTIVE)}}, {"_id": 1}):
+                                        "test": {"$ne": True}, "status": {"$in": list(ACTIVE)}}, {"_id": 1}):
         raise Invalid(f"“{t['name']}” is already running on this account.")
     owner = owner_id or workflow.resolve_person(db, "account_csm", account["id"]) or user.id
     if owner not in {p["_id"] for p in workflow.people(db)}:
@@ -147,6 +158,36 @@ def launch(db: Database, user: CurrentUser, grant: Grant, account: dict, templat
                                     else " (outside the template's target segment)")
     ex = start(db, v, account["id"], owner, user.id, user.id, {"kind": "manual", "summary": summary}, now=now)
     drain(db, ex["_id"])
+    return get(db, ex["_id"])
+
+
+def test_launch(db: Database, user: CurrentUser, grant: Grant, account: dict, template_id: str, use: str = "draft",
+                now: datetime | None = None) -> dict:
+    """Preview a template on one account as a test execution owned by `user` (see the module note). `use` is
+    "draft" (the template's draft, published or not) or "published" (its current version)."""
+    _check(db, user, grant, account, "test_launch")
+    t = playbooks.get(db, template_id)
+    if t is None or t.get("hidden"):
+        raise LookupError(template_id)
+    if use == "published":
+        if not t.get("current_version"):
+            raise Invalid("This playbook has no published version yet. Test its draft instead.")
+        v = playbooks.version(db, template_id, t["current_version"])
+        graph = v["graph"]
+    else:
+        graph = t["draft"]["graph"]
+        issues = playbooks.problems(graph)
+        if issues:
+            raise Invalid("Fix the draft before testing it: " + " ".join(issues[:3]))
+        v = {"_id": f"draft:{template_id}:{t.get('version')}", "template_id": template_id, "name": t["name"],
+             "category": t.get("category"), "version": "draft", "graph": graph}
+    ex = start(db, v, account["id"], user.id, user.id, user.id,
+               {"kind": "test", "summary": f"Test of the {'draft' if use != 'published' else 'published version'} "
+                                           f"by {user.name}"},
+               now=now, extra={"test": True, "graph": graph})
+    drain(db, ex["_id"])
+    audit(db, user, "playbook_test_launched", "playbook_execution", ex["_id"],
+          detail={"template_id": template_id, "use": use, "account_id": account["id"]})
     return get(db, ex["_id"])
 
 
@@ -166,7 +207,7 @@ def launch_for_event(db: Database, ev: dict, now: datetime | None = None) -> int
         if not conditions.evaluate(v["trigger"].get("conditions"), conditions.context(db, ev["account_id"], ev)):
             continue
         if db.playbook_executions.find_one({"template_id": t["_id"], "account_id": ev["account_id"],
-                                            "status": {"$in": list(ACTIVE)}}, {"_id": 1}):
+                                            "test": {"$ne": True}, "status": {"$in": list(ACTIVE)}}, {"_id": 1}):
             continue
         owner = workflow.resolve_person(db, "account_csm", ev["account_id"])
         label = events.TRIGGERS[ev["type"]][0]
@@ -204,6 +245,10 @@ def _apply(db: Database, ex: dict, node: dict, now: datetime) -> tuple[str, str,
     key = f"pbx:{ex['_id']}:{node['id']}"
     if t in ("start", "trigger"):
         return "next", "", ""
+    if ex.get("test"):
+        held = _apply_test(db, ex, node, c, key, now)
+        if held is not None:
+            return held
     if t == "condition":
         ctx = conditions.context(db, aid, ex.get("event"), execution_id=ex["_id"])
         holds = conditions.evaluate(c.get("conditions"), ctx)
@@ -269,6 +314,36 @@ def _apply(db: Database, ex: dict, node: dict, now: datetime) -> tuple[str, str,
     if t == "completion":
         return "end", c.get("outcome") or "Completed", ""
     return "next", "", ""
+
+
+def _apply_test(db: Database, ex: dict, node: dict, c: dict, key: str, now: datetime) -> tuple[str, str, str] | None:
+    """A test execution's version of a step, or None when the step runs as normal (conditions, branches, end)."""
+    t, aid, me = node["type"], ex["account_id"], ex.get("owner_id")
+    if t in HELD_IN_TEST:
+        what = describe_step(db, node)
+        return "next", "", f"{HELD_IN_TEST[t]}: {what}" if what else HELD_IN_TEST[t]
+    if t == "wait":
+        return "next", "", f"Would wait {int(c.get('days') or 0)} day(s) {int(c.get('hours') or 0)} hour(s); skipped in a test"
+    if t == "task":
+        task = tasks.create(db, aid, f"[Test] {c.get('title') or node['label']}", me,
+                            now.date() + timedelta(days=int(c.get("due_in_days") or 0)), c.get("priority", "normal"),
+                            c.get("description") or "", "playbook",
+                            {"execution_id": ex["_id"], "node_id": node["id"], "template_name": ex["template_name"],
+                             "test": True}, key, now=now)
+        return "next", "", f"Test task “{task['title']}” for the tester" + (" (would wait until done)" if c.get("wait") else "")
+    if t == "notification":
+        workflow.notify(db, [me] if me else [], "playbook", f"[Test] {c.get('message') or node['label']}",
+                        f"{ex['template_name']}: {workflow.account_name(db, aid)}", f"/playbooks/executions/{ex['_id']}",
+                        aid, key, now)
+        return "next", "", "Test notification to the tester (would notify the chosen recipients)"
+    return None
+
+
+def describe_step(db: Database, node: dict) -> str:
+    try:
+        return playbooks.describe(db, node)
+    except Exception:  # noqa: BLE001 - a description is only a label
+        return node.get("label") or ""
 
 
 def _survey_step(db: Database, ex: dict, node: dict, c: dict, key: str, now: datetime) -> tuple[str, str, str]:
@@ -344,7 +419,9 @@ def _step(db: Database, item: dict, now: datetime) -> None:
             "$set": {"status": "completed", "outcome": label, "completed_at": now, "current": None, "waiting": None,
                      "updated_at": now},
             "$push": {"step_log": _log(node, "completed", label, now)}})
-        if res.modified_count:
+        if res.modified_count and ex.get("test"):
+            audit(db, None, "playbook_test_completed", "playbook_execution", ex["_id"], detail={"outcome": label})
+        elif res.modified_count:
             audit(db, None, "playbook_completed", "playbook_execution", ex["_id"], detail={"outcome": label})
             events.emit(db, "playbook.completed", ex["account_id"],
                         {"template_id": ex["template_id"], "kind": label, "status": "completed"},
@@ -575,6 +652,29 @@ def progress(db: Database, ex: dict, graph: dict | None = None) -> dict:
                     q.append(nxt)
     total = done + left
     return {"done": done, "left": left, "pct": round(100 * done / total) if total else 0}
+
+
+def blockers(db: Database, ex: dict) -> list[str]:
+    """What is holding this execution up, for the people tracking it (addendum §4 item 9)."""
+    out: list[str] = []
+    if ex["status"] == "failed":
+        out.append(f"Stopped on an error: {ex.get('error') or 'unknown'}. Retry the failed step once the cause is fixed.")
+    if ex["status"] == "paused":
+        last = next((e for e in reversed(ex.get("step_log") or []) if e.get("type") == "control"), None)
+        out.append("Paused" + (f": {last['detail']}" if last and last.get("detail") else "."))
+    w = ex.get("waiting") or {}
+    if w.get("kind") == "task" and w.get("task_id"):
+        t = db.tasks.find_one({"_id": w["task_id"]})
+        if t and t.get("status") == "open":
+            if tasks.overdue(t):
+                out.append(f"Waiting on the task “{t['title']}”, overdue since {t.get('due_date')}.")
+            if not t.get("owner_id"):
+                out.append(f"Waiting on the task “{t['title']}”, which has no owner.")
+    if ex["status"] in ACTIVE and ex.get("owner_id"):
+        u = db.users.find_one({"_id": ex["owner_id"]}, {"active": 1})
+        if not u or not u.get("active"):
+            out.append("The owner is no longer an active user. Reassign the playbook.")
+    return out
 
 
 def current_label(db: Database, ex: dict, graph: dict | None = None) -> str:

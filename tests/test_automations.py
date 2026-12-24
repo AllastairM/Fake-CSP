@@ -50,11 +50,13 @@ def _fire(db, status="Critical", key="e1", acc=ACC):
     return events.consume(db, "w")
 
 
-def test_only_cs_ops_change_automations(db, user, app):
-    for uid in ("csu_csm1", "csu_csm5", "csu_vpcx"):
+def test_only_cs_leaders_managers_and_ops_change_automations(db, user, app):
+    for uid in ("csu_csm1", "csu_onb1", "csu_ceo"):
         with pytest.raises(Forbidden):
             automations.save(db, user(uid), _form())
     assert db.audit_log.count_documents({"action": "permission_denied", "object": "automation"}) == 3
+    for uid in ("csu_csm5", "csu_vpcx"):  # CSP-D-170
+        assert automations.save(db, user(uid), _form(name=f"Rule by {uid}"))
 
 
 def test_definition_is_validated(db, user, app):
@@ -193,7 +195,7 @@ def test_failed_runs_can_be_retried_and_queued_runs_cancelled(db, user, app):
     assert db.automation_runs.find_one({"_id": run2["_id"]})["status"] == "failed"
     db.users.update_one({"_id": "csu_ops1"}, {"$set": {"active": True}})
     with pytest.raises(Forbidden):
-        automations.retry_run(db, user("csu_csm5"), run2["_id"])
+        automations.retry_run(db, user("csu_csm1"), run2["_id"])
     automations.retry_run(db, ops, run2["_id"])
     workqueue.run_due(db, "w")
     assert db.automation_runs.find_one({"_id": run2["_id"]})["status"] == "succeeded"

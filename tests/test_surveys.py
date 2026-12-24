@@ -2,7 +2,6 @@
 (docs/phase-9/SURVEY_RULES.md has the same worked cases)."""
 import pytest
 
-from csp.security import Forbidden
 from csp.services import Invalid, survey_analytics, survey_library, surveys
 
 
@@ -86,14 +85,12 @@ def test_settings_validate_expiry_reminders_and_placeholders(db, user):
             surveys.update_settings(db, ops, sid, {**base, **bad})
 
 
-def test_only_cs_ops_and_leaders_edit_surveys(db, user):
-    with pytest.raises(Forbidden):
-        surveys.create(db, user("csu_csm1"), {"name": "Mine", "type": "nps"})
+def test_every_role_edits_surveys(db, user):  # CSP-D-172
     sid = _sid(db, "csat")
-    with pytest.raises(Forbidden):
-        surveys.add_question(db, user("csu_csm5"), sid, "text")
-    assert db.audit_log.count_documents({"action": "permission_denied", "object": "survey_template"}) == 2
-    surveys.add_question(db, user("csu_vpcx"), sid, "text")  # CS leader
+    for uid in ("csu_csm1", "csu_csm5", "csu_vpcx", "csu_sup1", "csu_onb1", "csu_ceo"):
+        surveys.add_question(db, user(uid), sid, "text")
+    assert surveys.create(db, user("csu_csm1"), {"name": "Mine", "type": "nps"})
+    assert not db.audit_log.count_documents({"action": "permission_denied", "object": "survey_template"})
 
 
 def test_published_versions_are_immutable_and_stale_edits_refused(db, user):

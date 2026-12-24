@@ -123,10 +123,11 @@ async def surveys_home(request: Request, view: str = "surveys", status: str = ""
     elif view == "outbox":
         if not ctx["can_edit"]:
             require(db, user, "survey_template", "write")
-        msgs = survey_sends.outbox(db)
+        grant = _grant(request, user)  # every role reads the outbox now, so only its own accounts (CSP-D-172)
+        msgs = survey_sends.outbox(db, grant=grant)
         ctx.update(messages=msgs, sender=survey_mail.describe(db), accounts=_account_names(db, [m["account_id"] for m in msgs]))
     elif view == "requests":
-        reqs = survey_sends.pending_requests(db)
+        reqs = survey_sends.pending_requests(db, _grant(request, user))
         ctx.update(requests=reqs, sendable=surveys.sendable(db), audiences=survey_sends.audience_options(db),
                    accounts=_account_names(db, [r["account_id"] for r in reqs]))
     else:
@@ -152,7 +153,7 @@ async def handle_request(request: Request, request_id: str):
     db = tdb(request)
     require(db, user, "survey_template", "write", record_id=request_id)
     what = survey_sends.resolve_request(db, user, request_id, form.get("action") or "", form.get("survey_id") or "",
-                                        form.get("audience") or "primary")
+                                        form.get("audience") or "primary", grant=_grant(request, user))
     flash(request, what, "success")
     return RedirectResponse("/surveys?view=requests", status_code=303)
 
@@ -402,6 +403,18 @@ async def survey_archive(request: Request, survey_id: str):
     surveys.set_archived(db, user, survey_id, archive)
     _deliver(request)
     flash(request, "Survey archived: it can no longer be sent." if archive else "Survey restored.", "success")
+    return _back(survey_id)
+
+
+@router.post("/surveys/{survey_id}/pause")
+async def survey_pause(request: Request, survey_id: str):
+    form = await form_data(request)
+    user, db, s = _for_write(request, survey_id)
+    pause = form.get("pause") == "1"
+    surveys.set_paused(db, user, survey_id, pause)
+    _deliver(request)
+    flash(request, "Survey paused: nothing new is sent and reminders wait. Open invitations still take responses."
+          if pause else "Survey resumed.", "success")
     return _back(survey_id)
 
 

@@ -37,7 +37,7 @@ def _when(value) -> datetime | None:
 def import_from_crm(db: Database, crm: CrmClient, user: CurrentUser | None) -> dict:
     if user is not None and not can(user, "automation", "write"):
         audit(db, user, "permission_denied", "playbook_execution", None, detail={"action": "import_risk_plays"})
-        raise Forbidden("Only CS Ops can import the CRM's risk plays.")
+        raise Forbidden("Only CS leaders, CS managers and CS Ops can import the CRM's risk plays.")
     t = playbook_library.imported_template(db)
     v = playbooks.version(db, t["_id"], 1)
     by_crm = {u["crm_user_id"]: u["_id"] for u in db.users.find({"crm_user_id": {"$ne": None}}, {"crm_user_id": 1})}

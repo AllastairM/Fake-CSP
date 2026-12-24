@@ -191,6 +191,8 @@ def create_app(settings: Settings | None = None, platform: Platform | None = Non
 
     @app.exception_handler(CSRFError)
     async def _csrf(request: Request, exc: CSRFError):
+        if wants_json(request):
+            return JSONResponse({"detail": "Missing or expired CSRF token (X-CSRF-Token header)"}, status_code=403)
         flash(request, "Your form expired. Please try again.", "error")
         return RedirectResponse(safe_back(request), status_code=303)
 

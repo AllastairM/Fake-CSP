@@ -5,7 +5,7 @@
 {% block content %}
 <div class="page-head">
   <div><h1>Automation</h1>
-    <p class="muted">Rules that react to events: when something happens to an account and the conditions hold, the actions run in the background. Every step is a durable work item that survives restarts, retries safely and never runs twice.</p></div>
+    <p class="muted">Rules that react to events or run on a schedule: when the conditions hold the “then” actions run, otherwise the “otherwise” actions, in the background. Every step is a durable work item that survives restarts, retries safely and never runs twice.</p></div>
   {% if view == 'rules' and can_edit %}<a class="btn" href="/automation/new">New automation</a>{% endif %}
 </div>
 <nav class="tabs" aria-label="Automation views">
@@ -15,18 +15,25 @@
 </nav>
 
 {% if view == 'rules' %}
+<form class="filters" method="get" action="/automation" aria-label="Filter automations"><input type="hidden" name="view" value="rules">
+  <div class="field"><label for="r-s">Status</label><select id="r-s" name="status"><option value="">Not archived</option>{% for s in rule_statuses %}<option value="{{ s }}"{{ ' selected' if status == s }}>{{ s | capitalize }}</option>{% endfor %}</select></div>
+  <button class="btn secondary" type="submit">Apply</button></form>
 <div class="card"><h2>Automations</h2>
   {% if rules %}<div class="table-wrap"><table>
     <thead><tr><th scope="col">Automation</th><th scope="col">When</th><th scope="col">Status</th><th scope="col">Version</th><th scope="col">Runs as</th><th scope="col">Last run</th><th scope="col" class="num">Failed runs</th></tr></thead>
     <tbody>{% for a in rules %}<tr>
       <td><a href="/automation/{{ a._id }}">{{ a.name }}</a>{% if a.description %}<div class="small muted">{{ a.description | truncate(100) }}</div>{% endif %}</td>
-      <td class="small">{{ triggers.get(a.trigger.type, [a.trigger.type])[0] }}</td>
+      <td class="small">{{ describe_trigger(a.trigger) }}</td>
       <td>{{ pb.status(a.status) }}</td><td class="small">v{{ a.version }}</td>
       <td class="small">{{ names.get(a.run_as, '—') if a.run_as else '—' }}</td>
       <td class="small nowrap">{{ fdt(a.last_run_at) if a.last_run_at else '—' }}</td>
       <td class="num">{% if a.failed %}<a class="bad-text" href="/automation?view=runs&automation={{ a._id }}&status=failed">{{ a.failed }}</a>{% else %}0{% endif %}</td></tr>{% endfor %}</tbody>
-  </table></div>{% else %}<p class="empty">No automations yet.{% if can_edit %} Create one to react to events such as a health drop or a renewal approaching.{% endif %}</p>{% endif %}
+  </table></div>{% else %}<p class="empty">No automations yet.{% if can_edit %} Create one to react to events such as a health drop or a renewal approaching, or start from a template below.{% endif %}</p>{% endif %}
 </div>
+{% if can_edit %}<div class="card"><h2>Start from a template</h2>
+  <ul class="plain">{% for x in library %}<li><form method="post" action="/automation/from-template/{{ x.key }}" class="inline">{{ csrf_input() }}<button class="btn secondary" type="submit">Use</button> <strong>{{ x.name }}</strong> <span class="small muted">{{ x.description }}</span></form></li>{% endfor %}</ul>
+  <p class="source">A template makes a new draft. Review it, test it, then activate it.</p>
+</div>{% endif %}
 
 {% elif view == 'runs' %}
 <form class="filters" method="get" action="/automation" aria-label="Filter runs"><input type="hidden" name="view" value="runs">
@@ -38,7 +45,7 @@
     <thead><tr><th scope="col">Run</th><th scope="col">Automation</th><th scope="col">Event</th><th scope="col">Status</th><th scope="col">Actions</th><th scope="col">Error</th></tr></thead>
     <tbody>{% for r in runs %}<tr>
       <td class="small nowrap"><a href="/automation/runs/{{ r._id }}">{{ fdt(r.created_at) }}</a></td>
-      <td class="small">{{ r.automation_name }} v{{ r.version }}</td>
+      <td class="small">{{ r.automation_name }} v{{ r.version_label or r.version }}{% if r.test %} <span class="badge info"><span aria-hidden="true">•</span> Test</span>{% endif %}</td>
       <td class="small">{{ r.event_type }}{% if r.account_id %} · <a href="/accounts/{{ r.account_id }}">{{ r.account_id }}</a>{% endif %}</td>
       <td>{{ pb.status(r.status) }}</td>
       <td class="small">{{ r.actions | selectattr('status', 'equalto', 'done') | list | length }}/{{ r.actions | length }} done</td>

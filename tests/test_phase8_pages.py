@@ -35,9 +35,9 @@ def test_modules_are_live_and_pages_render_for_cs_ops(client_for, db):
 def test_role_access(client_for, db):
     assert client_for("csu_csm1").get("/automation").status_code == 403
     assert client_for("csu_csm1").get("/playbooks/templates/new").status_code == 403
-    assert client_for("csu_csm5").get("/automation").status_code == 200  # managers can look
+    assert client_for("csu_csm5").get("/automation").status_code == 200
     assert client_for("csu_sup1").get("/playbooks").status_code == 403
-    assert client_for("csu_ae1").get("/playbooks").status_code == 403
+    assert client_for("csu_sup1").get("/playbooks").status_code == 403
     r = client_for("csu_csm1").get(f"/accounts/{ACC}?tab=playbooks")
     assert r.status_code == 200 and "Launch a playbook" in r.text
     r = client_for("csu_ceo").get(f"/accounts/{ACC}?tab=playbooks")
@@ -112,8 +112,8 @@ def test_automation_over_http(client_for, db):
     assert _post(ops, page + "/activate", {}, page).status_code == 303
     text = ops.get(page).text
     assert "Deactivate" in text and "style=" not in text
-    mgr = client_for("csu_csm5")
-    assert _post(mgr, page + "/deactivate", {}, "/automation").status_code == 403
+    mgr = client_for("csu_csm5")  # CS managers change automations since CSP-D-170
+    assert _post(mgr, page + "/deactivate", {}, "/automation").status_code == 303
     r = _post(ops, "/automation/settings", {"renewal_thresholds": "90, 30", "overdue_escalation_days": "3"},
               "/automation?view=settings")
     assert r.status_code == 303

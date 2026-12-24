@@ -670,7 +670,7 @@ def test_engine_adapters_send_what_each_service_expects(db, http):
 
 
 def test_migration_step_9_indexes_integrations(db):
-    assert migrations.LATEST == 9
+    assert migrations.LATEST >= 9
     migrations.migrate(db)
     assert [("kind", 1), ("status", 1), ("active", 1)] in [ix["key"] for ix in
                                                            db.integrations.index_information().values()]

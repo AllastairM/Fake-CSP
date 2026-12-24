@@ -5,7 +5,7 @@ CES). Adding it to a survey copies it into that survey's draft with a new key an
 (`library_id`, `library_version`), so later library edits never change a survey, let alone a published version.
 
 Library questions are tenant-wide authoring data: they live in the home region with the survey drafts (CSP-D-113)
-and are never sent to respondents themselves. Changes need `survey_template` write (CS Ops and CS leaders), use
+and are never sent to respondents themselves. Changes need `survey_template` write (every CSP user, CSP-D-172), use
 optimistic locking and are audited. Questions are archived, never deleted.
 """
 from __future__ import annotations
@@ -40,7 +40,7 @@ STARTERS = (
 def _require(db: Database, user: CurrentUser, action: str, record_id: str | None = None) -> None:
     if not can(user, "survey_template", "write"):
         audit(db, user, "permission_denied", "survey_question", record_id, detail={"action": action})
-        raise Forbidden("Only CS Ops and CS leaders can change the question library.")
+        raise Forbidden("You do not have survey access.")
 
 
 def listing(db: Database, include_archived: bool = False, tag: str = "") -> list[dict]:

@@ -9,7 +9,7 @@ Two layers decide what a user sees:
 2. **CSP objects**: the matrix below. A cell is one of
    - `R`  read,
    - `W`  read and write on every account the user can see,
-   - `WT` write only on the user's team's accounts (cs_manager),
+   - `WT` write only on the user's team's accounts (unused since V2 Phase 9, CSP-D-170),
    - `WA` write only on accounts the user is assigned to (primary or backup
      CSM, or onboarding owner).
    Record-level checks (`in_scope`) apply `WT` and `WA` once CSP-owned account
@@ -31,45 +31,48 @@ ROLES = {
     "cs_ops": "CS Operations",
     "onboarding": "Onboarding",
     "support": "Support",
-    "sales": "Sales",
 }
+# Roles with full write on every CSP object, on every account (addendum §2.1, CSP-D-170). Sales has no CSP access
+# (CSP-D-171): the role is gone, and migration step 10 deactivates any tenant user who still had it.
+FULL_ACCESS_ROLES = frozenset({"cs_leader", "cs_manager", "cs_ops"})
 
 # Column order for the matrix rows below.
-_COLS = ("executive", "cs_leader", "cs_manager", "csm", "cs_ops", "onboarding", "support", "sales")
+_COLS = ("executive", "cs_leader", "cs_manager", "csm", "cs_ops", "onboarding", "support")
 _ = None  # no access
 
-# object: (executive, cs_leader, cs_manager, csm, cs_ops, onboarding, support, sales)
+# object: (executive, cs_leader, cs_manager, csm, cs_ops, onboarding, support)
+# Every user has every survey action (CSP-D-172); who answered stays restricted (SURVEY_IDENTITY, CSP-D-169).
 _MATRIX: dict[str, tuple] = {
-    "crm_data":             ("R", "R",  "R",  "R",  "R",  "R",  "R", "R"),
-    "crm_account_fields":   ("R", "R",  "R",  "R",  "R",  "R",  "R", "R"),  # never writable: CRM-owned
-    "csm_assignment":       ("R", "W",  "WT", "R",  "W",  "R",  "R", "R"),
-    "cs_segment":           ("R", "W",  "R",  "R",  "W",  "R",  _,   _),
-    "contact_relationship": ("R", "W",  "WT", "WA", "R",  "WA", "R", "R"),
-    "health":               ("R", "R",  "R",  "R",  "R",  "R",  "R", "R"),
-    "health_recalculate":   (_,   "W",  "WT", "WA", "W",  _,    _,   _),
-    "health_override":      (_,   "W",  "WT", _,    _,    _,    _,   _),
-    "health_model":         ("R", "R",  "R",  _,    "W",  _,    _,   _),
-    "health_alert":         (_,   "W",  "R",  _,    "W",  _,    _,   _),
-    "cs_activity":          ("R", "W",  "WT", "WA", "R",  "WA", "R", "R"),
-    "task":                 ("R", "W",  "WT", "WA", "W",  "WA", _,   _),
-    "intelligence":         ("R", "R",  "R",  "R",  "R",  "R",  _,   _),
-    "ai_feedback":          (_,   "W",  "WT", "WA", "W",  _,    _,   _),
-    "ai_settings":          ("R", "R",  "R",  _,    "W",  _,    _,   _),
-    "renewal_assessment":   ("R", "W",  "WT", "WA", "R",  _,    _,   "R"),
-    "csql":                 ("R", "W",  "WT", "WA", "R",  _,    _,   "R"),
-    "revenue":              ("R", "R",  "R",  "R",  "R",  _,    _,   "R"),
-    "revenue_settings":     ("R", "R",  "R",  _,    "W",  _,    _,   _),
-    "playbook_template":    ("R", "W",  "R",  "R",  "W",  "R",  _,   _),
-    "playbook_execution":   ("R", "W",  "WT", "WA", "W",  "WA", _,   _),
-    "success_plan":         ("R", "W",  "WT", "WA", "R",  "WA", _,   _),
-    "automation":           (_,   "R",  "R",  _,    "W",  _,    _,   _),
-    "survey_template":      ("R", "W",  "R",  "R",  "W",  _,    _,   _),
-    "survey_distribution":  (_,   "W",  "WT", "WA", "W",  _,    _,   _),
-    "survey_response":      ("R", "R",  "R",  "R",  "R",  "R",  "R", _),
-    "saved_view":           ("W", "W",  "W",  "W",  "W",  "W",  "W", "W"),
-    "dashboard":            ("W", "W",  "W",  "W",  "W",  "W",  "W", "W"),  # V2 Phase 4: own personal dashboards
-    "dashboard_library":    ("R", "W",  "R",  _,    "W",  _,    _,   _),    # share dashboards, set defaults
-    "integration_health":   (_,   "R",  _,    _,    "W",  _,    _,   _),
+    "crm_data":             ("R", "R",  "R",  "R",  "R",  "R",  "R"),
+    "crm_account_fields":   ("R", "R",  "R",  "R",  "R",  "R",  "R"),  # never writable: CRM-owned
+    "csm_assignment":       ("R", "W",  "W",  "R",  "W",  "R",  "R"),
+    "cs_segment":           ("R", "W",  "W",  "R",  "W",  "R",  _),
+    "contact_relationship": ("R", "W",  "W",  "WA", "W",  "WA", "R"),
+    "health":               ("R", "R",  "R",  "R",  "R",  "R",  "R"),
+    "health_recalculate":   (_,   "W",  "W",  "WA", "W",  _,    _),
+    "health_override":      (_,   "W",  "W",  _,    "W",  _,    _),
+    "health_model":         ("R", "W",  "W",  _,    "W",  _,    _),
+    "health_alert":         (_,   "W",  "W",  _,    "W",  _,    _),
+    "cs_activity":          ("R", "W",  "W",  "WA", "W",  "WA", "R"),
+    "task":                 ("R", "W",  "W",  "WA", "W",  "WA", _),
+    "intelligence":         ("R", "R",  "R",  "R",  "R",  "R",  _),
+    "ai_feedback":          (_,   "W",  "W",  "WA", "W",  _,    _),
+    "ai_settings":          ("R", "W",  "W",  _,    "W",  _,    _),
+    "renewal_assessment":   ("R", "W",  "W",  "WA", "W",  _,    _),
+    "csql":                 ("R", "W",  "W",  "WA", "W",  _,    _),
+    "revenue":              ("R", "R",  "R",  "R",  "R",  _,    _),
+    "revenue_settings":     ("R", "W",  "W",  _,    "W",  _,    _),
+    "playbook_template":    ("R", "W",  "W",  "R",  "W",  "R",  _),
+    "playbook_execution":   ("R", "W",  "W",  "WA", "W",  "WA", _),
+    "success_plan":         ("R", "W",  "W",  "WA", "W",  "WA", _),
+    "automation":           (_,   "W",  "W",  _,    "W",  _,    _),
+    "survey_template":      ("W", "W",  "W",  "W",  "W",  "W",  "W"),
+    "survey_distribution":  ("W", "W",  "W",  "W",  "W",  "W",  "W"),  # only to accounts the user's grant shows
+    "survey_response":      ("W", "W",  "W",  "W",  "W",  "W",  "W"),
+    "saved_view":           ("W", "W",  "W",  "W",  "W",  "W",  "W"),
+    "dashboard":            ("W", "W",  "W",  "W",  "W",  "W",  "W"),  # V2 Phase 4: own personal dashboards
+    "dashboard_library":    ("R", "W",  "W",  _,    "W",  _,    _),    # share dashboards, set defaults
+    "integration_health":   (_,   "W",  "W",  _,    "W",  _,    _),
 }
 
 PERMISSIONS: dict[str, dict[str, str]] = {

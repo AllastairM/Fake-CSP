@@ -16,7 +16,7 @@ from csp.security import CurrentUser, can
 from csp.services import reports
 from tests.conftest import make_settings
 
-ROLES = ["csu_ceo", "csu_vpcx", "csu_csm5", "csu_csm1", "csu_ops1", "csu_onb1", "csu_sup1", "csu_ae1"]
+ROLES = ["csu_ceo", "csu_vpcx", "csu_csm5", "csu_csm1", "csu_ops1", "csu_onb1", "csu_sup1"]
 
 
 def _grant(db, uid):

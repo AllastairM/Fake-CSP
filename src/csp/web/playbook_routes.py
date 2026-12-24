@@ -5,7 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse
 
-from ..security import can, require
+from ..security import FULL_ACCESS_ROLES, can, require
 from ..services import (
     Invalid,
     conditions,
@@ -50,7 +50,7 @@ async def playbooks_home(request: Request, view: str = "work", status: str = "ac
     view = view if view in VIEWS else "work"
     ctx: dict = {"view": view, "names": names(db), "can_templates": can(user, "playbook_template"),
                  "can_edit_templates": can(user, "playbook_template", "write"),
-                 "is_manager": bool(team_member_ids(db, user)) or user.role in ("cs_leader", "cs_ops")}
+                 "is_manager": bool(team_member_ids(db, user)) or user.role in FULL_ACCESS_ROLES}
     if view == "work":
         rows = tasks.mine(db, grant, user, "open", team=bool(team) and ctx["is_manager"])
         for r in rows:
@@ -118,7 +118,13 @@ async def template_builder(request: Request, template_id: str, node: str = ""):
     graph = t["draft"]["graph"]
     selected = next((n for n in graph["nodes"] if n["id"] == node), None)
     editable = can(user, "playbook_template", "write") and t["status"] != "archived"
+    can_test = editable and can(user, "playbook_execution", "write")
+    test_accounts = []
+    if can_test:
+        from ..services import automations
+        test_accounts = automations.test_accounts(db, _grant(request, user))
     return render(request, "playbook_builder.html", user, t=t, graph=graph, diagram=playbooks.layout(graph),
+                  can_test=can_test, test_accounts=test_accounts,
                   problems=playbooks.problems(graph), selected=selected, editable=editable,
                   node_types=playbooks.NODE_TYPES, addable=playbooks.ADDABLE, out_labels=playbooks.out_labels,
                   describe=lambda n: playbooks.describe(db, n), versions=playbooks.versions(db, template_id),
@@ -220,6 +226,16 @@ async def template_action(request: Request, template_id: str, action: str):
         playbooks.set_archived(db, user, template_id, action == "archive")
         flash(request, "Template archived. Running executions carry on." if action == "archive"
               else "Template restored.", "success")
+    elif action == "unpublish":
+        playbooks.unpublish(db, user, template_id)
+        flash(request, "Unpublished: it can no longer be launched. Running executions carry on.", "success")
+    elif action == "test":
+        account_id = str(form.get("account_id") or "")
+        require(db, user, "playbook_execution", "write", record_id=account_id)
+        grant, account = _account_for_write(request, user, account_id)
+        ex = executions.test_launch(db, user, grant, account, template_id, str(form.get("use") or "draft"))
+        flash(request, "Test finished." if ex["status"] == "completed" else f"Test is {ex['status']}.", "success")
+        return RedirectResponse(f"/playbooks/executions/{ex['_id']}", status_code=303)
     else:
         raise LookupError(action)
     return _back(template_id)
@@ -280,6 +296,7 @@ async def execution_detail(request: Request, execution_id: str):
                   diagram=playbooks.layout(graph), done=done, tasks=rows, progress=executions.progress(db, ex, graph),
                   current_label=executions.current_label(db, ex, graph), names=names(db), people=_people(db),
                   can_control=can_control, imported_locked=imported_locked, items=items,
+                  blockers=executions.blockers(db, ex),
                   describe=lambda n: playbooks.describe(db, n))
 
 

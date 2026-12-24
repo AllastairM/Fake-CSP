@@ -1,6 +1,6 @@
 """Survey definitions: types, the question builder, scoring and immutable versions (PRD 12.1, 12.2; guide Phase 9).
 
-A survey has a draft that CS Ops and CS leaders edit and a list of published versions. Publishing copies the draft
+A survey has a draft that any CSP user may edit (CSP-D-172) and a list of published versions. Publishing copies the draft
 into `survey_versions`, which is never changed afterwards (guide rule: published versions are immutable). Every
 invitation and response is pinned to the version it was sent with, so editing a survey never changes what an
 earlier respondent saw or how their answer is scored.
@@ -64,7 +64,7 @@ ANONYMITY = {"none": "Named: responses show who answered",
              "hide_person": "Hide the person: keep the account, never the contact",
              "anonymous": "Fully anonymous: no account or contact is kept"}
 KINDS = {"rating": "Rating", "single": "Single choice", "multiple": "Multiple choice", "text": "Free text"}
-STATUSES = ("draft", "published", "archived")
+STATUSES = ("draft", "published", "paused", "archived")  # paused: V2 Phase 9, CSP-D-172
 MAX_QUESTIONS = 25
 MAX_OPTIONS = 10
 MAX_TEXT_ANSWER = 2000
@@ -116,7 +116,9 @@ def version_by_id(db: Database, version_id: str) -> dict | None:
 
 
 def current(db: Database, survey_id: str) -> dict | None:
-    """The version new invitations use: the latest published one of a published survey."""
+    """The version new invitations use: the latest published one of a published survey. A paused survey has none,
+    so nothing new is sent while it is paused (manual sends, links, playbook and automation steps, schedules, in-app
+    prompts); invitations already out still take responses."""
     s = get(db, survey_id)
     if s is None or s["status"] != "published" or not s.get("current_version"):
         return None
@@ -169,7 +171,7 @@ def require_home(db: Database) -> None:
 def _require(db: Database, user: CurrentUser, action: str, record_id: str | None = None) -> None:
     if not can(user, "survey_template", "write"):
         audit(db, user, "permission_denied", "survey_template", record_id, detail={"action": action})
-        raise Forbidden("Only CS Ops and CS leaders can change surveys.")
+        raise Forbidden("You do not have survey access.")
     require_home(db)
 
 
@@ -477,7 +479,7 @@ def publish(db: Database, user: CurrentUser | None, survey_id: str, expected=Non
     except DuplicateKeyError:
         raise Invalid("Someone else published this survey at the same time. Reload and try again.") from None
     db.surveys.update_one({"_id": survey_id}, {"$set": {
-        "status": "published", "current_version": number, "current_version_id": vdoc["_id"], "draft_changed": False,
+        "status": "paused" if s.get("status") == "paused" else "published", "current_version": number, "current_version_id": vdoc["_id"], "draft_changed": False,
         "published_at": now, "published_by": getattr(user, "id", None), "updated_at": now}, "$inc": {"version": 1}})
     audit(db, user, "survey_published", "survey", survey_id, detail={"version": number})
     record_publication(db, survey_id, vdoc["_id"], now)
@@ -562,6 +564,29 @@ def set_archived(db: Database, user: CurrentUser, survey_id: str, archived: bool
     db.surveys.update_one({"_id": survey_id}, {"$set": {"status": status, "updated_at": now, "updated_by": user.id},
                                                "$inc": {"version": 1}})
     audit(db, user, "survey_archived" if archived else "survey_restored", "survey", survey_id)
+    record_publication(db, survey_id, None, now)
+
+
+def is_paused(db: Database, survey_id: str) -> bool:
+    return bool(db.surveys.find_one({"_id": survey_id, "status": "paused"}, {"_id": 1}))
+
+
+def set_paused(db: Database, user: CurrentUser, survey_id: str, paused: bool) -> None:
+    """Pause a published survey (nothing new is sent and reminders wait) or resume it (CSP-D-172)."""
+    _require(db, user, "pause" if paused else "resume", survey_id)
+    s = get(db, survey_id)
+    if s is None:
+        raise LookupError(survey_id)
+    if paused and s["status"] != "published":
+        raise Invalid("Only a published survey can be paused.")
+    if not paused and s["status"] != "paused":
+        raise Invalid("This survey is not paused.")
+    now = utcnow()
+    db.surveys.update_one({"_id": survey_id, "status": s["status"]}, {
+        "$set": {"status": "paused" if paused else "published", "paused_at": now if paused else None,
+                 "paused_by": user.id if paused else None, "updated_at": now, "updated_by": user.id},
+        "$inc": {"version": 1}})
+    audit(db, user, "survey_paused" if paused else "survey_resumed", "survey", survey_id)
     record_publication(db, survey_id, None, now)
 
 

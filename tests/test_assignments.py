@@ -154,31 +154,30 @@ def test_csm_cannot_change_assignments(owned, db):
     assert db.audit_log.find_one({"action": "permission_denied", "object": "csm_assignment"})
 
 
-def test_team_lead_is_limited_to_the_team(owned, db):
+def test_cs_manager_assigns_any_csm_on_the_accounts_the_crm_shows(owned, db):
+    """CSP-D-170: a CS manager writes on every account, no longer only the team's; the CRM still decides which
+    accounts he sees."""
     c = _login(owned, "csu_csm5")  # Erik Lund, cs_manager, leads Enterprise (csm3, csm4)
     html = c.get("/accounts/acc_00016").text
-    assert "Change assignment" in html and "Diego Santos" in html and "Sam Patel</option>" not in html
-    r = c.post("/accounts/acc_00016/assignment", data={"csrf_token": csrf_of(c, "/accounts"),
-                                                       "primary_csm_id": "csu_csm1", "reason": "x"})
-    assert "choose an active CSM linked to the CRM on your team" in r.text
-    assert db.crm_outbox.count_documents({}) == 0
-    assert _post(c, "/accounts/acc_00016/assignment", primary_csm_id="csu_csm3",
-                 reason="Diego takes Halcyon").status_code == 303
-    assert db.csm_assignments.find_one({"_id": "acc_00016"})["primary_csm_id"] == "csu_csm3"
+    assert "Change assignment" in html and "Diego Santos" in html and "Sam Patel</option>" in html
+    assert _post(c, "/accounts/acc_00016/assignment", primary_csm_id="csu_csm1",
+                 reason="Sam takes Halcyon").status_code == 303
+    assert db.csm_assignments.find_one({"_id": "acc_00016"})["primary_csm_id"] == "csu_csm1"
     # the CRM does not let him see Sam's accounts, so he cannot reassign them either
     assert _post(c, "/accounts/acc_00001/assignment", primary_csm_id="csu_csm3", reason="x").status_code == 404
 
 
-def test_team_scope_needs_the_account_on_the_team(db, user):
+def test_a_cs_manager_is_not_limited_to_the_team(db, user):
     crm = FakeCrmClient()
     crm.ownership["csm_assignment"] = "csp"
     bootstrap_fake_cache(db, crm)
     erik = user("csu_csm5")
     g = access.Grant(erik.id, "all", frozenset(), frozenset({"COMMERCIAL"}), {})
     acc = {"id": "acc_00001", "display_name": "Novagen", "data_region": "US"}
-    with pytest.raises(Forbidden, match="your team's accounts"):
-        assignments.change(db, crm, erik, g, acc, "csu_csm3", None, None, "x")
-    assert db.audit_log.find_one({"action": "permission_denied", "object": "csm_assignment", "record_id": "acc_00001"})
+    assignments.change(db, crm, erik, g, acc, "csu_csm3", None, None, "x")  # CSP-D-170
+    assert db.csm_assignments.find_one({"_id": "acc_00001"})["primary_csm_id"] == "csu_csm3"
+    with pytest.raises(Forbidden):
+        assignments.change(db, crm, user("csu_csm1"), g, acc, "csu_csm2", None, None, "x")
 
 
 def test_admin_without_crm_identity_cannot_change(owned):
@@ -246,7 +245,7 @@ def test_assignments_page(client_for, owned, db):
     assert sup.status_code == 200 and "Import from CRM" not in sup.text
 
 
-def test_import_button_is_for_leaders_and_ops_only(owned):
-    c = _login(owned, "csu_csm5")
+def test_import_button_is_for_leaders_managers_and_ops_only(owned):
+    c = _login(owned, "csu_csm1")
     assert "Import from CRM" not in c.get("/assignments").text
     assert _post(c, "/assignments/import").status_code == 403

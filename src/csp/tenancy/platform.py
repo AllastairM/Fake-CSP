@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from ..crm_client import CrmClient
+from ..security import ROLES
 from .context import TenantContext
 from .control import ControlPlane
 from .crm import CrmRegistry
@@ -76,7 +77,7 @@ class Platform:
         if not person or person.get("status") != "active":
             raise NotAMember("user disabled")
         m = self.control.membership(tenant["_id"], platform_user_id)
-        if not m or m.get("status") != "active":
+        if not m or m.get("status") != "active" or m.get("role") not in ROLES:
             raise NotAMember("not a member")
         return self._context(tenant, platform_user_id=platform_user_id, membership_id=m["_id"],
                              tenant_role=m["role"], is_admin=bool(m.get("is_admin")))

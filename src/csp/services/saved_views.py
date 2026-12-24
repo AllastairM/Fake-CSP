@@ -16,11 +16,11 @@ from pymongo.database import Database
 
 from ..audit import audit
 from ..db import new_id, utcnow
-from ..security import CurrentUser, Forbidden, can, require
+from ..security import FULL_ACCESS_ROLES, CurrentUser, Forbidden, can, require
 from . import reports
 
 MAX_VIEWS = 50
-SHARE_ROLES = frozenset({"cs_leader", "cs_ops"})
+SHARE_ROLES = FULL_ACCESS_ROLES  # CSP-D-170
 TARGETS = ("dashboard", *reports.BY_KEY)
 _NAME = re.compile(r"^[^\x00-\x1f<>]{1,80}$")
 

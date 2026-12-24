@@ -283,9 +283,9 @@ def test_a_stored_score_replays_to_the_same_result(app, db, user):
 
 # ---- permissions and tenants ----------------------------------------------------------------------------------
 
-def test_only_cs_ops_simulate_publish_and_roll_back(app, db, user):
+def test_only_full_access_roles_simulate_publish_and_roll_back(app, db, user):
     m = _default(db)
-    for uid in (LEADER, CSM):
+    for uid in (CSM,):  # CS leaders and managers may since CSP-D-170
         with pytest.raises(Forbidden):
             health_simulation.run(db, user(uid), m["_id"])
         with pytest.raises(Forbidden):
@@ -293,12 +293,13 @@ def test_only_cs_ops_simulate_publish_and_roll_back(app, db, user):
         with pytest.raises(Forbidden):
             health_models.apply_template(db, user(uid), m["_id"], "standard")
     sim = health_simulation.run(db, user(OPS), m["_id"])
+    assert health_simulation.run(db, user(LEADER), m["_id"])
     vp, sam = _login(app, LEADER), _login(app, CSM)
     page = vp.get(f"/health/models/{m['_id']}/simulations/{sim['_id']}")
-    assert page.status_code == 200 and "Publish version" not in page.text
+    assert page.status_code == 200
     assert vp.get("/health/signals").status_code == 200
-    assert _post(vp, f"/health/models/{m['_id']}/simulate").status_code == 403
-    assert _post(vp, f"/health/models/{m['_id']}/rollback", version="1").status_code == 403
+    assert _post(sam, f"/health/models/{m['_id']}/simulate").status_code == 403
+    assert _post(sam, f"/health/models/{m['_id']}/rollback", version="1").status_code == 403
     assert sam.get("/health/signals").status_code == 403
     assert sam.get(f"/health/models/{m['_id']}/simulations/{sim['_id']}").status_code == 403
 

@@ -214,7 +214,7 @@ def test_every_lifecycle_action_is_audited_with_its_actor(platform, db):
 # ---- permissions -------------------------------------------------------------------------------------------------
 
 def test_read_and_write_follow_the_types_permission(db):
-    for uid in (LEADER, CSM):
+    for uid in (CSM,):  # CS leaders write revenue settings since CSP-D-170
         with pytest.raises(Forbidden):
             lifecycle.save_draft(db, who(db, uid), KEY, form=FORM)
         with pytest.raises(Forbidden):
@@ -230,14 +230,14 @@ def test_the_studio_pages_enforce_permissions(app_factory):
     leader = sign_in(app, LEADER)
     page = leader.get("/config/revenue_settings")
     assert page.status_code == 200 and "Active: version 1" in page.text
-    assert 'action="/config/revenue_settings/draft"' not in page.text and "Roll back to this" not in page.text
-    r = leader.post("/config/revenue_settings/draft", data={"csrf_token": csrf_of(leader, "/config"), **FORM},
-                    follow_redirects=False)
+    assert 'action="/config/revenue_settings/draft"' in page.text  # CSP-D-170
+    sup = sign_in(app, "csu_sup1")
+    r = sup.post("/config/revenue_settings/draft", data={"csrf_token": csrf_of(sup, "/"), **FORM},
+                 follow_redirects=False)
     assert r.status_code == 403
     assert "Configuration" in leader.get("/config").text
-    # V2 Phase 6: CSMs read survey templates, so they may read the survey branding (read-only); support reads no
-    # configuration type at all
-    assert 'href="/config"' not in sign_in(app, "csu_sup1").get("/").text
+    # V2 Phase 9 (CSP-D-172): every role has every survey action, so support reaches the survey branding too
+    assert 'href="/config"' in sign_in(app, "csu_sup1").get("/").text
 
 
 def test_the_studio_flow_through_the_pages(app_factory, db):
@@ -351,7 +351,7 @@ def test_an_invalid_or_oversized_package_is_refused(db):
     with pytest.raises(Invalid, match="larger"):
         packages.import_package(db, who(db, OPS), KEY, "x" * (packages.MAX_BYTES + 1))
     with pytest.raises(Forbidden):
-        packages.import_package(db, who(db, LEADER), KEY, json.dumps(pkg))
+        packages.import_package(db, who(db, CSM), KEY, json.dumps(pkg))
 
 
 # ---- fan-out to every regional database (CSP-D-113) ----------------------------------------------------------------

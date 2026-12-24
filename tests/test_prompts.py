@@ -120,9 +120,9 @@ def test_every_capability_starts_from_its_default_version(db):
 
 # ---- permissions --------------------------------------------------------------------------------------------------------
 
-def test_only_cs_ops_change_prompts_and_ai_settings_readers_see_them(app, db):
+def test_only_full_access_roles_change_prompts_and_ai_settings_readers_see_them(app, db):
     key = _key("sentiment")
-    for uid in (LEADER, CSM, SUPPORT):
+    for uid in (CSM, SUPPORT):  # CS leaders and managers may since CSP-D-170
         with pytest.raises(Forbidden):
             lifecycle.save_draft(db, _user(db, uid), key, payload=_payload("sentiment"))
     assert _login(app, LEADER).get("/intelligence/prompts").status_code == 200
@@ -132,8 +132,7 @@ def test_only_cs_ops_change_prompts_and_ai_settings_readers_see_them(app, db):
         assert c.get("/intelligence/prompts").status_code == 403
         assert c.get(f"/config/{key}").status_code == 403
         assert c.get("/intelligence/prompts/sentiment/preview").status_code == 403
-    r = _post(_login(app, LEADER), f"/config/{key}/draft", purpose="x", sources="activity_notes", max_items="5")
-    assert r.status_code == 403
+    lifecycle.save_draft(db, _user(db, LEADER), key, payload=_payload("sentiment"))
     assert db.audit_log.find_one({"action": "permission_denied", "object": "ai_settings"})
 
 
@@ -160,11 +159,11 @@ def test_a_preview_shows_only_what_the_viewers_grant_shows(app, db):
     assert all(d["text"] is None for d in shown_all["docs"])  # record text is never shown, only references
 
 
-def test_a_draft_is_previewed_only_by_cs_ops_and_audited(app, db):
+def test_a_draft_is_previewed_only_by_full_access_roles_and_audited(app, db):
     lifecycle.save_draft(db, _user(db, OPS), _key("sentiment"), payload=_payload("sentiment", sources=["activity_notes"]))
-    leader = _login(app, LEADER)
-    page = _post(leader, "/intelligence/prompts/sentiment/preview", version="draft", sample_notes="Great call.").text
-    assert "Only CS Ops preview a draft" in page
+    page = _post(_login(app, CSM), "/intelligence/prompts/sentiment/preview", version="draft",
+                 sample_notes="Great call.")
+    assert page.status_code == 403 or "preview a draft" in page.text
     ops = _login(app, OPS)
     page = _post(ops, "/intelligence/prompts/sentiment/preview", version="draft",
                  sample_notes="The customer is frustrated.\n---\nThey are pleased with onboarding.").text

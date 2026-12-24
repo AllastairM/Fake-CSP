@@ -398,13 +398,11 @@ def test_ops_can_see_and_run_jobs(client_for, db):
     assert "account" in c.get("/integration-health").text
 
 
-def test_leader_reads_but_cannot_run(client_for):
-    c = client_for("csu_vpcx")
-    html = c.get("/integration-health").text
-    assert "Integration health" in html and "Run now" not in html
-    r = c.post("/integration-health/jobs/sync", data={"csrf_token": csrf_of(c, "/integration-health")},
-               follow_redirects=False)
-    assert r.status_code == 403
+def test_leaders_and_managers_can_run_jobs(client_for):  # CSP-D-170
+    for uid in ("csu_vpcx", "csu_csm5"):
+        c = client_for(uid)
+        html = c.get("/integration-health").text
+        assert "Integration health" in html and "Run now" in html
 
 
 def test_csm_cannot_see_the_page(client_for):

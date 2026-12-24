@@ -77,7 +77,7 @@ def test_unique_saved_view_names_are_enforced_by_the_server(rdb):
 def test_every_report_runs_on_the_server_for_every_role(rdb):
     crm = make_client(make_settings())
     f = reports.parse_filters({})
-    for uid in ("csu_ceo", "csu_vpcx", "csu_csm1", "csu_ops1", "csu_sup1", "csu_ae1"):
+    for uid in ("csu_ceo", "csu_vpcx", "csu_csm1", "csu_ops1", "csu_sup1"):
         user = CurrentUser.from_doc(rdb.users.find_one({"_id": uid}))
         grant = grant_for(rdb, crm, user)
         reports.dashboard(rdb, user, grant, f)
