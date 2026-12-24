@@ -15,10 +15,10 @@ Committed on the branch; not pushed, no pull request. Fake-CRM and the contract 
 V2 Phase 9, Roles, automations and playbooks (V2 guide, added by CSP-D-179; builds CSP-D-169 to CSP-D-172 and
 CSP-D-176, CSP-D-177).
 
-**Built and tested; the gate is not passed yet.** Every in-process and end-to-end criterion passes (section 12). The
-gate also asks for each workflow to be verified in a us-east-2 rehearsal (CSP-D-175). That has not run: it needs
-the project owner's go-ahead because a rehearsal costs about USD 5 a day while it runs. Decisions CSP-D-181 to
-CSP-D-186 record the implementation choices and wait for the owner's acceptance.
+**Built, tested and merged (PR #49); the gate is not passed yet.** Every in-process and end-to-end criterion passes
+(section 12), and CI on PR #49 passed (lint, tests and audit; real MongoDB; Playwright). The project owner accepted
+CSP-D-181 to CSP-D-186 as built, with no changes, on 2026-12-24. For the gate the owner chose to run the us-east-2
+rehearsal (CSP-D-175) now and accept the gate once each workflow is verified there; Phase 10 waits for that.
 
 ## 2. Requirements addressed
 
@@ -152,15 +152,16 @@ None. Fake-CRM and the contract are unchanged. CRM users with `vp_sales`, `ae` o
 
 ## 11. Outstanding issues and risks
 
-- **Rehearsal not run (gate item).** Each workflow must be verified in a us-east-2 rehearsal (CSP-D-175). It needs the
-  project owner's go-ahead (about USD 5 a day while running) and is then removed.
-- **Decisions to accept:** CSP-D-181 to CSP-D-186.
+- **Rehearsal not run yet (gate item).** Each workflow must be verified in a us-east-2 rehearsal (CSP-D-175). The
+  project owner chose on 2026-12-24 to run it before accepting the gate (about USD 5 a day while running; removed
+  afterwards).
+- **Decisions:** CSP-D-181 to CSP-D-186 accepted by the project owner as built, 2026-12-24.
 - **Deviation from CSP-D-171's wording:** "removes `sales` memberships" is built as disable and deactivate, keeping
-  the records (CSP-D-181).
+  the records (CSP-D-181, accepted).
 - **CS Manager scope in the fake CRM.** The fixture still gives a `cs_manager` only the CRM's csm scope (open item
   C14), so Erik Lund writes everywhere only on the accounts he can see. That is the CRM's rule working as intended.
 - **Schedules** do not back-fill missed slots, and the audience is capped at 5,000 accounts per slot.
-- **Playwright** runs locally on Windows and in the new CI job on Linux; the CI job has not run yet (nothing pushed).
+- **Playwright** runs locally on Windows and in the new CI job on Linux; the CI job passed on PR #49.
 - **Manual pass:** short. On the development server as the synthetic CS Manager (Erik Lund): the automation page
   and its template library; a draft from the health-drop template; a test run on a visible account, which took the
   "otherwise" branch (a test event carries no health status), notified Erik only and showed the Test badge. The pass
@@ -208,14 +209,16 @@ D = deployed (rehearsal), V = verified in the running application.
 
 | Feature | S | I | A | M | G | D | V | Playwright test |
 |---|---|---|---|---|---|---|---|---|
-| Full write for CS Leader, CS Manager, CS Ops | Yes | Yes | Yes | Yes (CS Manager, short pass) | No | No | Locally (Playwright) | all tests in `test_phase9_workflows.py`, run as the three roles |
-| Sales removed | Yes | Yes | Yes | No | No | No | No | — (no page to show; covered in-process) |
-| Survey actions for every user; paused state | Yes | Yes | Yes | Playwright only | No | No | Locally (Playwright) | `test_survey_pause_and_resume` |
-| Automation schedules and if/else | Yes | Yes | Yes | Playwright only | No | No | Locally (Playwright) | `test_automation_with_schedule_and_otherwise_branch_from_the_editor` |
-| Automation templates, duplicate, archive, versions | Yes | Yes | Yes | Templates only (short pass) | No | No | Locally (Playwright) | `test_automation_from_template_test_activate_archive` |
-| Automation test run (outbound held) | Yes | Yes | Yes | Yes (short pass) | No | No | Locally (Playwright) | `test_automation_from_template_test_activate_archive` |
-| Playbook unpublish, test launch, blockers | Yes | Yes | Yes | Playwright only | No | No | Locally (Playwright) | `test_playbook_duplicate_test_publish_launch_unpublish` |
-| Automation and playbook JSON API | Yes | Yes | Yes | No | No | No | No | — (API tests in `test_phase9.py`) |
+| Full write for CS Leader, CS Manager, CS Ops | Yes | Yes | Yes | Yes (CS Manager, short pass) | Yes | No | Locally and in CI (Playwright) | all tests in `test_phase9_workflows.py`, run as the three roles |
+| Sales removed | Yes | Yes | Yes | No | Yes | No | No | — (no page to show; covered in-process) |
+| Survey actions for every user; paused state | Yes | Yes | Yes | Playwright only | Yes | No | Locally and in CI (Playwright) | `test_survey_pause_and_resume` |
+| Automation schedules and if/else | Yes | Yes | Yes | Playwright only | Yes | No | Locally and in CI (Playwright) | `test_automation_with_schedule_and_otherwise_branch_from_the_editor` |
+| Automation templates, duplicate, archive, versions | Yes | Yes | Yes | Templates only (short pass) | Yes | No | Locally and in CI (Playwright) | `test_automation_from_template_test_activate_archive` |
+| Automation test run (outbound held) | Yes | Yes | Yes | Yes (short pass) | Yes | No | Locally and in CI (Playwright) | `test_automation_from_template_test_activate_archive` |
+| Playbook unpublish, test launch, blockers | Yes | Yes | Yes | Playwright only | Yes | No | Locally and in CI (Playwright) | `test_playbook_duplicate_test_publish_launch_unpublish` |
+| Automation and playbook JSON API | Yes | Yes | Yes | No | Yes | No | No | — (API tests in `test_phase9.py`) |
 
-**STOP.** Waiting for the project owner: accept CSP-D-181 to CSP-D-186, and decide whether to run the us-east-2
-rehearsal now.
+Merged in PR #49. CSP-D-181 to CSP-D-186 accepted by the project owner on 2026-12-24.
+
+**STOP.** The gate is accepted once the us-east-2 rehearsal has verified each workflow (the project owner's choice,
+2026-12-24). Phase 10 does not start before then.
