@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import pathlib
 import re
+from datetime import timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -374,4 +375,39 @@ def test_development_tenants_provision_and_seed(platform):
     labs_db = platform.context_for_background(ids[1]).db
     assert {u["_id"] for u in labs_db.users.find()} == {m[0] for m in dev.LABS_MEMBERS}
     assert json.dumps(platform.control.tenants(), default=str).count('"synthetic": true') == 2
+
+
+def test_control_plane_leases_are_exclusive_and_expire(platform):
+    c, ttl = platform.control, timedelta(minutes=5)
+    assert c.acquire_lease("t", "a", ttl)
+    assert c.acquire_lease("t", "a", ttl)  # the holder may renew
+    assert not c.acquire_lease("t", "b", ttl)
+    c.release_lease("t", "b")  # not b's lease: nothing changes
+    assert not c.acquire_lease("t", "b", ttl)
+    c.release_lease("t", "a")
+    assert c.acquire_lease("t", "b", ttl)
+    c.db.leases.update_one({"_id": "t"}, {"$set": {"expires_at": utcnow() - timedelta(seconds=1)}})
+    assert c.acquire_lease("t", "a", ttl)  # a crashed holder's lease is taken over once it expires
+
+
+def test_a_second_process_waits_for_the_start_up_seed_and_then_finds_it_done(platform):
+    """Two web tasks starting together on an empty database (V2 Phase 9 rehearsal, CSP-D-187): the second waits
+    for the first instead of racing it on unique names, then provisions and seeds nothing twice."""
+    from .conftest import make_settings
+    assert platform.control.acquire_lease(dev.SEED_LEASE, "first-process", dev.SEED_LEASE_TTL)
+    waits = []
+
+    def first_process_finishes(_seconds):
+        waits.append(1)
+        dev.ensure_dev_tenants(platform, make_settings())
+        platform.control.release_lease(dev.SEED_LEASE, "first-process")
+
+    with dev.seed_lock(platform, sleep=first_process_finishes):
+        ids = dev.ensure_dev_tenants(platform, make_settings())
+    assert waits == [1] and len(ids) == 2
+    names = [t["name"] for t in platform.control.tenants()]
+    assert names.count(dev.HEALTH) == 1 and names.count(dev.LABS) == 1
+    for tid in ids:
+        assert platform.context_for_background(tid).db.health_models.count_documents({}) <= 1
+    assert platform.control.db.leases.find_one({"_id": dev.SEED_LEASE})["owner"] is None
     assert utcnow()

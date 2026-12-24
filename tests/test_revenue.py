@@ -376,6 +376,28 @@ def test_an_interrupted_close_is_finished_by_the_next_run_and_a_live_lease_block
     assert db.revenue_periods.find_one({"_id": "month:2026-12"})["status"] == "closed"
 
 
+def test_the_revenue_job_stops_at_a_period_another_process_is_closing(app, db):
+    """Seen in the V2 Phase 9 rehearsal (CSP-D-187): the worker's first run met a period that a web process was
+    closing at start-up and failed. It now stops there and leaves that period, and the ones after it, to the
+    process that holds the lease."""
+    db.sync_checkpoints.update_one({"_id": "arr_movement"}, {"$set": {"watermark": "2027-01-02T00:00:00Z"}})
+    now = _at(2027, 1, 10)
+    revenue.refresh(db, now)
+    still_open = [p["_id"] for p in db.revenue_periods.find({"kind": "month", "status": {"$ne": "closed"}})
+                  .sort("start", 1)]
+    first = still_open[0]
+    closed_before = db.revenue_periods.count_documents({"kind": "month", "status": "closed"})
+    db.revenue_periods.update_one({"_id": first}, {"$set": {"status": "closing",
+                                                              "lease_until": now + timedelta(minutes=5)}})
+    revenue.run(db, lambda: now)  # no exception
+    assert not any(p.startswith("month:") for p in revenue.auto_close(db, now))
+    assert db.revenue_periods.find_one({"_id": first})["status"] == "closing"
+    assert db.revenue_periods.count_documents({"kind": "month", "status": "closed"}) == closed_before
+    assert len(still_open) > 1  # later months were closable and were left to the lease holder
+    with pytest.raises(Invalid, match="being closed already"):  # a manual close still says why
+        revenue.close(db, "month", first.split(":")[1], now=now)
+
+
 def test_settings_are_validated_versioned_and_audited(app, db):
     ops = _user(db, "csu_ops1")
     form = {"segment_field": "region", "history_months": "6", "close_grace_days": "3", "auto_close": "1",

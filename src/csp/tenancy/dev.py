@@ -11,7 +11,15 @@ All data is synthetic (`synthetic: true`, example.com addresses).
 """
 from __future__ import annotations
 
+import os
+import socket
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import timedelta
+
 from .. import seed
+from ..db import new_id
 from .platform import Platform
 from .provisioning import add_member, provision
 
@@ -49,6 +57,25 @@ def seed_members(platform: Platform, tenant_id: str, db, only: list[tuple[str, s
         _, name, email, _, dept, _ = users[uid]
         add_member(platform, tenant_id, email, name, role, is_admin=admin, tenant_user_id=uid, department=dept,
                    synthetic=True)
+
+
+SEED_LEASE = "dev_seed"
+SEED_LEASE_TTL = timedelta(minutes=10)
+
+
+@contextmanager
+def seed_lock(platform: Platform, ttl: timedelta = SEED_LEASE_TTL, poll_s: float = 0.5,
+              sleep=time.sleep) -> Iterator[None]:
+    """Hold the start-up seed lease (CSP-D-187). Several processes of one deployment (two web tasks, say) start on
+    the same empty database: the first seeds, the others wait and then find everything done, instead of racing on
+    unique names. A crashed holder's lease expires after `ttl`."""
+    owner = f"{socket.gethostname()}:{os.getpid()}:{new_id('lse')}"
+    while not platform.control.acquire_lease(SEED_LEASE, owner, ttl):
+        sleep(poll_s)
+    try:
+        yield
+    finally:
+        platform.control.release_lease(SEED_LEASE, owner)
 
 
 def ensure_dev_tenants(platform: Platform, settings) -> list[str]:

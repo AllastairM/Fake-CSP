@@ -658,6 +658,10 @@ def closable(db: Database, p: dict, now: datetime, grace_days: int) -> str | Non
     return None
 
 
+class ClosingElsewhere(Invalid):
+    """Another process holds this period's closing lease."""
+
+
 def close(db: Database, kind: str, period: str, user: CurrentUser | None = None, now: datetime | None = None,
           ignore_grace: bool = False, refreshed: bool = False) -> dict:
     """Freeze a period. Leased, so two workers cannot close it at once; a crash before the last step leaves it
@@ -674,7 +678,7 @@ def close(db: Database, kind: str, period: str, user: CurrentUser | None = None,
          "$or": [{"lease_until": None}, {"lease_until": {"$lt": now}}]},
         {"$set": {"status": "closing", "lease_until": now + CLOSING_LEASE}})
     if got is None:
-        raise Invalid(f"{label(kind, period)} is being closed already.")
+        raise ClosingElsewhere(f"{label(kind, period)} is being closed already.")
     if not refreshed:
         refresh(db, now)  # the open snapshots reflect current data before they are frozen
     snaps = list(db.revenue_snapshots.find({"kind": kind, "period": period, "frozen": False}))
@@ -712,7 +716,10 @@ def auto_close(db: Database, now: datetime | None = None, refreshed: bool = Fals
         for p in db.revenue_periods.find({"kind": kind, "status": {"$ne": "closed"}}).sort("start", 1):
             if closable(db, p, now, cfg["close_grace_days"]):
                 break  # periods close in order
-            close(db, kind, p["period"], None, now, refreshed=True)
+            try:
+                close(db, kind, p["period"], None, now, refreshed=True)
+            except ClosingElsewhere:
+                break  # another process (a second worker, or a web process at start-up) is closing it, in order
             done.append(p["_id"])
     return done
 
