@@ -3,6 +3,6 @@ pytest==9.2.0
 ruff==0.17.7
 pip-audit==2.10.1
 # Guide Phase 10: checks the AWS CloudFormation templates offline (deploy/cloudformation)
-cfn-lint==1.63.0
+cfn-lint==1.64.0
 # V2 Phase 9 (CSP-D-176): end-to-end tests in a headless browser (tests/e2e, run with CSP_E2E=1)
 playwright==1.66.1
