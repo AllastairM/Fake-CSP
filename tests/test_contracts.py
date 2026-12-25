@@ -136,10 +136,15 @@ def test_every_call_needs_the_service_key_and_a_signed_assertion():
                 assert op["security"] == OPENAPI["security"], f"{method.upper()} {path} overrides security"
 
 
-def test_only_three_writes_and_each_needs_an_idempotency_key():
+def test_only_four_writes_and_each_needs_an_idempotency_key():
+    """CSM assignment, health summary, CSQL expansion, and (contract 1.5.0, CSP-D-173) the survey result
+    projection, which is two operations: the survey header and one result."""
     writes = [(m, p, op) for p, ops in OPENAPI["paths"].items() for m, op in ops.items()
               if m in {"put", "post", "patch", "delete"}]
-    assert len(writes) == 3
+    assert sorted(p for _m, p, _op in writes) == ["/accounts/{account_id}/csm-assignment",
+                                                  "/accounts/{account_id}/health-summary",
+                                                  "/opportunities/expansion", "/survey-results/{result_id}",
+                                                  "/surveys/{survey_id}"]
     for _m, _p, op in writes:
         assert "#/components/parameters/IdempotencyKey" in [x.get("$ref") for x in op.get("parameters", [])]
 

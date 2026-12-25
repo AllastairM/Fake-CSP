@@ -342,9 +342,13 @@ def test_after_the_switch_v1_links_inapp_apps_and_crm_idempotency_keep_working(p
     again = outbox._queue(us, None, sent["kind"], sent["account_id"], sent["body"], sent["idempotency_key"])
     assert again["_id"] == sent["_id"] and us.crm_outbox.count_documents({}) == count
     for pv in src.projection_versions.find():
-        kind, aid = pv["_id"].split(":", 1)
-        db = eu if aid in region_accounts(src, "eu-west-1") else us
-        assert outbox._next_version(db, kind, aid) == pv["seq"] + 1
+        kind, ref = pv["_id"].split(":", 1)
+        aid = ref
+        if kind == "survey_result":  # V2 Phase 10: keyed by the invitation or response, which names the account
+            owner = src.survey_distributions.find_one({"_id": ref}) or src.survey_responses.find_one({"_id": ref})
+            aid = owner["account_id"]
+        db = eu if kind != "survey" and aid in region_accounts(src, "eu-west-1") else us
+        assert outbox._next_version(db, kind, ref) == pv["seq"] + 1
     ev = src.event_inbox.find_one()
     home = us if ev["account_id"] in region_accounts(src, "us-east-1") else eu
     body = json.dumps({"id": ev["_id"], "type": "account.updated", "occurred_at": "2026-12-09T14:05:00Z",

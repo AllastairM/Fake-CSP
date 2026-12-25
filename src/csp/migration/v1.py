@@ -109,6 +109,7 @@ class Router:
             self.account_region.setdefault(f["_id"], f.get("region"))
         self._dist = {d["_id"]: d.get("account_id") for d in src.survey_distributions.find({}, {"account_id": 1})}
         self._exec = {e["_id"]: e.get("account_id") for e in src.playbook_executions.find({}, {"account_id": 1})}
+        self._resp = {r["_id"]: r.get("account_id") for r in src.survey_responses.find({}, {"account_id": 1})}
         self._send: dict[str, set] = {}
         for d in src.survey_distributions.find({"send_id": {"$ne": None}}, {"send_id": 1, "account_id": 1}):
             if d.get("account_id"):
@@ -119,6 +120,8 @@ class Router:
             return [a for a in [self._dist.get(ref)] if a]
         if kind == "execution":
             return [a for a in [self._exec.get(ref)] if a]
+        if kind == "response":
+            return [a for a in [self._resp.get(ref)] if a]
         return sorted(self._send.get(ref, ()))
 
     def regions_of(self, coll: str, doc: dict) -> tuple[list[str] | str, list[str]]:
@@ -129,7 +132,7 @@ class Router:
             return ["local"], plan.account_ids(coll, doc, self._lookup) if placement == ACCOUNT else []
         if placement in (EVERY, SPLIT):  # a cell's configuration is that region's own copy (CSP-D-113)
             return ([self.cell] if self.cell else list(self.regions)), []
-        if placement == HOME:
+        if placement == HOME or (placement == ACCOUNT and plan.home_only(coll, doc)):
             return [self.cell or self.home], []
         accounts = plan.account_ids(coll, doc, self._lookup)
         found = {self.account_region.get(a) for a in accounts}

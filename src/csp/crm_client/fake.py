@@ -427,7 +427,8 @@ class FakeCrmClient:
 
     def _store(self) -> dict:
         if not hasattr(self, "_writes"):
-            self._writes = {"idem": {}, "csm": {}, "health": {}, "csql": {}}
+            self._writes = {"idem": {}, "csm": {}, "health": {}, "csql": {}, "survey": {}, "survey_result": {},
+                            "resend": set()}
         return self._writes
 
     def _projection(self, kind: str, flag: str, version_field: str, acting, account_id, body, key) -> dict:
@@ -498,6 +499,52 @@ class FakeCrmClient:
             "close_date": body["expected_close_date"], "owner_id": acc.get("ae_id"), "loss_reason": None,
             "version": 1, "updated_at": now, "redacted_fields": []})
         return result
+
+    # survey result projection (contract 1.5.0), as Fake-CRM T-32 does it -------------------------------
+    def _survey_write(self, kind: str, version_field: str, acting, record_id, body, key) -> dict:
+        self._integration_only(acting)
+        store = self._store()
+        digest = json.dumps(body, sort_keys=True)
+        prior = store["idem"].get((kind, record_id, key))
+        if prior:
+            if prior[0] != digest:
+                raise CrmConflict("This Idempotency-Key was used with a different body", "idempotency_mismatch")
+            return {**prior[1], "replayed": True}
+        if kind == "survey_result":
+            if body["account_id"] not in self._accounts:
+                raise CrmRejected("Unknown account")
+            if body["anonymity"] == "hide_person" and (body.get("contact_id") or body.get("invitation")
+                                                       or (body.get("response") or {}).get("completed_at")):
+                raise CrmRejected("A result of a survey that hides the person never carries a contact, an "
+                                  "invitation or a time of day")
+        stored = store[kind].get(record_id, {}).get(version_field, 0)
+        if body[version_field] <= stored:
+            raise CrmConflict("A newer version is already stored", "version_conflict", stored)
+        store[kind][record_id] = copy.deepcopy(body)
+        store["resend"].discard((kind, record_id))
+        result = {"id": record_id, "stored_version": body[version_field],
+                  "stored_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"), "replayed": False}
+        store["idem"][(kind, record_id, key)] = (digest, result)
+        return result
+
+    def put_survey(self, acting, survey_id, body, idempotency_key) -> dict:
+        return self._survey_write("survey", "survey_version", acting, survey_id, body, idempotency_key)
+
+    def put_survey_result(self, acting, result_id, body, idempotency_key) -> dict:
+        return self._survey_write("survey_result", "result_version", acting, result_id, body, idempotency_key)
+
+    def survey_versions(self, acting, obj, after=None, limit=500) -> dict:
+        self._integration_only(acting)
+        field = "survey_version" if obj == "survey" else "result_version"
+        ids = sorted(i for i in self._store()[obj] if after is None or i > after)
+        page = ids[:limit]
+        resend = [] if after else sorted(r for k, r in self._store()["resend"] if k == obj)
+        return {"object": obj, "items": [{"id": i, "version": self._store()[obj][i][field]} for i in page],
+                "next_after": page[-1] if len(ids) > limit else None, "resend": resend}
+
+    def request_survey_resend(self, obj: str, record_id: str) -> None:
+        """Stand-in for a CRM administrator's Retry on a refused survey sync (tests only)."""
+        self._store()["resend"].add((obj, record_id))
 
     def set_opportunity_stage(self, opportunity_id: str, stage: str, loss_reason: str | None = None) -> dict:
         """Stand-in for a seller moving the opportunity on in the CRM (tests and the fake demo only)."""

@@ -157,6 +157,14 @@ class CrmClient(Protocol):
 
     def create_expansion(self, acting: Acting, body: dict) -> dict: ...
 
+    # Contract 1.5.0 (V2 Phase 10, CSP-D-173): the survey result projection, the fourth write, and its
+    # reconciliation read. `record_id` is the survey id (`srv_`) or the result id (`sdi_` invitation, `srr_` response).
+    def put_survey(self, acting: Acting, survey_id: str, body: dict, idempotency_key: str) -> dict: ...
+
+    def put_survey_result(self, acting: Acting, result_id: str, body: dict, idempotency_key: str) -> dict: ...
+
+    def survey_versions(self, acting: Acting, obj: str, after: str | None = None, limit: int = 500) -> dict: ...
+
 
 def scrub(doc: dict) -> dict:
     """Drop restricted CRM fields (defence in depth; the contract never includes them)."""

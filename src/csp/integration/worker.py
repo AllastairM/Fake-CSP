@@ -105,6 +105,16 @@ def _automation_hourly(db, crm, worker, now_fn):
             "tasks_escalated": tasks.escalate_overdue(db, cfg["overdue_escalation_days"], now_fn())}
 
 
+def _survey_projection(db, crm, worker, now_fn):
+    from ..services import survey_projection
+    return survey_projection.run(db, now_fn())
+
+
+def _survey_reconcile(db, crm, worker, now_fn):
+    from ..services import survey_projection
+    return survey_projection.reconcile(db, crm, now_fn())
+
+
 def _ops_metrics(db, crm, worker, now_fn):
     from . import monitoring
     return monitoring.log_metrics(db, now_fn())
@@ -137,6 +147,10 @@ JOBS: dict[str, tuple[timedelta, Callable, str]] = {
     "automation": (timedelta(seconds=10), _automation, "Playbooks and automations: events, steps and retries"),
     "automation_hourly": (timedelta(hours=1), _automation_hourly,
                           "Renewal-approaching events, scheduled automations, overdue task escalation, survey expiry and schedules"),
+    "survey_projection": (timedelta(minutes=5), _survey_projection,
+                          "Send changed survey results to the CRM (hidden respondents after their day)"),
+    "survey_reconcile": (timedelta(hours=6), _survey_reconcile,
+                         "Re-send survey results the CRM is missing, holds older, or asked for"),
     "ops_metrics": (timedelta(minutes=1), _ops_metrics, "Operational metrics for monitoring and alarms"),
     "residency": (timedelta(hours=24), _residency, "Data residency check of this regional cell"),
 }

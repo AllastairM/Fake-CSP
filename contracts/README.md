@@ -4,7 +4,7 @@
 
 | File | Direction | What it is | Explained in |
 |---|---|---|---|
-| [`crm-api/openapi.yaml`](crm-api/openapi.yaml) | CSP → CRM | The CRM service API: reads, batch sync, and the three approved writes (CSM assignment, health summary, CSQL opportunity) | [CRM_API_CONTRACT.md](../docs/phase-1/CRM_API_CONTRACT.md), [BATCH_SYNC_CONTRACT.md](../docs/phase-1/BATCH_SYNC_CONTRACT.md) |
+| [`crm-api/openapi.yaml`](crm-api/openapi.yaml) | CSP → CRM | The CRM service API: reads, batch sync, and the four approved writes (CSM assignment, health summary, CSQL opportunity, and since 1.5.0 the survey result projection) | [CRM_API_CONTRACT.md](../docs/phase-1/CRM_API_CONTRACT.md), [BATCH_SYNC_CONTRACT.md](../docs/phase-1/BATCH_SYNC_CONTRACT.md) |
 | [`events/crm-change-event.schema.json`](events/crm-change-event.schema.json) | CRM → CSP | The signed change event the CRM sends when a record changes | [WEBHOOK_EVENT_CONTRACTS.md](../docs/phase-1/WEBHOOK_EVENT_CONTRACTS.md) |
 
 ## Rules
@@ -12,7 +12,7 @@
 1. **The CSP reads CRM data only through this API.** Neither app reads the other's database.
 2. **Every API call carries two credentials:** a per-integration service key (`Authorization: Bearer`) and a signed, single-use acting-user assertion (`X-CSP-Assertion`). The CRM applies that user's record scope and field redaction. The earlier `X-Acting-User` header is withdrawn (PRD 14.3).
 3. **Restricted CRM data classes are not part of any contract:** PHI, support content, engineering notes, call content, quota. A contract test fails if a schema gains one of those fields.
-4. **The CSP writes to the CRM in three ways only:** CSM assignment projection, health summary projection, CSQL expansion opportunity (PRD 14.2). Each needs an `Idempotency-Key`. Anything else needs a new approved contract.
+4. **The CSP writes to the CRM in four ways only:** CSM assignment projection, health summary projection, CSQL expansion opportunity (PRD 14.2), and since contract 1.5.0 the survey result projection (survey header and result, read-only in the CRM; addendum section 6, CSP-D-173, Fake-CRM T-32). Each needs an `Idempotency-Key`. Anything else needs a new approved contract.
 5. **Events carry references, not data.** The CSP re-reads the record through the API.
 
 ## Changing a contract

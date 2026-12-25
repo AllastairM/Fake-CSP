@@ -84,7 +84,7 @@
   <div class="card">
     <h2>Failed write-backs</h2>
     {% if info.outbox_failed %}<ul class="plain">{% for o in info.outbox_failed %}
-      <li>{{ o.kind }} <span class="mono">{{ o.account_id }}</span> · {{ o.attempts }} attempts · {{ o.last_error }}
+      <li>{{ o.kind }} <span class="mono">{{ o.record_id or o.account_id }}</span> · {{ o.attempts }} attempts · {{ o.last_error }}
         {% if can_write %}<form method="post" action="/integration-health/outbox/{{ o._id }}/retry" class="inline"><input type="hidden" name="csrf_token" value="{{ csrf }}"><button class="btn small" type="submit">Retry</button></form>{% endif %}</li>
     {% endfor %}</ul>{% else %}<p class="muted">None.</p>{% endif %}
   </div>

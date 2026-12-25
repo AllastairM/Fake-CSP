@@ -104,6 +104,7 @@ PLAN: dict[str, tuple[str, str, str | None]] = {
     "survey_versions": (EVERY, "copy", None),
     "survey_questions": (HOME, "copy", None),  # V2 Phase 6 question library: authoring data, home region
     "survey_publications": (DROP, "drop", None),
+    "survey_projection_state": (ACCOUNT, "copy", HOME),  # V2 Phase 10: results by account; survey headers home
     "health_publications": (DROP, "drop", None),  # V2 Phase 7 delivery queue: nothing to deliver from one V1 db
     "health_simulations": (DROP, "drop", None),  # V2 Phase 7: V1 kept no simulations
     "integrations": (DROP, "drop", None),  # V2 Phase 8: V1 had no tenant providers; its SMTP setting is the platform's
@@ -138,7 +139,10 @@ def account_ids(coll: str, doc: dict, lookups: Callable[[str, str], list[str]]) 
         return [link["account_id"] for link in (doc.get("record") or {}).get("accounts") or []
                 if link.get("account_id")]
     if coll == "projection_versions":
-        return [str(doc["_id"]).split(":", 1)[1]] if ":" in str(doc["_id"]) else []
+        kind, _, ref = str(doc["_id"]).partition(":")
+        if kind == "survey_result":  # V2 Phase 10: keyed by the invitation or response, not the account
+            return lookups("distribution" if ref.startswith("sdi_") else "response", ref)
+        return [ref] if ref else []
     if coll == "revenue_snapshots":
         return [doc["scope_id"]] if doc.get("scope") == "account" and doc.get("scope_id") else []
     if coll == "survey_sends":
@@ -151,6 +155,14 @@ def account_ids(coll: str, doc: dict, lookups: Callable[[str, str], list[str]]) 
             if found:
                 return found
     return []
+
+
+def home_only(coll: str, doc: dict) -> bool:
+    """Account-placed records that belong to no account by design: a survey header's projection counter and outbox
+    entries (V2 Phase 10), which go with the surveys to the home region."""
+    if coll == "projection_versions":
+        return str(doc["_id"]).startswith("survey:")
+    return coll == "crm_outbox" and doc.get("kind") == "survey"
 
 
 def check_plan(collections: list[str]) -> list[str]:

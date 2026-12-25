@@ -27,7 +27,8 @@ REGIONS = {"us-east-1": "United States (N. Virginia)", "eu-west-1": "Ireland"}
 ACCOUNT_KEY = {"csm_assignments": "_id", "intelligence_current": "_id"}
 ACCOUNT_SCOPED = ("csm_assignments", "activities", "contact_relationships", "health_scores", "health_current",
                   "tasks", "playbook_executions", "success_plans", "survey_distributions", "survey_responses",
-                  "survey_messages", "intelligence_current", "renewal_assessments", "csqls")
+                  "survey_messages", "intelligence_current", "renewal_assessments", "csqls",
+                  "survey_projection_state")  # V2 Phase 10: one per projected survey result
 
 _cell: str | None = None
 
