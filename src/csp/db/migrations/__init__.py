@@ -139,6 +139,17 @@ def _roles_automations_playbooks(db: Database) -> None:
     db.playbook_executions.create_index([("test", 1), ("status", 1)])
 
 
+
+def _survey_projection(db: Database) -> None:
+    """V2 Phase 10 (CSP-D-173, CSP-D-188): survey results to the CRM. Outbox entries gain `record_id` (the CRM path id
+    of a survey projection; None for the account write-backs queued before this step), and
+    `survey_projection_state` keeps each projected record's last sent fingerprint, version and delivery status."""
+    db.crm_outbox.update_many({"record_id": {"$exists": False}}, {"$set": {"record_id": None}})
+    db.crm_outbox.create_index([("kind", 1), ("record_id", 1)])
+    db.survey_projection_state.create_index([("survey_id", 1)])
+    db.survey_projection_state.create_index([("kind", 1)])
+
+
 STEPS: list[Step] = [
     Step(1, "v1_baseline", _v1_baseline),
     Step(2, "schema_migrations_index", _migrations_index),
@@ -150,6 +161,7 @@ STEPS: list[Step] = [
     Step(8, "health_studio", _health_studio),
     Step(9, "tenant_integrations", _tenant_integrations),
     Step(10, "roles_automations_playbooks", _roles_automations_playbooks),
+    Step(11, "survey_projection", _survey_projection),
 ]
 
 LATEST = STEPS[-1].number

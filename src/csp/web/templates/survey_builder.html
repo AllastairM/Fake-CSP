@@ -14,6 +14,18 @@
     {% if can_send %}<a class="btn" href="/surveys/{{ s._id }}/send">Send</a>{% endif %}
   </div>
 </div>
+{% if crm_sync.total %}
+<section class="card" aria-labelledby="crm-sync-h">
+  <h2 id="crm-sync-h">Results in the CRM</h2>
+  <p class="small muted">The CRM shows this survey's results read-only on account, site and contact pages: scores, answers and invitation status, and the contact only for named surveys. Results of surveys that hide the person go after the day they were given. Fully anonymous responses are never sent.</p>
+  <p>{% for k, n in crm_sync.counts | dictsort %}{% if k == 'sent' %}<span class="badge good">&#10003; Sent {{ n }}</span>{% elif k == 'failed' %}<span class="badge bad">&#10007; Failed {{ n }}</span>{% elif k == 'superseded' %}<span class="badge">&#8635; Replaced by a newer version {{ n }}</span>{% else %}<span class="badge warn">&#8987; Waiting to send {{ n }}</span>{% endif %} {% endfor %}
+  {% if crm_sync.last_sent_on %}<span class="small muted">Last sent {{ fdt(crm_sync.last_sent_on) }}</span>{% endif %}</p>
+  {% if crm_sync.failed %}<ul class="plain">{% for o in crm_sync.failed %}
+    <li><span class="mono">{{ o.record_id }}</span> · {{ o.attempts }} attempt{{ 's' if o.attempts != 1 }} · {{ o.last_error }}
+      {% if can_retry_sync %}<form method="post" action="/integration-health/outbox/{{ o._id }}/retry" class="inline">{{ csrf_input() }}<button class="btn small" type="submit">Retry</button></form>{% endif %}</li>
+  {% endfor %}</ul>{% endif %}
+</section>
+{% endif %}
 
 {% if not home %}
 <div class="flash info">Surveys are changed in the tenant's home region ({{ home_region }}). This region shows the versions published there.</div>

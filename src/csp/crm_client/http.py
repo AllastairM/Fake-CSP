@@ -276,6 +276,21 @@ class HttpCrmClient:
         data = self._request("POST", "/opportunities/expansion", acting, body=body, idempotency_key=body["csql_id"])
         return self._checked(data, "ExpansionOpportunityResult", False, "expansion")
 
+    def put_survey(self, acting, survey_id, body, idempotency_key) -> dict:
+        self._check_body("SurveyWrite", body)
+        data = self._request("PUT", f"/surveys/{survey_id}", acting, body=body, idempotency_key=idempotency_key)
+        return self._checked(data, "SurveyProjectionResult", False, "survey")
+
+    def put_survey_result(self, acting, result_id, body, idempotency_key) -> dict:
+        self._check_body("SurveyResultWrite", body)
+        data = self._request("PUT", f"/survey-results/{result_id}", acting, body=body,
+                             idempotency_key=idempotency_key)
+        return self._checked(data, "SurveyProjectionResult", False, "survey-result")
+
+    def survey_versions(self, acting, obj, after=None, limit=500) -> dict:
+        return self._get("/survey-sync/versions", acting, "SurveyVersionPage",
+                         params={"object": obj, "after": after, "limit": limit})
+
     @staticmethod
     def _check_body(schema: str, body: dict) -> None:
         """Never send the CRM a write the contract does not allow (e.g. an extra field)."""

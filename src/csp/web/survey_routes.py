@@ -23,6 +23,7 @@ from ..services import (
     survey_inapp,
     survey_logic,
     survey_mail,
+    survey_projection,
     survey_questions,
     survey_responses,
     survey_sends,
@@ -278,6 +279,8 @@ async def survey_detail(request: Request, survey_id: str, q: str = ""):
                   segment_fields=playbooks.SEGMENT_FIELDS, filter_values=survey_logic.filter_values(db),
                   describe_eligibility=survey_logic.describe_eligibility, schedule_days=survey_logic.SCHEDULE_DAYS,
                   audiences=survey_sends.audience_options(db),
+                  crm_sync=survey_projection.sync_status(db, survey_id),
+                  can_retry_sync=can(user, "integration_health", "write"),
                   pending=len(fanout.survey_pending(db, survey_id)) if home and _other_regions(request) else 0)
 
 

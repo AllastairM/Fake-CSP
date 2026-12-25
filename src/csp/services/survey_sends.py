@@ -45,6 +45,9 @@ STATUSES = {"pending": "Waiting to send", "sent": "Sent", "delivered": "Delivere
             "failed": "Failed"}
 OPEN = ("pending", "sent", "delivered", "opened")
 MAX_ACCOUNTS = 200
+# CSP-D-174: every invitation and reminder tells respondents not to include health information. The platform adds it
+# after the tenant's own text, which cannot remove it; the survey form says the same.
+RESPONDENT_NOTICE = "Please do not include health, payment or identity information in your answers."
 MAX_RECIPIENTS = 1000
 DEFAULT_SETTINGS = {"quiet_days": 30, "max_account_link_responses": 50}
 LINK_NOTE = "[survey link]"
@@ -204,7 +207,8 @@ def queue_message(db: Database, dist: dict, kind: str, now: datetime) -> str:
            "from_name": ident["from_name"][:80], "reply_to": ident["reply_to"][:200],
            "branding_version": (brand_version or {}).get("_id"),
            "survey_id": dist["survey_id"], "account_id": dist["account_id"], "kind": kind, "to": dist["to"],
-           "subject": subject[:200], "body": surveys.render_text(v["email_body"], values)[:5000], "link": link,
+           "subject": subject[:200],
+           "body": surveys.render_text(v["email_body"], values)[:4900] + "\n\n" + RESPONDENT_NOTICE, "link": link,
            "status": "queued", "sender": survey_mail.describe(db)["name"], "created_at": now, "sent_at": None,
            "error": None,
            "data_region": dist.get("data_region")}

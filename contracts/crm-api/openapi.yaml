@@ -1,8 +1,8 @@
 openapi: 3.1.0
 info:
   title: Fake-CRM service API for Fake-CSP
-  version: 1.4.0
-  summary: "What the CSP needs from the CRM. Implemented by Fake-CRM at /api/service/v1. 1.1.0 adds object_scopes to the access grant; 1.2.0 adds the product split to ARR movements; 1.3.0 documents the migration-only success plan and risk play records and adds objective evidence and risk play updates to them; 1.4.0 adds the optional region filter to batch sync."
+  version: 1.5.0
+  summary: "What the CSP needs from the CRM. Implemented by Fake-CRM at /api/service/v1. 1.1.0 adds object_scopes to the access grant; 1.2.0 adds the product split to ARR movements; 1.3.0 documents the migration-only success plan and risk play records and adds objective evidence and risk play updates to them; 1.4.0 adds the optional region filter to batch sync; 1.5.0 adds the fourth write, the survey result projection, with its reconciliation read."
   description: |
     Status: **draft for Phase 1 review.** Fake-CRM implements this in guide Phase 3 through
     its own pull requests. Rules that shapes cannot express are in
@@ -17,8 +17,11 @@ info:
       engineering notes, call content, quota. A contract test fails if a schema gains one.
     * **Commercial fields** are `null` and listed in `redacted_fields` when the acting
       user may not read them.
-    * **Only three writes:** CSM assignment projection, health summary projection, CSQL
-      expansion opportunity (PRD 14.2). All need `Idempotency-Key`.
+    * **Only four writes:** CSM assignment projection, health summary projection, CSQL
+      expansion opportunity (PRD 14.2), and since 1.5.0 the survey result projection (survey
+      header and result; CRM PRD 8.10, addendum section 6). All need `Idempotency-Key`.
+      Survey results are read-only in the CRM: no CRM user or API can change them, and
+      nothing is written back to the CSP.
     * **Versioning:** breaking changes get `/api/service/v2`.
 servers:
   - url: https://fake-crm.example/api/service/v1
@@ -261,6 +264,78 @@ paths:
         "403": {$ref: "#/components/responses/Error"}
         "409": {$ref: "#/components/responses/Error"}
         "415": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
+  /surveys/{survey_id}:
+    put:
+      tags: [projections]
+      operationId: putSurvey
+      summary: Project a survey's header (name, type, metric, anonymity, status, current version). Context `integration`. Since 1.5.0
+      description: >-
+        Part of the survey result projection (CRM PRD 8.10, FR-087). Upsert by the CSP survey id. A write whose
+        `survey_version` is not greater than the stored one is refused with 409 `version_conflict` and the stored
+        version; a repeat with the same `Idempotency-Key` and body returns the stored response with `replayed: true`.
+        Drafts are never sent.
+      parameters:
+        - {name: survey_id, in: path, required: true, schema: {type: string, pattern: "^srv_[A-Za-z0-9_]+$", maxLength: 64}}
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/RequestId"
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: "#/components/schemas/SurveyWrite"}}}
+      responses:
+        "200": {description: Stored (or already stored with this key), content: {application/json: {schema: {$ref: "#/components/schemas/SurveyProjectionResult"}}}}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "415": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
+  /survey-results/{result_id}:
+    put:
+      tags: [projections]
+      operationId: putSurveyResult
+      summary: Project one survey result to the account, site and (named surveys only) contact. Context `integration`. Since 1.5.0
+      description: >-
+        CRM PRD 8.10 (FR-087 to FR-091), addendum section 6. A result is a named contact's invitation, keyed by the
+        CSP invitation id (`sdi_`), which carries the response once it arrives; or a response with no contact
+        invitation (a shared link, an in-app prompt, or any response to a survey that hides the person), keyed by
+        the CSP response id (`srr_`). Upsert by that id with a monotonic `result_version`: an older or repeated
+        version is refused with 409 `version_conflict`, so reprocessing never creates a duplicate and an older event
+        never overwrites a newer one. A result of a survey that hides the person (`anonymity: hide_person`) carries
+        the account and site but never `contact_id`, never an `invitation` and never `completed_at` (the day only);
+        such a body is rejected with 422. Fully anonymous CSP responses keep no account and are never sent.
+        `contact_id` must be a contact of the account or site; `site_id` must be a Site account.
+      parameters:
+        - {name: result_id, in: path, required: true, schema: {type: string, pattern: "^(sdi|srr)_[A-Za-z0-9_]+$", maxLength: 64}}
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/RequestId"
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: "#/components/schemas/SurveyResultWrite"}}}
+      responses:
+        "200": {description: Stored (or already stored with this key), content: {application/json: {schema: {$ref: "#/components/schemas/SurveyProjectionResult"}}}}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "415": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
+  /survey-sync/versions:
+    get:
+      tags: [projections]
+      operationId: listSurveyProjectionVersions
+      summary: Ids and versions of the stored survey projections, for reconciliation. Context `integration`. Since 1.5.0
+      description: >-
+        In id order, `limit` per page; pass the last page's `next_after` as `after`. The CSP re-sends any record that
+        is missing here or older than its own. The first page (no `after`) also lists under `resend` the records a
+        CRM administrator asked to have re-sent after a refused sync; a record leaves that list once a sync of it is
+        stored.
+      parameters:
+        - {name: object, in: query, required: true, schema: {enum: [survey, survey_result]}}
+        - {name: after, in: query, schema: {type: string, maxLength: 64}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 1000, default: 500}}
+        - $ref: "#/components/parameters/RequestId"
+      responses:
+        "200": {description: One page, content: {application/json: {schema: {$ref: "#/components/schemas/SurveyVersionPage"}}}}
+        "403": {$ref: "#/components/responses/Error"}
         "422": {$ref: "#/components/responses/Error"}
 components:
   securitySchemes:
@@ -933,3 +1008,128 @@ components:
         stage: {const: Qualification}
         created_at: {$ref: "#/components/schemas/DateTime"}
         replayed: {type: boolean}
+    SurveyWrite:
+      type: object
+      description: Since 1.5.0. A survey's header as the CRM shows it next to its results.
+      required: [name, survey_type, metric, anonymity, status, survey_version]
+      additionalProperties: false
+      properties:
+        name: {type: string, minLength: 1, maxLength: 200}
+        survey_type: {type: string, minLength: 1, maxLength: 40, examples: [nps, csat, ces, onboarding, custom]}
+        metric: {enum: [nps, csat, ces, none]}
+        anonymity: {enum: [none, hide_person, anonymous], description: "none: named; hide_person: account kept, respondent never; anonymous: no account or respondent (its results are never sent)"}
+        status: {enum: [published, paused, archived]}
+        current_version: {type: [integer, "null"], minimum: 1, description: The survey's current published version number}
+        csp_url: {type: [string, "null"], format: uri, maxLength: 500}
+        survey_version: {$ref: "#/components/schemas/Version"}
+      examples:
+        - name: Quarterly NPS
+          survey_type: nps
+          metric: nps
+          anonymity: none
+          status: published
+          current_version: 2
+          csp_url: https://fake-csp.example/surveys/srv_01JF3S0A1B2C3D4E5F6G7H8J9K
+          survey_version: 4
+    SurveyInvitation:
+      type: object
+      description: Since 1.5.0. A named contact's invitation. Never present for a survey that hides the person.
+      required: [invitation_id, channel, status]
+      additionalProperties: false
+      properties:
+        invitation_id: {type: string, pattern: "^sdi_[A-Za-z0-9_]+$", maxLength: 64}
+        channel: {enum: [email, link, in_app, playbook]}
+        status: {enum: [pending, sent, delivered, invited, opened, responded, dismissed, expired, cancelled, failed]}
+        sent_at: {type: [string, "null"], format: date-time}
+        opened_at: {type: [string, "null"], format: date-time}
+        responded_at: {type: [string, "null"], format: date-time}
+        expires_at: {type: [string, "null"], format: date-time}
+    SurveyAnswer:
+      type: object
+      required: [question_key, question_text, kind]
+      additionalProperties: false
+      properties:
+        question_key: {type: string, minLength: 1, maxLength: 40}
+        question_text: {type: string, minLength: 1, maxLength: 500}
+        kind: {enum: [rating, single, multiple, text]}
+        value:
+          description: A rating, the chosen option, the chosen options (at most 10 of 200 characters), or free text (at most 2000 characters). Null when unanswered.
+          type: [integer, number, string, array, "null"]
+          items: {type: string, maxLength: 200}
+          maxLength: 2000
+          maxItems: 10
+    SurveyResponse:
+      type: object
+      description: Since 1.5.0. The submitted response, exactly as stored for its published version.
+      required: [response_id, completed_on]
+      additionalProperties: false
+      properties:
+        response_id: {type: string, pattern: "^srr_[A-Za-z0-9_]+$", maxLength: 64}
+        completed_on: {$ref: "#/components/schemas/DateValue"}
+        completed_at: {type: [string, "null"], format: date-time, description: Named surveys only; null when the person is hidden}
+        score: {type: [integer, "null"], minimum: 0, maximum: 10, description: "The survey metric's score: NPS 0-10, CSAT 1-5, CES 1-7"}
+        category: {type: [string, "null"], maxLength: 40, examples: [Promoter, Passive, Detractor]}
+        answers: {type: array, maxItems: 25, items: {$ref: "#/components/schemas/SurveyAnswer"}}
+    SurveyResultWrite:
+      type: object
+      description: Since 1.5.0. One survey result (see `PUT /survey-results/{result_id}`).
+      required: [survey_id, survey_version_id, survey_version, anonymity, account_id, result_version]
+      additionalProperties: false
+      properties:
+        survey_id: {type: string, pattern: "^srv_[A-Za-z0-9_]+$", maxLength: 64}
+        survey_version_id: {type: string, pattern: "^srvv_[A-Za-z0-9_]+$", maxLength: 64}
+        survey_version: {$ref: "#/components/schemas/Version"}
+        anonymity: {enum: [none, hide_person]}
+        account_id: {type: string, pattern: "^acc_[A-Za-z0-9_]+$"}
+        site_id: {type: [string, "null"], pattern: "^acc_[A-Za-z0-9_]+$", description: The Site account answered for, when it is not the account itself}
+        contact_id: {type: [string, "null"], pattern: "^con_[A-Za-z0-9_]+$", description: Named surveys only}
+        invitation: {oneOf: [{$ref: "#/components/schemas/SurveyInvitation"}, {type: "null"}]}
+        response: {oneOf: [{$ref: "#/components/schemas/SurveyResponse"}, {type: "null"}]}
+        csp_url: {type: [string, "null"], format: uri, maxLength: 500}
+        result_version: {$ref: "#/components/schemas/Version"}
+      examples:
+        - survey_id: srv_01JF3S0A1B2C3D4E5F6G7H8J9K
+          survey_version_id: srvv_01JF3S0B1C2D3E4F5G6H7J8K9M
+          survey_version: 2
+          anonymity: none
+          account_id: acc_00007
+          site_id: null
+          contact_id: con_00031
+          invitation: {invitation_id: sdi_01JF3S1C2D3E4F5G6H7J8K9M0N, channel: email, status: responded, sent_at: "2026-12-01T15:00:00Z", opened_at: "2026-12-02T09:12:00Z", responded_at: "2026-12-02T09:15:00Z", expires_at: null}
+          response:
+            response_id: srr_01JF3S2D3E4F5G6H7J8K9M0N1P
+            completed_on: "2026-12-02"
+            completed_at: "2026-12-02T09:15:00Z"
+            score: 9
+            category: Promoter
+            answers:
+              - {question_key: q1, question_text: "How likely are you to recommend us?", kind: rating, value: 9}
+              - {question_key: q2, question_text: "What is the main reason for your score?", kind: text, value: Onboarding was quick}
+          csp_url: https://fake-csp.example/surveys/srv_01JF3S0A1B2C3D4E5F6G7H8J9K/results
+          result_version: 3
+    SurveyProjectionResult:
+      type: object
+      required: [id, stored_version, stored_at]
+      additionalProperties: false
+      properties:
+        id: {type: string, pattern: "^(srv|sdi|srr)_"}
+        stored_version: {$ref: "#/components/schemas/Version"}
+        stored_at: {$ref: "#/components/schemas/DateTime"}
+        replayed: {type: boolean, description: True when this Idempotency-Key was already processed}
+    SurveyVersionPage:
+      type: object
+      required: [object, items, next_after, resend]
+      additionalProperties: false
+      properties:
+        object: {enum: [survey, survey_result]}
+        items:
+          type: array
+          items:
+            type: object
+            required: [id, version]
+            additionalProperties: false
+            properties:
+              id: {type: string}
+              version: {$ref: "#/components/schemas/Version"}
+        next_after: {type: [string, "null"]}
+        resend: {type: array, items: {type: string}, description: First page only; records a CRM administrator asked to have re-sent}

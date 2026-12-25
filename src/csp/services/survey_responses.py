@@ -219,6 +219,8 @@ def after_response(db: Database, dist: dict, resp: dict, now: datetime) -> None:
             workflow.notify(db, [owner], "survey", f"Negative survey response: {workflow.account_name(db, aid)}",
                             f"{resp['survey_name']}: {resp['category'] or 'negative comment'}",
                             f"/surveys/responses/{resp['_id']}", aid, f"survey_negative:{resp['_id']}", now)
+    from . import survey_projection  # V2 Phase 10: the result goes to the CRM (hidden ones after their day)
+    survey_projection.after_response(db, dist, resp)
     ex_id = (dist.get("source") or {}).get("execution_id")
     if ex_id:  # a playbook step that waits for this survey moves on (it reads the result itself)
         from . import executions

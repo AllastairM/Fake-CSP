@@ -24,7 +24,7 @@ def overview(db: Database, crm: CrmClient) -> dict:
         "rejections_24h": db.event_rejections.count_documents({"received_at": {"$gte": now - timedelta(days=1)}}),
         "outbox": outbox.counts(db),
         "outbox_failed": list(db.crm_outbox.find({"status": "failed"},
-                                                 {"kind": 1, "account_id": 1, "attempts": 1, "last_error": 1,
+                                                 {"kind": 1, "account_id": 1, "record_id": 1, "attempts": 1, "last_error": 1,
                                                   "created_at": 1}).sort("created_at", -1).limit(20)),
         "checkpoints": list(db.sync_checkpoints.find({}, {"watermark": 1, "cursor": 1, "last_success_at": 1,
                                                           "last_error": 1, "lease_owner": 1}).sort("_id", 1)),

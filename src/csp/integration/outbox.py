@@ -1,4 +1,4 @@
-"""Outbox for the three CSP -> CRM write-backs (guide Phase 3; CRM API contract section 5).
+"""Outbox for the CSP -> CRM write-backs (guide Phase 3; CRM API contract section 5; V2 Phase 10).
 
 A CSP action never calls the CRM inline. It records the intended write in
 `crm_outbox` (with an audit entry) and returns; the worker delivers it.
@@ -8,6 +8,9 @@ A CSP action never calls the CRM inline. It records the intended write in
   delivery is a replay and an older write can never overwrite a newer one.
 * A CSQL is keyed by its `csql_id`: queuing the same CSQL twice returns the first
   entry, and the CRM creates at most one opportunity for it.
+* Survey headers and survey results (contract 1.5.0) carry a per-record version the
+  same way; `record_id` is the CRM path id (survey, invitation or response id). They
+  are queued by `services.survey_projection` only.
 
 Outcomes: sent; superseded (409 version_conflict: the CRM already holds a newer
 version); failed (other 409s, 400/422, 403/404, or 8 attempts used up). CRM outages are
@@ -26,7 +29,8 @@ from ..audit import audit
 from ..crm_client import CrmClient, CrmConflict, CrmError, CrmRejected, CrmUnavailable, integration
 from ..db import new_id, utcnow
 
-KINDS = ("csm_assignment", "health_summary", "csql")
+KINDS = ("csm_assignment", "health_summary", "csql", "survey", "survey_result")
+SURVEY_KINDS = ("survey", "survey_result")
 MAX_ATTEMPTS = 8
 LEASE = timedelta(minutes=2)
 FIRST_BACKOFF_S, MAX_BACKOFF_S = 30, 3600
@@ -44,9 +48,11 @@ def _next_version(db: Database, kind: str, account_id: str) -> int:
     return int(doc["seq"])
 
 
-def _queue(db: Database, user, kind: str, account_id: str, body: dict, key: str) -> dict:
+def _queue(db: Database, user, kind: str, account_id: str | None, body: dict, key: str,
+           record_id: str | None = None) -> dict:
     now = utcnow()
-    doc = {"_id": new_id("obx"), "kind": kind, "account_id": account_id, "body": body, "idempotency_key": key,
+    doc = {"_id": new_id("obx"), "kind": kind, "account_id": account_id, "record_id": record_id, "body": body,
+           "idempotency_key": key,
            "status": "pending", "attempts": 0, "next_attempt_at": now, "lease_owner": None, "lease_expires_at": None,
            "last_error": None, "result": None, "created_at": now, "created_by": getattr(user, "id", None),
            "created_by_crm_user_id": getattr(user, "crm_user_id", None)}
@@ -54,9 +60,23 @@ def _queue(db: Database, user, kind: str, account_id: str, body: dict, key: str)
         db.crm_outbox.insert_one(doc)
     except DuplicateKeyError:
         return db.crm_outbox.find_one({"kind": kind, "idempotency_key": key})
-    audit(db, user, f"{kind}_writeback_queued", "account", account_id,
-          detail={"outbox_id": doc["_id"], "idempotency_key": key})
+    obj, rid = _audit_target(doc)
+    audit(db, user, f"{kind}_writeback_queued", obj, rid, detail={"outbox_id": doc["_id"], "idempotency_key": key})
     return doc
+
+
+def _audit_target(entry: dict) -> tuple[str, str | None]:
+    """Account write-backs are audited on the account; survey projections on the survey (never on a response,
+    whose id must not be tied to a time: CSP-D-148)."""
+    if entry["kind"] in SURVEY_KINDS:
+        return "survey", entry["body"].get("survey_id") or entry.get("record_id")
+    return "account", entry["account_id"]
+
+
+def queue_survey(db: Database, kind: str, record_id: str, account_id: str | None, body: dict, version: int) -> dict:
+    """Used by services.survey_projection, which builds the body and takes the version."""
+    prefix = "srv" if kind == "survey" else "sres"
+    return _queue(db, None, kind, account_id, body, f"{prefix}-{record_id}-v{version}", record_id=record_id)
 
 
 def queue_csm_assignment(db: Database, user, account_id: str, primary_csm_id: str | None, reason: str,
@@ -101,6 +121,10 @@ def _send(crm: CrmClient, entry: dict) -> dict:
         return crm.put_csm_assignment(acting, entry["account_id"], entry["body"], entry["idempotency_key"])
     if entry["kind"] == "health_summary":
         return crm.put_health_summary(acting, entry["account_id"], entry["body"], entry["idempotency_key"])
+    if entry["kind"] == "survey":
+        return crm.put_survey(acting, entry["record_id"], entry["body"], entry["idempotency_key"])
+    if entry["kind"] == "survey_result":
+        return crm.put_survey_result(acting, entry["record_id"], entry["body"], entry["idempotency_key"])
     return crm.create_expansion(acting, entry["body"])
 
 
@@ -116,7 +140,8 @@ def _close(db: Database, entry: dict, status: str, now: datetime, error: str | N
         detail["error"] = error[:300]
     if result:
         detail.update({k: result[k] for k in ("stored_version", "opportunity_id", "replayed") if k in result})
-    audit(db, None, f"{entry['kind']}_writeback_{status}", "account", entry["account_id"], detail=detail)
+    obj, rid = _audit_target(entry)
+    audit(db, None, f"{entry['kind']}_writeback_{status}", obj, rid, detail=detail)
     if entry["kind"] == "csm_assignment":  # guide Phase 4: the assignment shows whether the CRM has it
         from ..services.assignments import on_projection
         on_projection(db, entry, status)
@@ -126,6 +151,9 @@ def _close(db: Database, entry: dict, status: str, now: datetime, error: str | N
     elif entry["kind"] == "csql":  # guide Phase 7: the CSQL follows its CRM opportunity
         from ..services.expansion import on_outbox
         on_outbox(db, entry, status)
+    elif entry["kind"] in SURVEY_KINDS:  # V2 Phase 10: the survey's CRM sync status
+        from ..services.survey_projection import on_outbox as on_survey_outbox
+        on_survey_outbox(db, entry, status)
 
 
 def deliver(db: Database, crm: CrmClient, worker: str = "worker", now_fn=utcnow, limit: int = 50) -> dict[str, int]:

@@ -141,7 +141,7 @@ def _customer_of(live, csm: str) -> dict:
 
 def test_every_read_matches_the_contract(live):
     meta = live.crm.get_meta()
-    assert meta["contract_version"] == "1.4.0"
+    assert meta["contract_version"] == "1.5.0"
     csm = live.as_user("usr_csm1")
     access = live.crm.get_access(csm)
     page = live.crm.list_accounts(csm, limit=50)
@@ -768,3 +768,60 @@ def test_success_plans_and_risk_plays_move_from_the_real_crm(live, user):
     page = crm_ui.get(f"/accounts/{play['account_id']}?tab=success").text
     assert "open playbook" in page and "moved to the CSP" in page
     assert "Open at-risk playbook" not in page and 'value="risk_update"' not in page
+
+
+# ---- V2 Phase 10: survey results (contract 1.5.0, CSP-D-188, Fake-CRM T-32) ---------------------------------
+
+def _live_result(live, rid: str, anonymity: str = "none", **over) -> dict:
+    acc = _customer_of(live, "usr_csm1")["_id"]
+    con = live.store.account_contacts.find_one({"account_id": acc})["contact_id"]
+    named = anonymity == "none"
+    body = {"survey_id": "srv_LIVE0001", "survey_version_id": "srvv_LIVE0001", "survey_version": 1,
+            "anonymity": anonymity, "account_id": acc, "site_id": None, "contact_id": con if named else None,
+            "invitation": {"invitation_id": rid, "channel": "email", "status": "responded",
+                           "sent_at": "2026-12-01T15:00:00Z", "opened_at": None,
+                           "responded_at": "2026-12-02T09:15:00Z", "expires_at": None} if named else None,
+            "response": {"response_id": "srr_LIVE0001" if named else rid, "completed_on": "2026-12-02",
+                         "completed_at": "2026-12-02T09:15:00Z" if named else None, "score": 9,
+                         "category": "Promoter",
+                         "answers": [{"question_key": "q2", "question_text": "Main reason for your score",
+                                      "kind": "text", "value": "Synthetic live comment"}]},
+            "csp_url": None}
+    body.update(over)
+    return body
+
+
+def test_survey_results_reach_the_real_crm_once_and_read_only(live):
+    from csp.services import survey_projection
+    db = live.csp_db
+    sid = db.surveys.find_one({"status": "published"})["_id"]
+    assert survey_projection.project_survey(db, sid)
+    assert survey_projection._offer(db, "survey_result", "sdi_LIVE0001", _live_result(live, "sdi_LIVE0001"))
+    assert survey_projection._offer(db, "survey_result", "srr_HIDE0001", _live_result(live, "srr_HIDE0001",
+                                                                                      "hide_person"))
+    assert not survey_projection._offer(db, "survey_result", "sdi_LIVE0001", _live_result(live, "sdi_LIVE0001"))
+    assert outbox.deliver(db, live.crm) == {"sent": 3}
+    stored = live.store.survey_results.find_one({"_id": "sdi_LIVE0001"})
+    assert stored["contact_id"] and stored["response"]["answers"][0]["value"] == "Synthetic live comment"
+    hidden = live.store.survey_results.find_one({"_id": "srr_HIDE0001"})
+    assert hidden["contact_id"] is None and hidden["invitation"] is None
+    assert live.store.survey_projections.find_one({"_id": sid})
+    # a body that would identify a hidden respondent is refused by the CRM and shows as failed in both systems
+    bad = _live_result(live, "srr_HIDE0002", "hide_person")
+    bad["contact_id"] = _live_result(live, "x")["contact_id"]
+    survey_projection._offer(db, "survey_result", "srr_HIDE0002", bad)
+    assert outbox.deliver(db, live.crm) == {"failed": 1}
+    assert db.survey_projection_state.find_one({"_id": "srr_HIDE0002"})["status"] == "failed"
+    assert live.store.sync_events.find_one({"connector": "csp_surveys", "external_id": "srr_HIDE0002",
+                                            "status": "failed"})
+    # the reconciliation read lists what the CRM holds, and what a CRM administrator asked to have re-sent
+    page = live.crm.survey_versions(integration(), "survey_result")
+    assert page["items"] == [{"id": "sdi_LIVE0001", "version": 1}, {"id": "srr_HIDE0001", "version": 1}]
+    assert page["resend"] == [] and page["next_after"] is None
+    from crm.services import integrations as crm_integrations
+    event = live.store.sync_events.find_one({"connector": "csp_surveys", "status": "failed"})
+    admin = CrmUser.from_doc(live.store.users.find_one({"_id": "usr_admin"}))
+    crm_integrations.retry(live.store, admin, event["_id"])
+    assert live.crm.survey_versions(integration(), "survey_result")["resend"] == ["srr_HIDE0002"]
+    assert live.crm.survey_versions(integration(), "survey")["items"][0]["id"] == sid
+    assert live.store.audit_log.count_documents({"action": "survey_result_projection"}) == 2
