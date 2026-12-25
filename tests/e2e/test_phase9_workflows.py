@@ -1,6 +1,7 @@
 """V2 Phase 9 workflows through the browser (addendum §3.1, §4.1, §2.2; CSP-D-176), for a CS Leader (Elena
 Petrova), a CS Manager (Erik Lund) and a CS Ops user (Tessa Wright)."""
 import re
+import secrets
 
 import pytest
 
@@ -42,7 +43,8 @@ def test_automation_with_schedule_and_otherwise_branch_from_the_editor(sign_in, 
     page = sign_in(name)
     page.goto("/automation/new")
     page.evaluate("document.querySelectorAll('details').forEach(d => { d.open = true; })")
-    page.fill("#f-name", f"E2E otherwise {name}")
+    # a fresh name each run: automation names are unique, and a rehearsal keeps earlier runs' data (CSP-D-175)
+    page.fill("#f-name", f"E2E otherwise {name} {secrets.token_hex(3)}")
     page.select_option("#f-trig", "schedule")
     page.select_option("#s-freq", "daily")
     page.fill("#s-hour", "6")

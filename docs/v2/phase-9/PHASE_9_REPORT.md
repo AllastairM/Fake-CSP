@@ -8,17 +8,19 @@ Date: 2026-12-23.
 |---|---|---|
 | Fake-CSP | `feature/v2-phase-9-roles-automations-playbooks` | `main` at d3d3383 (addendum decisions merged, PR #43) |
 
-Committed on the branch; not pushed, no pull request. Fake-CRM and the contract are unchanged.
+Merged in PR #49; rehearsed in us-east-2 on 2026-12-24. Fake-CRM and the contract are unchanged.
 
 ## 1. Phase name and status
 
 V2 Phase 9, Roles, automations and playbooks (V2 guide, added by CSP-D-179; builds CSP-D-169 to CSP-D-172 and
 CSP-D-176, CSP-D-177).
 
-**Built, tested and merged (PR #49); the gate is not passed yet.** Every in-process and end-to-end criterion passes
-(section 12), and CI on PR #49 passed (lint, tests and audit; real MongoDB; Playwright). The project owner accepted
-CSP-D-181 to CSP-D-186 as built, with no changes, on 2026-12-24. For the gate the owner chose to run the us-east-2
-rehearsal (CSP-D-175) now and accept the gate once each workflow is verified there; Phase 10 waits for that.
+**Built, tested, merged (PR #49) and rehearsed; the gate is passed.** Every in-process and end-to-end criterion
+passes (section 12), and CI on PR #49 passed (lint, tests and audit; real MongoDB; Playwright). The project owner
+accepted CSP-D-181 to CSP-D-186 as built, with no changes, on 2026-12-24, and chose to accept the gate once each
+workflow was verified in the us-east-2 rehearsal (CSP-D-175). The rehearsal ran on 2026-12-24: all 14 Playwright
+workflow tests passed against it ([evidence](evidence/rehearsal-us-east-2-2026-12-24.md)), and it was removed the
+same day.
 
 ## 2. Requirements addressed
 
@@ -37,7 +39,7 @@ rehearsal (CSP-D-175) now and accept the gate once each workflow is verified the
 | Authorization through the UI and the API | `/api/v1` automations and playbooks (CSP-D-186); tests through pages, API and browser |
 | Persistence across sign-out and restart | `test_configuration_and_runs_survive_sign_out_and_restart` |
 | Playwright end-to-end job (CSP-D-176) | `tests/e2e/`, the `e2e` CI job, `playwright==1.66.1` in `requirements-dev.txt` |
-| Rehearsal verification (CSP-D-175) | Not run (section 11) |
+| Rehearsal verification (CSP-D-175) | `evidence/rehearsal-us-east-2-2026-12-24.md`; `CSP_E2E_BASE_URL` in `tests/e2e/conftest.py` |
 
 ## 3. Files created
 
@@ -46,6 +48,8 @@ rehearsal (CSP-D-175) now and accept the gate once each workflow is verified the
 - `tests/e2e/conftest.py`, `tests/e2e/test_phase9_workflows.py`: the end-to-end harness (a real server with the
   synthetic seed and fake CRM, headless Chromium) and 5 workflow tests (14 cases).
 - `docs/v2/phase-9/PHASE_9_REPORT.md` (this report).
+- `docs/v2/phase-9/evidence/rehearsal-us-east-2-2026-12-24.md`: the rehearsal's deployment, checks, workflow results
+  and removal.
 
 ## 4. Files modified
 
@@ -69,6 +73,10 @@ rehearsal (CSP-D-175) now and accept the gate once each workflow is verified the
   `intelligence_settings.html`.
 - `docs/phase-1/ROLE_MAPPING.md` (§1, §3, §5, §6), `docs/DECISIONS.md` (CSP-D-181 to CSP-D-186).
 - `.github/workflows/ci.yml` (the `e2e` job), `requirements-dev.txt`.
+- After the merge, for the rehearsal: `tests/e2e/conftest.py` runs the same tests against a deployed address when
+  `CSP_E2E_BASE_URL` is set (dev sign-in there, its self-signed certificate accepted, longer timeouts);
+  `tests/e2e/test_phase9_workflows.py` gives the scheduled automation a unique name, so a rerun on the same
+  database does not hit the name rule.
 - Tests updated for the new roles: `test_automations`, `test_dashboards`, `test_intelligence`,
   `test_phase10_security`, `test_phase8_pages`, `test_real_mongo`, `test_renewals_expansion`, `test_reports`,
   `test_security`, `test_seed_and_pages`, `test_survey_pages`.
@@ -97,6 +105,8 @@ rehearsal (CSP-D-175) now and accept the gate once each workflow is verified the
 - `pytest` (full suite) and `CSP_TEST_VIA_MIGRATION=1 pytest`
 - `CSP_TEST_MONGODB_URI=mongodb://localhost:27017 pytest -m "real_mongo or performance"`
 - `CSP_E2E=1 pytest tests/e2e` (Playwright, headless Chromium, against a local server with the synthetic seed)
+- `CSP_E2E=1 CSP_E2E_BASE_URL=https://<LoadBalancerDns> pytest tests/e2e` (the same tests against the us-east-2
+  rehearsal)
 - `pip_audit -r requirements.txt` and `pip_audit -r requirements-dev.txt`
 
 ## 8. Tests passed and failed
@@ -107,6 +117,7 @@ rehearsal (CSP-D-175) now and accept the gate once each workflow is verified the
 | `CSP_TEST_VIA_MIGRATION=1 pytest` | 1080 | 1053 | 0 | 0 | 27 |
 | `CSP_TEST_MONGODB_URI=mongodb://localhost:27017 pytest -m "real_mongo or performance"` | 16 | 16 | 0 | 0 | 0 |
 | `CSP_E2E=1 pytest tests/e2e` (Playwright, headless Chromium) | 14 | 14 | 0 | 0 | 0 |
+| The same against the us-east-2 rehearsal (2026-12-24) | 14 | 14 | 0 | 0 | 0 |
 
 - The 27 skips in the first two runs are the 14 browser tests (they run with `CSP_E2E=1`, fourth row) and the 13
   real-MongoDB and performance tests (no `CSP_TEST_MONGODB_URI` in those runs; they ran against the local MongoDB
@@ -152,9 +163,16 @@ None. Fake-CRM and the contract are unchanged. CRM users with `vp_sales`, `ae` o
 
 ## 11. Outstanding issues and risks
 
-- **Rehearsal not run yet (gate item).** Each workflow must be verified in a us-east-2 rehearsal (CSP-D-175). The
-  project owner chose on 2026-12-24 to run it before accepting the gate (about USD 5 a day while running; removed
-  afterwards).
+- **Rehearsal (gate item): done** on 2026-12-24 and removed the same day. 14 of 14 workflow tests passed against
+  it. The first full run passed 11: the schedule test reused a fixed automation name already present from the run
+  before, and the name rule refused it; the test now uses a unique name.
+- **First start of a new cell (found in the rehearsal, not Phase 9 workflows).** Two web tasks seeding an empty
+  database at once: one hit the unique health-model name and exited, and ECS replaced it. The worker's first
+  `revenue` run failed with `Invalid` and succeeded on its retry 15 minutes later, so `/readyz` was 503 until then.
+  Both cleared on their own; a guard in `health_models.ensure_default` and the cause of the revenue failure are
+  follow-ups.
+- **Rehearsal credentials.** CloudFormation no longer accepts the `aws login` session for the resources it creates,
+  so the rehearsal used a CloudFormation service role created for it and deleted afterwards (evidence file).
 - **Decisions:** CSP-D-181 to CSP-D-186 accepted by the project owner as built, 2026-12-24.
 - **Deviation from CSP-D-171's wording:** "removes `sales` memberships" is built as disable and deactivate, keeping
   the records (CSP-D-181, accepted).
@@ -183,7 +201,7 @@ None. Fake-CRM and the contract are unchanged. CRM users with `vp_sales`, `ae` o
 | Authorization through the UI and the API | Pass | `test_full_access_roles_write_every_csp_object`, `test_other_roles_keep_their_scope`, `test_automation_pages_refuse_other_roles`, `test_api_refuses_other_roles_and_missing_csrf`, e2e `test_a_csm_cannot_open_automation_editing`, `test_security` |
 | Configurations and runs persist across sign-out and restart | Pass | `test_configuration_and_runs_survive_sign_out_and_restart` |
 | Each workflow has a Playwright test | Pass | `tests/e2e/test_phase9_workflows.py` |
-| Each workflow verified in a us-east-2 rehearsal | **Not done** | Section 11 |
+| Each workflow verified in a us-east-2 rehearsal | Pass | `evidence/rehearsal-us-east-2-2026-12-24.md`: 14 of 14 Playwright tests against the rehearsal |
 
 ## 13. Isolation tests (V2 extra)
 
@@ -209,16 +227,19 @@ D = deployed (rehearsal), V = verified in the running application.
 
 | Feature | S | I | A | M | G | D | V | Playwright test |
 |---|---|---|---|---|---|---|---|---|
-| Full write for CS Leader, CS Manager, CS Ops | Yes | Yes | Yes | Yes (CS Manager, short pass) | Yes | No | Locally and in CI (Playwright) | all tests in `test_phase9_workflows.py`, run as the three roles |
-| Sales removed | Yes | Yes | Yes | No | Yes | No | No | — (no page to show; covered in-process) |
-| Survey actions for every user; paused state | Yes | Yes | Yes | Playwright only | Yes | No | Locally and in CI (Playwright) | `test_survey_pause_and_resume` |
-| Automation schedules and if/else | Yes | Yes | Yes | Playwright only | Yes | No | Locally and in CI (Playwright) | `test_automation_with_schedule_and_otherwise_branch_from_the_editor` |
-| Automation templates, duplicate, archive, versions | Yes | Yes | Yes | Templates only (short pass) | Yes | No | Locally and in CI (Playwright) | `test_automation_from_template_test_activate_archive` |
-| Automation test run (outbound held) | Yes | Yes | Yes | Yes (short pass) | Yes | No | Locally and in CI (Playwright) | `test_automation_from_template_test_activate_archive` |
-| Playbook unpublish, test launch, blockers | Yes | Yes | Yes | Playwright only | Yes | No | Locally and in CI (Playwright) | `test_playbook_duplicate_test_publish_launch_unpublish` |
-| Automation and playbook JSON API | Yes | Yes | Yes | No | Yes | No | No | — (API tests in `test_phase9.py`) |
+| Full write for CS Leader, CS Manager, CS Ops | Yes | Yes | Yes | Yes (CS Manager, short pass) | Yes | Yes | Locally, in CI and in the rehearsal (Playwright) | all tests in `test_phase9_workflows.py`, run as the three roles |
+| Sales removed | Yes | Yes | Yes | No | Yes | Yes | No | — (no page to show; covered in-process) |
+| Survey actions for every user; paused state | Yes | Yes | Yes | Playwright only | Yes | Yes | Locally, in CI and in the rehearsal (Playwright) | `test_survey_pause_and_resume` |
+| Automation schedules and if/else | Yes | Yes | Yes | Playwright only | Yes | Yes | Locally, in CI and in the rehearsal (Playwright) | `test_automation_with_schedule_and_otherwise_branch_from_the_editor` |
+| Automation templates, duplicate, archive, versions | Yes | Yes | Yes | Templates only (short pass) | Yes | Yes | Locally, in CI and in the rehearsal (Playwright) | `test_automation_from_template_test_activate_archive` |
+| Automation test run (outbound held) | Yes | Yes | Yes | Yes (short pass) | Yes | Yes | Locally, in CI and in the rehearsal (Playwright) | `test_automation_from_template_test_activate_archive` |
+| Playbook unpublish, test launch, blockers | Yes | Yes | Yes | Playwright only | Yes | Yes | Locally, in CI and in the rehearsal (Playwright) | `test_playbook_duplicate_test_publish_launch_unpublish` |
+| Automation and playbook JSON API | Yes | Yes | Yes | No | Yes | Yes | No | — (API tests in `test_phase9.py`) |
 
-Merged in PR #49. CSP-D-181 to CSP-D-186 accepted by the project owner on 2026-12-24.
+D for every row: deployed in the us-east-2 rehearsal of 2026-12-24 (`main` at ce0eeb1). V "No" for the sales role and
+the API: the rehearsal did not exercise them; their in-process tests do.
 
-**STOP.** The gate is accepted once the us-east-2 rehearsal has verified each workflow (the project owner's choice,
-2026-12-24). Phase 10 does not start before then.
+Merged in PR #49. CSP-D-181 to CSP-D-186 accepted by the project owner on 2026-12-24. Rehearsed in us-east-2 on
+2026-12-24 with every workflow verified, which completes the gate on the terms the owner set.
+
+**STOP.** V2 Phase 9 is complete. Phase 10 starts only when the project owner asks.
