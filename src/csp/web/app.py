@@ -70,15 +70,16 @@ def create_app(settings: Settings | None = None, platform: Platform | None = Non
 
     if settings.seed_on_start:  # development: synthetic tenants on the fake (or local live) CRM; never production
         from ..tenancy import dev
-        ids = dev.ensure_dev_tenants(platform, settings)
-        app.state.default_tenant_id = ids[0]
-        for tid in ids:
-            ctx = platform.context_for_background(tid)
-            if ctx.crm.mode == "fake":
-                bootstrap_fake_cache(ctx.db, ctx.crm, demo_activities=settings.demo_activities)
-                if not settings.is_production:  # guide Phase 9: the sample customer app that proves in-app surveys
-                    from ..services import survey_inapp
-                    survey_inapp.ensure_demo_app(ctx.db, survey_mail.base_url())
+        with dev.seed_lock(platform):  # one process seeds at a time; the others then find it done (CSP-D-187)
+            ids = dev.ensure_dev_tenants(platform, settings)
+            app.state.default_tenant_id = ids[0]
+            for tid in ids:
+                ctx = platform.context_for_background(tid)
+                if ctx.crm.mode == "fake":
+                    bootstrap_fake_cache(ctx.db, ctx.crm, demo_activities=settings.demo_activities)
+                    if not settings.is_production:  # guide Phase 9: the sample app that proves in-app surveys
+                        from ..services import survey_inapp
+                        survey_inapp.ensure_demo_app(ctx.db, survey_mail.base_url())
     app.state.worker_stop = None
     if settings.worker_enabled:  # guide Phase 3: sync, events and write-backs in this process, for every tenant
         from ..integration import worker

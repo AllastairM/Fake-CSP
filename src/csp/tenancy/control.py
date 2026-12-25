@@ -13,11 +13,16 @@ Collections:
   tenant user id the person has inside that tenant's databases (CSP-D-114).
 * `platform_audit`: platform-level events (provisioning, membership changes, tenant switches, denials). Tenant
   business actions are audited in the tenant database, not here.
+* `leases`: short-lived locks between processes of a deployment, by name (owner, expiry). Today only the
+  development seed at start-up (CSP-D-187). They hold no tenant data.
 """
 from __future__ import annotations
 
+from datetime import timedelta
+
 from pymongo import ReturnDocument
 from pymongo.database import Database
+from pymongo.errors import DuplicateKeyError
 
 from ..db import new_id, utcnow
 from ..security import ROLES
@@ -44,6 +49,22 @@ class ControlPlane:
             for keys, opts in specs:
                 self.db[coll].create_index(keys, **opts)
         self.retire_unknown_roles()
+
+    def acquire_lease(self, name: str, owner: str, ttl: timedelta) -> bool:
+        """Take the lease `name` for `owner` if it is free, expired or already `owner`'s. False when another owner
+        holds it. An expired lease is taken over, so a crashed holder blocks others for at most `ttl`."""
+        now = utcnow()
+        try:
+            got = self.db.leases.find_one_and_update(
+                {"_id": name, "$or": [{"owner": None}, {"expires_at": {"$lt": now}}, {"owner": owner}]},
+                {"$set": {"owner": owner, "acquired_at": now, "expires_at": now + ttl}},
+                upsert=True, return_document=ReturnDocument.AFTER)
+        except DuplicateKeyError:  # held by someone else: the upsert tried to insert a second document with this id
+            return False
+        return got is not None
+
+    def release_lease(self, name: str, owner: str) -> None:
+        self.db.leases.update_one({"_id": name, "owner": owner}, {"$set": {"owner": None, "expires_at": None}})
 
     def retire_unknown_roles(self) -> int:
         """Disable memberships whose role no longer exists (V2 Phase 9: `sales`, CSP-D-171). Idempotent; each one is
