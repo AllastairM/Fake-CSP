@@ -2,22 +2,26 @@
 
 Format: V1 implementation guide §5 plus the V2 extras in V2 implementation guide §6, and each feature's status in the
 seven terms of the PRD change addendum of 2026-12-21 (CSP-D-175).
-Date: 2026-12-24.
+Date: 2026-12-24; browser tests and the us-east-2 rehearsal added 2026-12-26.
 
 | Repository | Branch | From |
 |---|---|---|
 | Fake-CRM | `feature/survey-results-from-csp` | `main` at 1688efd |
 | Fake-CSP | `feature/v2-phase-10-survey-projection` | `main` at c9e4049 (Phase 9 rehearsal and first-start fix merged) |
 
-Nothing is committed yet. The CRM side was built first, as the contract rule asks (contracts README, CSP-D-125 precedent).
+Both branches merged on 2026-12-25 (Fake-CRM PR #25 first, then Fake-CSP PR #53). The CRM side was built first, as
+the contract rule asks (contracts README, CSP-D-125 precedent). The Playwright tests and the rehearsal evidence of
+2026-12-26 are on `feature/v2-phase-10-e2e-rehearsal`, from `main` at 93842e2.
 
 ## 1. Phase name and status
 
 V2 Phase 10, Survey results in the CRM (V2 guide; builds CSP-D-173 and CSP-D-174, Fake-CRM D-19, D-20 and D-26,
 addendum §6, CRM PRD §8.10 FR-087 to FR-091).
 
-**Built and tested in-process in both repositories; not committed, merged or deployed.** Every gate criterion
-passes in-process (section 12). The project owner accepted the two readings of the decisions (section 11, items 1
+**Built, merged, tested in the browser and rehearsed in us-east-2.** Every gate criterion passes in-process
+(section 12); the CSP workflows also pass in Playwright against a us-east-2 rehearsal, and the path into the CRM's
+pages passes in a cross-app Playwright test against the real Fake-CRM run locally (section 8,
+[evidence](evidence/rehearsal-us-east-2-2026-12-26.md)). The project owner accepted the two readings of the decisions (section 11, items 1
 and 2) and chose to keep the survey answer screening (item 3, CSP-D-189) on 2026-12-24.
 
 ## 2. Requirements addressed
@@ -77,7 +81,10 @@ passes). CRM user API: two read endpoints and the write refusal.
 
 - Fake-CRM: `pytest` (whole suite), `ruff check src tests`.
 - Fake-CSP: `pytest` with Fake-CRM's branch on `FAKE_CRM_SRC` (whole suite, including `test_live_crm.py`), the same
-  with `CSP_TEST_VIA_MIGRATION=1`, `ruff check src tests scripts`.
+  with `CSP_TEST_VIA_MIGRATION=1`, `ruff check src tests scripts`, `pip_audit -r requirements.txt` in both
+  repositories.
+- Fake-CSP Playwright (`tests/e2e`, CSP-D-176): locally, with the cross-app fixture `crm_pair` (the real Fake-CRM and a
+  CSP in `CRM_MODE=http`, both as servers); and against the us-east-2 rehearsal (CSP-D-175).
 
 ## 8. Tests passed and failed
 
@@ -90,6 +97,9 @@ passes). CRM user API: two read endpoints and the write refusal.
 | Fake-CSP `tests/test_live_crm.py` against the real Fake-CRM app | 37 passed, including the exact contract copy check |
 | Fake-CSP `tests/test_real_mongo.py` against MongoDB 8.0 | 10 passed (migration step 11 included) |
 | Fake-CSP `ruff check src tests scripts` | clean |
+| `pip_audit -r requirements.txt`, both repositories | no known vulnerabilities |
+| Fake-CSP Playwright, local, with the real Fake-CRM (`FAKE_CRM_SRC`) | 17 passed (3 new in `test_phase10_workflows.py`, 14 from Phase 9) |
+| Fake-CSP Playwright against the us-east-2 rehearsal | 16 passed, 1 skipped (the cross-app test runs only against local servers) |
 
 The 27 skips are the same as at Phase 9's close: the Playwright suite (needs `CSP_E2E=1`) and the real-MongoDB and performance tests (need `CSP_TEST_MONGODB_URI`; the real-MongoDB file was run separately above). No test failed in
 the final runs. The first full run found the V1-to-V2 migration plan did not yet cover `survey_projection_state`
@@ -126,9 +136,12 @@ contract 1.5.0. Two pull requests, one per repository, each saying the other sid
    health, payment or identity details, although CSP-D-174 said it "does not screen" free text. Recorded as
    CSP-D-189, which amends CSP-D-174; the rest of CSP-D-174 stands.
 4. Hidden results reach the CRM the day after they are given, by design (section 9).
-5. No Playwright test or manual check yet for the CRM Surveys tab or the CSP survey page card; both are covered by
-   in-process page tests.
-6. Not deployed or rehearsed in us-east-2.
+5. The CRM Surveys tab has a Playwright test only against local servers: Fake-CRM is a private repository, so CI
+   (which checks out only Fake-CSP) skips the cross-app test, as it skips `test_live_crm.py`, and a rehearsal runs
+   with the fake CRM. Nothing was tested by hand.
+6. The rehearsal proves the CSP side in us-east-2 only; the real CRM over https, residency and the production cells
+   stay unverified (CSP-D-110, guide rule 9). A failed delivery and its Retry were not forced against the
+   rehearsal.
 
 ## 12. Acceptance criteria status
 
@@ -164,8 +177,11 @@ D = deployed (rehearsal), V = verified in the running application.
 
 | Feature | S | I | A | M | G | D | V | Playwright test |
 |---|---|---|---|---|---|---|---|---|
-| Survey result projection (contract 1.5.0) | Yes | Yes | Yes | No | No | No | No | — |
-| CRM survey results on account, site and contact pages | Yes | Yes | Yes | No | No | No | No | — |
-| CRM refuses every survey write (UI and API) | Yes | Yes | Yes | No | No | No | No | — |
-| Sync ledger, retry and reconciliation (both sides) | Yes | Yes | Yes | No | No | No | No | — |
-| Respondent notice in invitations | Yes | Yes | Yes | No | No | No | No | — |
+| Survey result projection (contract 1.5.0) | Yes | Yes | Yes | No | Yes | Yes | Yes (rehearsal, fake CRM; real CRM locally) | `test_a_contact_answers_and_the_result_reaches_the_crm`, `test_survey_results_are_read_only_in_the_real_crm` |
+| CRM survey results on account, site and contact pages | Yes | Yes | Yes | No | Yes | No | Locally only (account tab) | `test_survey_results_are_read_only_in_the_real_crm` |
+| CRM refuses every survey write (UI and API) | Yes | Yes | Yes | No | Yes | No | Locally only | `test_survey_results_are_read_only_in_the_real_crm` |
+| Sync ledger, retry and reconciliation (both sides) | Yes | Yes | Yes | No | Yes | Yes (CSP) | Partly: status and role limits in the rehearsal; failure and Retry in-process only | `test_a_csm_sees_the_crm_status_but_cannot_run_or_retry_deliveries` |
+| Respondent notice (invitations and the survey form) | Yes | Yes | Yes | No | Yes | Yes | Yes on the form (rehearsal); email text in-process only | `test_a_contact_answers_and_the_result_reaches_the_crm` |
+
+"Locally only" means verified in the running applications on this machine, not in a deployed environment; the CRM
+is not deployed by any rehearsal.
