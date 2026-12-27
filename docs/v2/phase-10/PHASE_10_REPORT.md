@@ -18,7 +18,8 @@ the contract rule asks (contracts README, CSP-D-125 precedent). The Playwright t
 V2 Phase 10, Survey results in the CRM (V2 guide; builds CSP-D-173 and CSP-D-174, Fake-CRM D-19, D-20 and D-26,
 addendum §6, CRM PRD §8.10 FR-087 to FR-091).
 
-**Built, merged, tested in the browser and rehearsed in us-east-2.** Every gate criterion passes in-process
+**Built, merged, tested in the browser and rehearsed in us-east-2; gate accepted by the project owner on 2026-12-27,
+with CSP-D-187, CSP-D-188 and Fake-CRM T-32.** Every gate criterion passes in-process
 (section 12); the CSP workflows also pass in Playwright against a us-east-2 rehearsal, and the path into the CRM's
 pages passes in a cross-app Playwright test against the real Fake-CRM run locally (section 8,
 [evidence](evidence/rehearsal-us-east-2-2026-12-26.md)). The project owner accepted the two readings of the decisions (section 11, items 1
