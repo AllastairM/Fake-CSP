@@ -245,19 +245,22 @@ class HttpCrmClient:
     def list_products(self, acting) -> list[dict]:
         return self._get("/products", acting, "Product", array=True)
 
-    def sync_page(self, acting, obj, updated_since=None, cursor=None, ids=None, limit=200, region=None) -> dict:
+    def sync_page(self, acting, obj, updated_since=None, cursor=None, ids=None, limit=200, region=None,
+                  account_types=None) -> dict:
         page = self._get(f"/sync/{obj}", acting, "SyncPage",
                          params={"updated_since": updated_since, "cursor": cursor, "limit": limit,
-                                 "ids": ",".join(ids) if ids else None, "region": region})
+                                 "ids": ",".join(ids) if ids else None, "region": region,
+                                 "account_types": ",".join(account_types) if account_types else None})
         record_schema = RECORD_SCHEMAS.get(obj)
         for item in page["items"]:
             if item.get("record") is not None and record_schema:
                 item["record"] = self._checked(item["record"], record_schema, False, f"/sync/{obj}")
         return page
 
-    def sync_ids(self, acting, obj, cursor=None, limit=1000, region=None) -> dict:
+    def sync_ids(self, acting, obj, cursor=None, limit=1000, region=None, account_types=None) -> dict:
         return self._get(f"/sync/{obj}/ids", acting, "SyncIdsPage",
-                         params={"cursor": cursor, "limit": limit, "region": region})
+                         params={"cursor": cursor, "limit": limit, "region": region,
+                                 "account_types": ",".join(account_types) if account_types else None})
 
     def put_csm_assignment(self, acting, account_id, body, idempotency_key) -> dict:
         self._check_body("CsmAssignmentWrite", body)

@@ -6,7 +6,7 @@
   <h2>Success plan {% if plan %}{{ pb.status(plan.status) }}{% endif %}</h2>
   {% if plan %}
   <p>{{ plan.summary or '' }}</p>
-  <p class="small muted">Owner {{ names.get(plan.owner_id, '—') }} · version {{ plan.version }} · updated {{ fdt(plan.updated_at) }}{% if plan.updated_by %} by {{ names.get(plan.updated_by) }}{% endif %}</p>
+  <p class="small muted">Owner {{ names.get(plan.owner_id, '—') }} · version {{ plan.version }} · updated {{ fdt(plan.updated_at) }}{% if plan.updated_by %} by {{ names.get(plan.updated_by) }}{% endif %} · <a href="/data/success_plans/{{ plan._id }}">Details, archive and history</a></p>
   <p>{{ pb.progress_bar(plan_progress, 'Plan progress') }} <span class="small muted">worked out from the objectives' progress and the share of milestones done</span></p>
   {% else %}<p class="empty">No success plan yet.</p>{% endif %}
   {% if can_plan %}

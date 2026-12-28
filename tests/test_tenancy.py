@@ -153,7 +153,8 @@ def test_account_data_routes_by_the_accounts_data_region(platform):
 
 def test_the_control_plane_holds_no_business_data(platform, db, labs, app):
     sign_in(app, "csu_csm1").get("/accounts")
-    allowed = {"tenants", "platform_users", "tenant_memberships", "platform_audit", "migration_jobs"}  # guide §5 P1
+    # guide §5 P1; api_keys (V2 Phase 11, CSP-D-192) holds key names, scopes and secret references only
+    allowed = {"tenants", "platform_users", "tenant_memberships", "platform_audit", "migration_jobs", "api_keys"}
     assert set(platform.control.db.list_collection_names()) <= allowed
     for doc in platform.control.db.platform_audit.find():
         assert set(doc["detail"]) <= {"regions", "status", "reason", "membership_id", "role", "is_admin", "method",

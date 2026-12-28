@@ -254,9 +254,9 @@ def gather(db: Database, account_doc: dict, now: datetime, period_days: int) -> 
             Ref("crm_onboarding_projects", p["_id"], as_utc(p.get("synced_at"))), obj="onboarding_project")
 
     since = now - timedelta(days=period_days)
-    acts = list(db.activities.find({"account_id": aid, "occurred_at": {"$gte": since, "$lte": now}})
+    acts = list(db.activities.find({"account_id": aid, "archived_at": None, "occurred_at": {"$gte": since, "$lte": now}})
                 .sort("occurred_at", -1).limit(100))
-    last_any = db.activities.find_one({"account_id": aid, "occurred_at": {"$lte": now}}, sort=[("occurred_at", -1)])
+    last_any = db.activities.find_one({"account_id": aid, "archived_at": None, "occurred_at": {"$lte": now}}, sort=[("occurred_at", -1)])
     aref = Ref("activities", aid, now)
     add("activity_count", f"CS activities ({period_days} days)", len(acts), aref)
     days = (now - as_utc(last_any["occurred_at"])).days if last_any else None

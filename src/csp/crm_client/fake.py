@@ -23,12 +23,13 @@ from pathlib import Path
 from . import INTEGRATION_USER_ID, Acting, CrmConflict, CrmForbidden, CrmNotFound, CrmNotLinked, CrmRejected, scrub
 
 FIXTURE = Path(__file__).parent / "fixtures" / "crm_fixture.json"
-CONTRACT_VERSION = "1.4.0"
+CONTRACT_VERSION = "1.6.0"
 
 ALL, ASSIGNED = "all", "assigned"
 
 # Contract 1.4.0 region filter on batch sync, imitating Fake-CRM's (its T-31)
 SYNC_REGIONS = ("eu-west-1", "us-east-1")
+ACCOUNT_TYPES = ("Prospect", "Customer", "Former Customer", "Partner", "Other")  # contract AccountType
 UNREGIONED = ("product", "user")  # catalogue and directory: the same for every region
 
 # CRM role -> scope, per object (mirrors Fake-CRM READ_SCOPE for the objects the contract exposes)
@@ -355,6 +356,21 @@ class FakeCrmClient:
         return region
 
     @staticmethod
+    def _sync_types(types) -> tuple[str, ...] | None:
+        if not types:
+            return None
+        bad = [t for t in types if t not in ACCOUNT_TYPES]
+        if bad:
+            raise CrmRejected(f"account_types must list values of {', '.join(ACCOUNT_TYPES)}", code="invalid_parameter")
+        return tuple(sorted(set(types)))
+
+    def _typed(self, types: tuple[str, ...]) -> set[str]:
+        """Accounts of these types with their sites (contract 1.6.0): a Site whose parent is kept goes with it."""
+        kept = {a["id"] for a in self._accounts.values() if a.get("account_type") in types}
+        return kept | {a["id"] for a in self._accounts.values()
+                       if a.get("org_role") == "Site" and a.get("parent_id") in kept}
+
+    @staticmethod
     def _cursor_start(cursor: str | None, region: str | None) -> int:
         """A cursor is bound to its region (`{region}:{n}`; plain `{n}` without one), as the CRM binds its kind."""
         if not cursor:
@@ -368,14 +384,20 @@ class FakeCrmClient:
     def _cursor(n: int, region: str | None) -> str:
         return f"{region}:{n}" if region else str(n)
 
-    def _in_region(self, obj: str, rows: list[dict], region: str | None, moved: bool) -> list[dict]:
-        """The rows that belong to `region` (all rows without one), contacts' account links trimmed to it.
-        With `moved` (sync pages, not the id list), accounts that have left the region are included too."""
-        if region is None or obj in UNREGIONED:
+    def _in_region(self, obj: str, rows: list[dict], region: str | None, moved: bool,
+                   types: tuple[str, ...] | None = None) -> list[dict]:
+        """The rows that belong to `region` and the account types (all rows without either), contacts' account links
+        trimmed to them. With `moved` (sync pages, not the id list), accounts that have left the region are included
+        too."""
+        if (region is None and types is None) or obj in UNREGIONED:
             return rows
-        here = {a["id"] for a in self._accounts.values() if a.get("data_region") == region}
+        here = {a["id"] for a in self._accounts.values() if region is None or a.get("data_region") == region}
+        typed = self._typed(types) if types else None
+        if typed is not None:
+            here &= typed
         if obj == "account":
-            return [r for r in rows if r["id"] in here or (moved and region in self._former_regions.get(r["id"], ()))]
+            return [r for r in rows if r["id"] in here or (moved and region in self._former_regions.get(r["id"], ())
+                                                            and (typed is None or r["id"] in typed))]
         if obj == "hierarchy_edge":
             return [r for r in rows if r["record"]["parent_id"] in here or r["record"]["child_id"] in here]
         if obj == "contact":
@@ -387,11 +409,13 @@ class FakeCrmClient:
             return out
         return [r for r in rows if r["record"].get("account_id") in here]
 
-    def sync_page(self, acting, obj, updated_since=None, cursor=None, ids=None, limit=200, region=None) -> dict:
+    def sync_page(self, acting, obj, updated_since=None, cursor=None, ids=None, limit=200, region=None,
+                  account_types=None) -> dict:
         self._integration_only(acting)
-        region = self._sync_region(region)
+        region, types = self._sync_region(region), self._sync_types(account_types)
         rows = self._in_region(obj, sorted(self._sync_rows(obj), key=lambda r: (r["updated_at"] or "", r["id"])),
-                               region, moved=True)
+                               region, moved=True, types=types)
+        bound = self._bound(region, types)
         snapshot = datetime.now(timezone.utc)
         if ids:
             rows = [r for r in rows if r["id"] in set(ids)]
@@ -399,24 +423,32 @@ class FakeCrmClient:
         else:
             if updated_since:
                 rows = [r for r in rows if (r["updated_at"] or "") >= updated_since]
-            start = self._cursor_start(cursor, region)
+            start = self._cursor_start(cursor, bound)
         page = rows[start:start + limit]
         more = not ids and start + limit < len(rows)
-        return {"object": obj, "next_cursor": self._cursor(start + limit, region) if more else None,
+        return {"object": obj, "next_cursor": self._cursor(start + limit, bound) if more else None,
                 "high_watermark": None if more else (snapshot - timedelta(seconds=5)).isoformat().replace("+00:00", "Z"),
                 "snapshot_at": snapshot.isoformat().replace("+00:00", "Z"),
                 "items": [{"id": r["id"], "version": r["version"], "updated_at": r["updated_at"], "deleted": False,
                            "record": scrub(copy.deepcopy(r["record"]))} for r in page]}
 
-    def sync_ids(self, acting, obj, cursor=None, limit=1000, region=None) -> dict:
-        """With a region: the records that belong in it now (accounts that left it are not listed)."""
+    def sync_ids(self, acting, obj, cursor=None, limit=1000, region=None, account_types=None) -> dict:
+        """With a region or account types: the records that belong in it now (accounts that left it are not
+        listed)."""
         self._integration_only(acting)
-        region = self._sync_region(region)
-        rows = self._in_region(obj, sorted(self._sync_rows(obj), key=lambda r: r["id"]), region, moved=False)
-        start = self._cursor_start(cursor, region)
+        region, types = self._sync_region(region), self._sync_types(account_types)
+        rows = self._in_region(obj, sorted(self._sync_rows(obj), key=lambda r: r["id"]), region, moved=False,
+                               types=types)
+        bound = self._bound(region, types)
+        start = self._cursor_start(cursor, bound)
         page = rows[start:start + limit]
         return {"object": obj, "items": [{"id": r["id"], "version": r["version"]} for r in page],
-                "next_cursor": self._cursor(start + limit, region) if start + limit < len(rows) else None}
+                "next_cursor": self._cursor(start + limit, bound) if start + limit < len(rows) else None}
+
+    @staticmethod
+    def _bound(region: str | None, types: tuple[str, ...] | None) -> str | None:
+        """What a cursor is bound to: the region and the account types (as the CRM binds its kind)."""
+        return "|".join(x for x in (region, ",".join(types) if types else None) if x) or None
 
     # writes ------------------------------------------------------------------------------
     @property

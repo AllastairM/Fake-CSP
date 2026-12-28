@@ -46,6 +46,9 @@ MODULES: tuple[Module, ...] = (
            "Portfolio, health, revenue, engagement and survey reports with saved views and export.", empty=False),
     Module("dashboards", "Dashboards", "/dashboards", "dashboard", 10,
            "Personal and shared dashboards built from the metric catalog (V2 Phase 4).", empty=False),
+    Module("data", "Data management", "/data", "survey_contact", 11,
+           "Import, export, archive and the change history of tasks, activities, success plans and survey "
+           "preferences (V2 Phase 11).", empty=False),
 )
 BY_KEY = {m.key: m for m in MODULES}
 

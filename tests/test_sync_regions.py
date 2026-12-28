@@ -28,14 +28,18 @@ class Recording(FakeCrmClient):
     def __init__(self):
         super().__init__()
         self.calls: list[tuple[str, str, str | None]] = []
+        self.types: list[tuple[str, ...] | None] = []  # contract 1.6.0: the account types of every call
 
-    def sync_page(self, acting, obj, updated_since=None, cursor=None, ids=None, limit=200, region=None):
+    def sync_page(self, acting, obj, updated_since=None, cursor=None, ids=None, limit=200, region=None,
+                  account_types=None):
         self.calls.append(("page" if not ids else "ids_fetch", obj, region))
-        return super().sync_page(acting, obj, updated_since, cursor, ids, limit, region)
+        self.types.append(account_types)
+        return super().sync_page(acting, obj, updated_since, cursor, ids, limit, region, account_types)
 
-    def sync_ids(self, acting, obj, cursor=None, limit=1000, region=None):
+    def sync_ids(self, acting, obj, cursor=None, limit=1000, region=None, account_types=None):
         self.calls.append(("ids", obj, region))
-        return super().sync_ids(acting, obj, cursor, limit, region)
+        self.types.append(account_types)
+        return super().sync_ids(acting, obj, cursor, limit, region, account_types)
 
 
 def _cell(region: str | None):
@@ -201,7 +205,7 @@ def test_a_paused_pass_saves_the_region_with_its_cursor(monkeypatch):
     run = sync.sync_object(db, crm, "account", "w", max_pages=1)
     assert run["status"] == "paused"
     cp = db.sync_checkpoints.find_one({"_id": "account"})
-    assert cp["cursor"].startswith("us-east-1:") and cp["region"] == "us-east-1"
+    assert cp["cursor"].startswith("us-east-1|Customer,Former Customer:") and cp["region"] == "us-east-1"
 
 
 def test_migration_step_records_that_old_checkpoints_cover_every_region():

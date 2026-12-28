@@ -643,8 +643,9 @@ def _do(db: Database, run: dict, i: int, action: dict, user: CurrentUser, now: d
                                                     "test": {"$ne": True}},
                                                    {"$set": {"owner_id": owner}}).modified_count
         else:
-            n = db.tasks.update_many({"account_id": aid, "status": "open", "source": "automation"},
-                                     {"$set": {"owner_id": owner}}).modified_count
+            n = db.tasks.update_many({"account_id": aid, "status": "open", "source": "automation",
+                                      "archived_at": None},
+                                     {"$set": {"owner_id": owner}, "$inc": {"version": 1}}).modified_count
         audit(db, user, "automation_assigned_owner", "account", aid, detail={"target": c["target"], "records": n})
         return f"{n} reassigned"
     if t == "send_email":
@@ -672,7 +673,8 @@ def _do(db: Database, run: dict, i: int, action: dict, user: CurrentUser, now: d
                                "event": run.get("event") or {}}, dedupe_key=key, now=now)
         return f"Playbook {ex['_id']}" if ex else "Already launched by this run"
     if t == "update_record":
-        n = db.tasks.update_many({"account_id": aid, "status": "open"}, {"$set": {"priority": c["value"]}}).modified_count
+        n = db.tasks.update_many({"account_id": aid, "status": "open", "archived_at": None},
+                                 {"$set": {"priority": c["value"]}, "$inc": {"version": 1}}).modified_count
         audit(db, user, "automation_updated_tasks", "account", aid, detail={"priority": c["value"], "records": n})
         return f"{n} tasks updated"
     if t == "crm_operation":

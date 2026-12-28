@@ -303,7 +303,7 @@ def _renewals(db: Database, grant: Grant, ids: list[str], days: int, today: date
 
 def _task_counts(db: Database, ids: list[str], today: date) -> tuple[Counter, Counter]:
     open_, overdue = Counter(), Counter()
-    for t in db.tasks.find({"account_id": {"$in": ids}, "status": "open"}, {"account_id": 1, "due_date": 1}):
+    for t in db.tasks.find({"account_id": {"$in": ids}, "status": "open", "archived_at": None}, {"account_id": 1, "due_date": 1}):
         open_[t["account_id"]] += 1
         if t.get("due_date") and t["due_date"] < today.isoformat():
             overdue[t["account_id"]] += 1
@@ -593,7 +593,7 @@ def _activities(db, user, grant, sc, f, now, out):
     ids = [a["id"] for a in sc.accounts]
     counts: dict[str, Counter] = defaultdict(Counter)
     last: dict[str, datetime] = {}
-    for x in db.activities.find({"account_id": {"$in": ids}, "occurred_at": _window(f)},
+    for x in db.activities.find({"account_id": {"$in": ids}, "archived_at": None, "occurred_at": _window(f)},
                                 {"account_id": 1, "type": 1, "occurred_at": 1}):
         counts[x["account_id"]][x.get("type")] += 1
         last[x["account_id"]] = max(last.get(x["account_id"], x["occurred_at"]), x["occurred_at"])
@@ -617,7 +617,7 @@ def _tasks(db, user, grant, sc, f, now, out):
     today = now.date().isoformat()
     soon = (now.date() + timedelta(days=7)).isoformat()
     by: dict[str, Counter] = defaultdict(Counter)
-    for t in db.tasks.find({"account_id": {"$in": ids}, "$or": [
+    for t in db.tasks.find({"account_id": {"$in": ids}, "archived_at": None, "$or": [
             {"status": "open"}, {"status": "completed", "completed_at": _window(f)}]},
             {"owner_id": 1, "status": 1, "due_date": 1}):
         c = by[t.get("owner_id") or ""]

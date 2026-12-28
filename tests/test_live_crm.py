@@ -141,7 +141,7 @@ def _customer_of(live, csm: str) -> dict:
 
 def test_every_read_matches_the_contract(live):
     meta = live.crm.get_meta()
-    assert meta["contract_version"] == "1.5.0"
+    assert meta["contract_version"] == "1.6.0"
     csm = live.as_user("usr_csm1")
     access = live.crm.get_access(csm)
     page = live.crm.list_accounts(csm, limit=50)
@@ -360,13 +360,13 @@ def test_batch_sync_resumes_after_failure_and_reconciles_clean(live, monkeypatch
     assert second["status"] == "succeeded" and second["resumed_from_cursor"] is True
     crm_ids, cursor = set(), None
     while True:
-        page = live.crm.sync_ids(integration(), "account", cursor=cursor)
+        page = live.crm.sync_ids(integration(), "account", cursor=cursor, account_types=cache.KEPT_ACCOUNT_TYPES)
         crm_ids |= {i["id"] for i in page["items"]}
         cursor = page.get("next_cursor")
         if not cursor:
             break
     cached = {d["_id"] for d in live.csp_db.crm_accounts.find({"deleted": False})}
-    assert cached == crm_ids
+    assert cached == crm_ids == _kept(live.store)
     rec = sync.reconcile_object(live.csp_db, live.crm, "account")
     assert rec["reconcile"]["drift_pct"] == 0
     assert not live.csp_db.integration_alerts.find_one()
@@ -382,6 +382,20 @@ def test_fake_crm_publishes_this_exact_contract():
 
 
 # ---- contract 1.4.0: a regional cell syncs only its own region (CSP-D-125) --------------------------------
+
+def _kept(store, region: str | None = None) -> set[str]:
+    """What the CSP keeps (CSP-D-180, CSP-D-195), worked out from the CRM's own records: customers and former
+    customers, and the Site accounts under them or linked to them as a sponsor's research sites."""
+    kept = set(store.accounts.distinct("_id", {"account_type": {"$in": list(cache.KEPT_ACCOUNT_TYPES)}}))
+    linked = set(store.hierarchy_edges.distinct("child_id", {"parent_id": {"$in": sorted(kept)}}))
+    linked |= set(store.sponsor_site_links.distinct("site_id", {"sponsor_id": {"$in": sorted(kept)}}))
+    kept |= set(store.accounts.distinct("_id", {"_id": {"$in": sorted(linked)}, "org_role": "Site"}))
+    if region:
+        kept &= set(store.accounts.distinct("_id", {"data_region": region}))
+    assert not store.accounts.find_one({"_id": {"$in": sorted(kept)}, "account_type": "Prospect",
+                                        "org_role": {"$ne": "Site"}})
+    return kept
+
 
 def _cell_cache(live, region):
     from csp import residency
@@ -401,7 +415,7 @@ def _crm_cache_findings(db) -> dict:
 @pytest.mark.parametrize("region", ["us-east-1", "eu-west-1"])
 def test_a_regional_cell_syncs_only_its_region_from_the_real_crm(live, region):
     db = _cell_cache(live, region)
-    here = set(live.store.accounts.distinct("_id", {"data_region": region}))
+    here = _kept(live.store, region)
     assert here and {d["_id"] for d in db.crm_accounts.find({"deleted": False})} == here
     runs = {r["object"]: r for r in db.sync_runs.find({"kind": "sync"})}
     assert all(r["region"] == region and r["account_unknown"] == 0 for r in runs.values())

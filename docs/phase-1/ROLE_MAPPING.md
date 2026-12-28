@@ -116,11 +116,19 @@ Since V2 Phase 9 (CSP-D-170) `cs_leader`, `cs_manager` and `cs_ops` (`FULL_ACCES
 | Survey templates and question library | W | W | W | W | W | W | W |
 | Survey distribution (accounts the person can see) | W | W | W | W | W | W | W |
 | Survey responses and analytics (accounts the person can see) | W | W | W | W | W | W | W |
+| Survey preferences: do not survey, reason, note (`survey_contact`, V2 Phase 11, CSP-D-191; contacts the person can see) | W | W | W | W | W | W | W |
 | Dashboards and saved views (own) | W | W | W | W | W | W | W |
 | Dashboard library: share dashboards, role and team defaults (V2 Phase 4, CSP-D-136) | R | W | W | — | W | — | — |
 | Integration health (view, retry errors) | — | W | W | — | W | — | — |
 | Configuration, users, audit log | admin | admin | admin | admin | admin | admin | admin |
 | Email & AI connections (`tenant_integrations`, V2 Phase 8) | admin | admin | admin | admin | admin | admin | admin |
+| API keys: issue, revoke (`api_keys`, V2 Phase 11, CSP-D-192) | admin | admin | admin | admin | admin | admin | admin |
+
+**API keys (V2 Phase 11, CSP-D-178, CSP-D-192).** A key's integration identity is not a role: it has only the scopes
+its administrator chose, read or read-write per object (`tasks` → Tasks, `activities` → CS activities and notes,
+`success_plans` → Success plans, `survey_contacts` → Survey preferences), on every account of its tenant, as the
+CSP's own integration user sees them. It reaches no page, no administrator object and no other object
+(`csp.security.API_SCOPE_OBJECTS`, `CurrentUser.scopes`).
 
 ## 7. Enforcement points
 

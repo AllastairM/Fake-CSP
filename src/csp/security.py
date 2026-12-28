@@ -69,6 +69,7 @@ _MATRIX: dict[str, tuple] = {
     "survey_template":      ("W", "W",  "W",  "W",  "W",  "W",  "W"),
     "survey_distribution":  ("W", "W",  "W",  "W",  "W",  "W",  "W"),  # only to accounts the user's grant shows
     "survey_response":      ("W", "W",  "W",  "W",  "W",  "W",  "W"),
+    "survey_contact":       ("W", "W",  "W",  "W",  "W",  "W",  "W"),  # V2 Phase 11: survey preferences (CSP-D-191)
     "saved_view":           ("W", "W",  "W",  "W",  "W",  "W",  "W"),
     "dashboard":            ("W", "W",  "W",  "W",  "W",  "W",  "W"),  # V2 Phase 4: own personal dashboards
     "dashboard_library":    ("R", "W",  "W",  _,    "W",  _,    _),    # share dashboards, set defaults
@@ -79,8 +80,16 @@ PERMISSIONS: dict[str, dict[str, str]] = {
     obj: {role: cell for role, cell in zip(_COLS, cells, strict=True) if cell} for obj, cells in _MATRIX.items()
 }
 # tenant_integrations (V2 Phase 8, CSP-D-166): connect, test, switch and disconnect the tenant's own email providers
-# and AI engines, whose credentials go to the secret store.
-ADMIN_ONLY = frozenset({"config", "audit", "user_admin", "tenant_integrations"})
+# and AI engines, whose credentials go to the secret store. api_keys (V2 Phase 11, CSP-D-178, CSP-D-192): issue and
+# revoke the tenant's integration keys.
+ADMIN_ONLY = frozenset({"config", "audit", "user_admin", "tenant_integrations", "api_keys"})
+
+# V2 Phase 11 (CSP-D-178, CSP-D-192): what an API key may be given, per object. The key's integration identity has
+# exactly the scopes its administrator chose (`CurrentUser.scopes`), on every account of its tenant, and nothing
+# else: no page, no administrator object, no other CSP object.
+API_SCOPE_OBJECTS = {"tasks": "task", "activities": "cs_activity", "success_plans": "success_plan",
+                     "survey_contacts": "survey_contact"}
+API_LEVELS = ("read", "write")
 WRITE_SCOPE = {"W": "all", "WT": "team", "WA": "assigned"}
 
 
@@ -99,6 +108,12 @@ class CurrentUser:
     is_admin: bool = False
     timezone: str = "America/New_York"
     crm_user_id: str | None = None
+    # An API key's integration identity (V2 Phase 11): (security object, "read" | "write") pairs. None for people.
+    scopes: frozenset[tuple[str, str]] | None = None
+
+    @property
+    def is_api_key(self) -> bool:
+        return self.scopes is not None
 
     @classmethod
     def from_doc(cls, doc: dict) -> CurrentUser:
@@ -115,6 +130,8 @@ def write_scope(user: CurrentUser | None, obj: str) -> str | None:
     """'all', 'team', 'assigned', or None when the user may not write `obj` at all."""
     if user is None:
         return None
+    if user.scopes is not None:
+        return "all" if (obj, "write") in user.scopes else None
     if obj in ADMIN_ONLY:
         return "all" if user.is_admin else None
     return WRITE_SCOPE.get(PERMISSIONS.get(obj, {}).get(user.role, ""))
@@ -124,6 +141,8 @@ def can(user: CurrentUser | None, obj: str, action: str = "read") -> bool:
     """Role-level check. For writes limited to team or assigned accounts, also call `in_scope`."""
     if user is None:
         return False
+    if user.scopes is not None:  # an API key: its scopes only (write includes read)
+        return (obj, "write") in user.scopes or (action != "write" and (obj, "read") in user.scopes)
     if obj in ADMIN_ONLY:
         return user.is_admin
     if action == "write":

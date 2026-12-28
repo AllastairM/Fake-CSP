@@ -74,7 +74,8 @@ def process(db: Database, crm: CrmClient, event: dict) -> str:
     if cached and cached["version"] >= version and event["type"] not in REFRESH_ALWAYS:
         return "ignored_stale"
     acting = integration()
-    page = crm.sync_page(acting, obj, ids=[rid], region=residency.cell())  # contract 1.4.0: this cell's region
+    # contract 1.4.0: this cell's region; 1.6.0: kept account types only, so a record that has left them is gone here
+    page = crm.sync_page(acting, obj, ids=[rid], region=residency.cell(), account_types=cache.KEPT_ACCOUNT_TYPES)
     items = [i for i in page["items"] if i["id"] == rid]
     if not items:  # the CRM no longer has it
         cache.mark_deleted(db, obj, rid, version)

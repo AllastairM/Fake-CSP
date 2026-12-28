@@ -99,7 +99,8 @@
 <tr>
   <td><strong>{{ t.title }}</strong>{% if t.description %}<div class="small muted">{{ t.description | truncate(120) }}</div>{% endif %}
     {% if t.source_ref and t.source_ref.execution_id %}<div class="small"><a href="/playbooks/executions/{{ t.source_ref.execution_id }}">{{ t.source_ref.template_name or 'Playbook' }}</a></div>{% elif t.source == 'automation' %}<div class="small muted">From the automation {{ (t.source_ref or {}).template_name }}</div>{% endif %}
-    {% if t.depends_on %}<div class="small muted">Depends on {{ t.depends_on | length }} other task(s)</div>{% endif %}</td>
+    {% if t.depends_on %}<div class="small muted">Depends on {{ t.depends_on | length }} other task(s)</div>{% endif %}
+    <div class="small"><a href="/data/tasks/{{ t._id }}">Details and history</a></div></td>
   {% if account_names is not none %}<td><a href="/accounts/{{ t.account_id }}?tab=playbooks">{{ account_names.get(t.account_id, t.account_id) }}</a></td>{% endif %}
   <td class="small">{{ names.get(t.owner_id, '—') }}</td>
   <td class="nowrap small">{% if t.due_date %}<span class="{{ 'bad-text' if t.overdue }}">{{ fdate(t.due_date) }}{% if t.overdue %} ({{ t.overdue }} days overdue){% endif %}</span>{% else %}—{% endif %}{% if t.escalated_at %}<div><span class="badge bad"><span aria-hidden="true">!</span> Escalated</span></div>{% endif %}</td>

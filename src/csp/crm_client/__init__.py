@@ -143,13 +143,15 @@ class CrmClient(Protocol):
 
     def list_products(self, acting: Acting | None) -> list[dict]: ...
 
-    # `region` (contract 1.4.0, CSP-D-125): only that data region's records; None means every region. A cursor
-    # is bound to the region it was issued for.
+    # `region` (contract 1.4.0, CSP-D-125): only that data region's records; None means every region.
+    # `account_types` (contract 1.6.0, CSP-D-180): only those account types' accounts, with their sites, and their
+    # records; None means every type. A cursor is bound to the filter it was issued for.
     def sync_page(self, acting: Acting, obj: str, updated_since: str | None = None, cursor: str | None = None,
-                  ids: list[str] | None = None, limit: int = 200, region: str | None = None) -> dict: ...
+                  ids: list[str] | None = None, limit: int = 200, region: str | None = None,
+                  account_types: tuple[str, ...] | None = None) -> dict: ...
 
     def sync_ids(self, acting: Acting, obj: str, cursor: str | None = None, limit: int = 1000,
-                 region: str | None = None) -> dict: ...
+                 region: str | None = None, account_types: tuple[str, ...] | None = None) -> dict: ...
 
     def put_csm_assignment(self, acting: Acting, account_id: str, body: dict, idempotency_key: str) -> dict: ...
 

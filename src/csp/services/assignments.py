@@ -32,6 +32,7 @@ from . import Invalid
 
 ASSIGNABLE_ROLES = ("csm", "cs_manager")
 MAX_BULK = 200
+FORMER = "Former Customer"  # CSP-D-180: kept for history and revenue, never in a portfolio
 META_TTL = timedelta(seconds=60)
 FIELDS = ("primary_csm_id", "backup_csm_id", "cs_team_id")
 
@@ -135,14 +136,16 @@ def crm_values(record: dict, by_crm: dict[str, dict], team_by_name: dict[str, st
 
 
 def differences(db: Database, grant: Grant) -> list[dict]:
-    """Visible accounts where the CSP assignment and the CRM's copy differ."""
+    """Visible accounts where the CSP assignment and the CRM's copy differ. Former customers are left out: the CSP
+    never assigns them (CSP-D-180), so a CSM the CRM still names on one is not a difference to resolve."""
     flt = grant.account_filter("account", key="_id")
     if flt is None:
         return []
     by_crm = csp_user_by_crm_id(db)
     team_by_name = {t["name"]: t["_id"] for t in db.cs_teams.find()}
     out = []
-    for doc in db.crm_accounts.find({"deleted": False, **flt}).sort("record.display_name", 1):
+    for doc in db.crm_accounts.find({"deleted": False, "record.account_type": {"$ne": FORMER}, **flt}
+                                    ).sort("record.display_name", 1):
         rec = doc["record"]
         crm = crm_values(rec, by_crm, team_by_name)
         csp = get(db, doc["_id"]) or {}
@@ -173,7 +176,8 @@ def import_from_crm(db: Database, crm: CrmClient, actor, owner: str) -> dict:
     by_crm = csp_user_by_crm_id(db)
     team_by_name = {t["name"]: t["_id"] for t in db.cs_teams.find()}
     counts = {"imported": 0, "updated": 0, "unchanged": 0, "unmatched": 0, "skipped": 0}
-    for doc in db.crm_accounts.find({"deleted": False}):
+    # CSP-D-180: former customers are kept for history but never put in a portfolio, so no assignment is imported
+    for doc in db.crm_accounts.find({"deleted": False, "record.account_type": {"$ne": FORMER}}):
         rec = doc["record"]
         crm = crm_values(rec, by_crm, team_by_name)
         current = get(db, doc["_id"])
@@ -230,6 +234,9 @@ def change(db: Database, crm: CrmClient, user: CurrentUser, grant: Grant, accoun
         raise Forbidden()
     if not grant.sees(account["id"]):
         raise Forbidden("The CRM does not let you see this account.")
+    if account.get("account_type") == FORMER and (primary_csm_id or backup_csm_id or cs_team_id):
+        raise Invalid("Former customers are kept for history and are not put in a portfolio, so they cannot be "
+                      "assigned a CSM or team.")
     owner = ownership(db, crm)
     if owner != "csp":
         raise Invalid("The CRM still owns CSM assignment. It moves to the CSP at cutover; until then "
@@ -244,6 +251,7 @@ def change(db: Database, crm: CrmClient, user: CurrentUser, grant: Grant, accoun
     if not 1 <= len(reason) <= 500:
         raise Invalid("Give a reason for the change (up to 500 characters).")
     primary_csm_id, backup_csm_id, cs_team_id = (primary_csm_id or None), (backup_csm_id or None), (cs_team_id or None)
+
     people = {p["_id"]: p for p in candidates(db, user)}
     for label, pid in (("Primary CSM", primary_csm_id), ("Backup CSM", backup_csm_id)):
         if pid and pid not in people:

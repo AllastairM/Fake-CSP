@@ -295,7 +295,7 @@ def _apply(db: Database, ex: dict, node: dict, now: datetime) -> tuple[str, str,
             db.playbook_executions.update_one({"_id": ex["_id"]}, {"$set": {"owner_id": owner}})
             if c.get("reassign_open_tasks"):
                 db.tasks.update_many({"source_ref.execution_id": ex["_id"], "status": "open"},
-                                     {"$set": {"owner_id": owner}})
+                                     {"$set": {"owner_id": owner}, "$inc": {"version": 1}})
         return "next", "", f"Owner: {workflow.selector_label(db, 'user:' + owner) if owner else 'nobody found'}"
     if t == "survey":
         return _survey_step(db, ex, node, c, key, now)
@@ -585,7 +585,8 @@ def reassign(db: Database, user: CurrentUser, grant: Grant, execution_id: str, o
                                                                   "type": "control", "label": "Reassigned",
                                                                   "outcome": "reassigned", "detail": "", "by": user.id}}})
     if with_tasks:
-        db.tasks.update_many({"source_ref.execution_id": execution_id, "status": "open"}, {"$set": {"owner_id": owner_id}})
+        db.tasks.update_many({"source_ref.execution_id": execution_id, "status": "open"},
+                             {"$set": {"owner_id": owner_id}, "$inc": {"version": 1}})
     audit(db, user, "playbook_reassigned", "playbook_execution", execution_id,
           changes={"owner_id": {"from": ex.get("owner_id"), "to": owner_id}})
     workflow.notify(db, [owner_id], "playbook", f"Playbook assigned to you: {ex['template_name']}",

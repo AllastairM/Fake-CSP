@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf_input with context %}
+{% block title %}Import {{ s.label | lower }}{% endblock %}
+{% macro plan_badge(p) -%}
+{%- set icon = {'create': '+', 'update': '✎', 'unchanged': '=', 'duplicate': '!', 'error': '✕', 'created': '✓', 'updated': '✓', 'skipped': '–', 'failed': '✕'}[p] -%}
+{%- set cls = {'create': 'good', 'update': 'good', 'created': 'good', 'updated': 'good', 'duplicate': 'warn', 'skipped': '', 'unchanged': '', 'error': 'bad', 'failed': 'bad'}[p] -%}
+<span class="badge {{ cls }}"><span aria-hidden="true">{{ icon }}</span> {{ outcomes[p] }}</span>
+{%- endmacro %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Import {{ s.label | lower }}</h1>
+    <p class="muted">{{ imp.filename or 'CSV file' }} · uploaded {{ fdt(imp.created_at) }} by {{ imp.created_by_name }}{% if imp.allow_duplicates %} · likely duplicates allowed{% endif %}</p></div>
+  <a class="btn secondary" href="/data">Data management</a>
+</div>
+<div class="card">
+  {% if imp.status == 'applied' %}
+  <h2>Results <span class="badge good"><span aria-hidden="true">✓</span> Applied {{ fdt(imp.applied_at) }}</span></h2>
+  {% set c = imp.applied_counts %}
+  <p>{{ c['created'] }} created · {{ c['updated'] }} updated · {{ c['unchanged'] }} unchanged · {{ c['skipped'] }} skipped · {{ c['failed'] }} failed</p>
+  {% else %}
+  <h2>Preview <span class="badge warn"><span aria-hidden="true">…</span> Nothing changed yet</span></h2>
+  {% set c = imp.counts %}
+  <p>{{ c['create'] }} to create · {{ c['update'] }} to update · {{ c['unchanged'] }} unchanged · {{ c['duplicate'] }} likely duplicates · {{ c['error'] }} with errors</p>
+  <p class="small muted">Applying runs the create and update rows in order. Rows with errors or likely duplicates are skipped; fix them and import them in a new file.</p>
+  {% if c['create'] or c['update'] %}
+  <form method="post" action="/data/imports/{{ imp._id }}/apply">{{ csrf_input() }}<button class="btn" type="submit">Apply {{ c['create'] + c['update'] }} rows</button></form>
+  {% endif %}
+  {% endif %}
+</div>
+<div class="card">
+  <h2>Rows</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Row</th><th scope="col">{{ 'Result' if imp.status == 'applied' else 'Plan' }}</th><th scope="col">Record</th><th scope="col">Detail</th></tr></thead>
+    <tbody>{% for r in imp.rows %}{% set res = results.get(r.n) %}<tr>
+      <td>{{ r.n }}</td>
+      <td>{{ plan_badge(res.outcome if res else r.plan) }}</td>
+      <td class="mono small">{% set rid = (res.record_id if res else None) or r.record_id %}{% if rid %}<a href="/data/{{ s.name }}/{{ rid }}">{{ rid }}</a>{% else %}—{% endif %}</td>
+      <td class="small">{% if res and res.message %}{{ res.message }}{% elif r.message %}{{ r.message }}{% elif r.fields %}Changes {{ r.fields | join(', ') }}{% else %}{{ r['values'].get('title') or r['values'].get('subject') or r['values'].get('contact_id') or r['values'].get('account_id') or '' }}{% endif %}</td>
+    </tr>{% endfor %}</tbody>
+  </table></div>
+</div>
+{% endblock %}

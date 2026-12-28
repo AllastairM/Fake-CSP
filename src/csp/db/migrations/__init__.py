@@ -150,6 +150,27 @@ def _survey_projection(db: Database) -> None:
     db.survey_projection_state.create_index([("kind", 1)])
 
 
+def _data_management(db: Database) -> None:
+    """V2 Phase 11 (CSP-D-178, CSP-D-180, CSP-D-190 to CSP-D-195). Prospects, partners and other accounts that are not
+    sites leave the CRM cache (`cache.drop_not_kept`): their records and their contacts' links become tombstones with
+    no content. Data management adds `survey_contacts` (a contact's survey preference, one per CRM contact),
+    `data_imports` (CSV imports with their per-row results), the history index on `audit_log`, and the integration's
+    stable id (`external_id`, unique per object where given) on tasks, activities and success plans. Records stored
+    before this step have no `archived_at` and count as not archived; tasks and activities without a `version` get
+    version 1, so every later change increments it whatever made it (a page, an automation, the API)."""
+    from ...integration.cache import drop_not_kept
+    drop_not_kept(db)
+    db.audit_log.create_index([("object", 1), ("record_id", 1), ("at", -1)])
+    db.survey_contacts.create_index([("contact_id", 1)], unique=True)
+    db.survey_contacts.create_index([("do_not_survey", 1)])
+    db.data_imports.create_index([("object", 1), ("created_at", -1)])
+    for coll in ("tasks", "activities", "success_plans"):
+        db[coll].create_index([("external_id", 1)], unique=True, sparse=True)
+        db[coll].create_index([("archived_at", 1)])
+    for coll in ("tasks", "activities"):
+        db[coll].update_many({"version": {"$exists": False}}, {"$set": {"version": 1}})
+
+
 STEPS: list[Step] = [
     Step(1, "v1_baseline", _v1_baseline),
     Step(2, "schema_migrations_index", _migrations_index),
@@ -162,6 +183,7 @@ STEPS: list[Step] = [
     Step(9, "tenant_integrations", _tenant_integrations),
     Step(10, "roles_automations_playbooks", _roles_automations_playbooks),
     Step(11, "survey_projection", _survey_projection),
+    Step(12, "data_management", _data_management),
 ]
 
 LATEST = STEPS[-1].number

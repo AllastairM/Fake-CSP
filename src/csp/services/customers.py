@@ -32,6 +32,8 @@ SOURCE_LABEL = {"usage_summary": "Pendo usage, via the CRM", "support_summary": 
 PAGE_SIZE = 25
 SORTS = {"name": [("record.display_name", 1), ("_id", 1)], "arr": [("record.arr_usd", -1), ("_id", 1)],
          "updated": [("record.updated_at", -1), ("_id", 1)]}
+# Portfolio filters (a CSM's or team's book, unassigned accounts) never list former customers (CSP-D-180).
+IN_PORTFOLIO = {"record.account_type": {"$ne": "Former Customer"}}
 FILTER_FIELDS = {"type": "record.account_type", "lifecycle": "record.lifecycle_stage", "industry": "record.industry",
                  "region": "record.region", "data_region": "record.data_region"}
 HEALTH_OPTIONS = ("Healthy", "Monitor", "At Risk", "Critical", "Not scored")
@@ -120,12 +122,13 @@ def search(db: Database, grant: Grant, q: str = "", filters: dict | None = None,
         elif key == "csm":
             ids = [a["_id"] for a in db.csm_assignments.find(
                 {"$or": [{"primary_csm_id": value}, {"backup_csm_id": value}]}, {"_id": 1})]
-            conds.append({"_id": {"$in": ids}})
+            conds += [{"_id": {"$in": ids}}, IN_PORTFOLIO]
         elif key == "team":
-            conds.append({"_id": {"$in": [a["_id"] for a in db.csm_assignments.find({"cs_team_id": value}, {"_id": 1})]}})
+            conds += [{"_id": {"$in": [a["_id"] for a in db.csm_assignments.find({"cs_team_id": value}, {"_id": 1})]}},
+                      IN_PORTFOLIO]
         elif key == "unassigned":
             assigned = [a["_id"] for a in db.csm_assignments.find({"primary_csm_id": {"$ne": None}}, {"_id": 1})]
-            conds.append({"_id": {"$nin": assigned}})
+            conds += [{"_id": {"$nin": assigned}}, IN_PORTFOLIO]
         elif key == "health":  # the CSP's own status (guide Phase 5)
             scored = {c["_id"]: c.get("effective_status") for c in db.health_current.find(
                 {"scored": True}, {"effective_status": 1})}

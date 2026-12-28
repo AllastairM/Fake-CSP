@@ -217,13 +217,16 @@ def test_full_sync_fills_the_cache(db, crm):
     assert again["updated_since"] and again["inserted"] == 0 and again["updated"] == 0
 
 
+KEPT = "Customer,Former Customer"  # contract 1.6.0: the fake CRM binds a cursor to its account types
+
+
 def test_failed_sync_resumes_from_its_last_page(db, monkeypatch):
     monkeypatch.setattr(sync, "PAGE_SIZE", 5)
     flaky = FailsAfter(ok=2)
     first = sync.sync_object(db, flaky, "account")
     assert first["status"] == "failed" and first["items"] == 10
     cp = db.sync_checkpoints.find_one({"_id": "account"})
-    assert cp["cursor"] == "10" and cp["lease_owner"] is None and cp["last_error"] == "down mid-pass"
+    assert cp["cursor"] == f"{KEPT}:10" and cp["lease_owner"] is None and cp["last_error"] == "down mid-pass"
     second = sync.sync_object(db, FakeCrmClient(), "account")
     assert second["status"] == "succeeded" and second["resumed_from_cursor"] is True
     assert second["items"] == len(flaky._data["accounts"]) - 10
@@ -234,12 +237,13 @@ def test_expired_cursor_restarts_the_pass(db, monkeypatch):
     monkeypatch.setattr(sync, "PAGE_SIZE", 5)
 
     class Expired(FakeCrmClient):
-        def sync_page(self, acting, obj, updated_since=None, cursor=None, ids=None, limit=200, region=None):
-            if cursor == "10":
+        def sync_page(self, acting, obj, updated_since=None, cursor=None, ids=None, limit=200, region=None,
+                      account_types=None):
+            if cursor == f"{KEPT}:10":
                 raise CrmCursorExpired("old cursor")
-            return super().sync_page(acting, obj, updated_since, cursor, ids, limit, region)
+            return super().sync_page(acting, obj, updated_since, cursor, ids, limit, region, account_types)
 
-    db.sync_checkpoints.insert_one({"_id": "account", "watermark": None, "cursor": "10", "pass_since": None,
+    db.sync_checkpoints.insert_one({"_id": "account", "watermark": None, "cursor": f"{KEPT}:10", "pass_since": None,
                                     "lease_owner": None, "lease_expires_at": None})
     run = sync.sync_object(db, Expired(), "account")
     assert run["status"] == "failed"  # the restarted pass reaches cursor 10 again and it is still refused

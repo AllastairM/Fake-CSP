@@ -67,9 +67,10 @@ def build(db: Database, grant: Grant, account: dict, kinds: set[str] | None = No
             entries.append({"at": at, "all_day": all_day, "day": at.date().isoformat() if all_day else None, "kind": kind, "kind_label": KINDS[kind], "source": src,
                             "title": title, "detail": detail, "link": link, "upcoming": at > now})
 
-    for a in db.activities.find({"account_id": aid}):
+    for a in db.activities.find({"account_id": aid, "archived_at": None}):
         add("activity", "CSP", a["occurred_at"], f"{ACTIVITY_TYPES.get(a['type'], a['type'])}: {a['subject']}",
-            (a.get("body") or "")[:500] + (f" — {who.get(a['user_id'], a['user_id'])}" if a.get("user_id") else ""))
+            (a.get("body") or "")[:500] + (f" — {who.get(a['user_id'], a['user_id'])}" if a.get("user_id") else ""),
+            f"/data/activities/{a['_id']}")
     for h in db.csm_assignment_history.find({"account_id": aid}):
         to, frm = h.get("to") or {}, h.get("from") or {}
         title = ("CSM assignment imported from the CRM" if h.get("source") == "migration"
