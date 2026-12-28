@@ -26,7 +26,7 @@ from ..audit import audit
 from ..crm_client import CrmClient, integration
 from ..db import as_utc, new_id, utcnow
 from ..integration import cache
-from ..integration.cache import CACHE
+from ..integration.cache import CACHE, KEPT_ACCOUNT_TYPES
 from ..security import CurrentUser, Forbidden
 from . import Invalid
 from .assignments import may_write, ownership
@@ -337,7 +337,8 @@ def import_legacy(db: Database, crm: CrmClient, user: CurrentUser | None) -> dic
         raise Forbidden("Only CS leaders, CS managers and CS Ops can import the CRM's health history.")
     acting, cursor, n = integration(getattr(user, "id", None)), None, 0
     while True:
-        page = crm.sync_page(acting, "health_history", cursor=cursor, limit=200, region=residency.cell())
+        page = crm.sync_page(acting, "health_history", cursor=cursor, limit=200, region=residency.cell(),
+                             account_types=KEPT_ACCOUNT_TYPES)
         for i in page["items"]:
             if i.get("deleted"):
                 continue

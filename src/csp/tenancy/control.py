@@ -13,6 +13,8 @@ Collections:
   tenant user id the person has inside that tenant's databases (CSP-D-114).
 * `platform_audit`: platform-level events (provisioning, membership changes, tenant switches, denials). Tenant
   business actions are audited in the tenant database, not here.
+* `api_keys`: a tenant's integration keys (V2 Phase 11, CSP-D-192): name, scopes, status, issuer, last use and the
+  reference to the key's digest in the secret store. Never the key, never business data.
 * `leases`: short-lived locks between processes of a deployment, by name (owner, expiry). Today only the
   development seed at start-up (CSP-D-187). They hold no tenant data.
 """
@@ -37,6 +39,7 @@ INDEXES: dict[str, list[tuple[list[tuple[str, int]], dict]]] = {
                            ([("platform_user_id", 1), ("status", 1)], {}),
                            ([("tenant_id", 1), ("tenant_user_id", 1)], {"unique": True})],
     "platform_audit": [([("at", -1)], {}), ([("tenant_id", 1), ("at", -1)], {})],
+    "api_keys": [([("tenant_id", 1), ("status", 1)], {})],
 }
 
 

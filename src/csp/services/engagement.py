@@ -87,7 +87,8 @@ def add_activity(db: Database, user: CurrentUser, grant: Grant, account: dict, k
         raise Invalid("Log activities that have happened; plan future work as a task (guide Phase 8).")
     occurred = utcnow() if day == utcnow().date() else datetime.combine(day, time(12), tzinfo=timezone.utc)
     doc = {"_id": new_id("act"), "account_id": account["id"], "type": kind, "subject": subject, "body": body,
-           "occurred_at": occurred, "user_id": user.id, "created_at": utcnow(), "data_region": account.get("data_region")}
+           "occurred_at": occurred, "user_id": user.id, "created_at": utcnow(), "data_region": account.get("data_region"),
+           "version": 1}
     db.activities.insert_one(doc)
     audit(db, user, "activity_created", "account", account["id"], detail={"activity_id": doc["_id"], "type": kind})
     from . import intelligence
@@ -98,4 +99,6 @@ def add_activity(db: Database, user: CurrentUser, grant: Grant, account: dict, k
 
 
 def activities(db: Database, account_id: str, limit: int = 200) -> list[dict]:
-    return list(db.activities.find({"account_id": account_id}).sort("occurred_at", -1).limit(limit))
+    """The account's activities; archived ones (V2 Phase 11) are left out."""
+    return list(db.activities.find({"account_id": account_id, "archived_at": None}).sort("occurred_at", -1)
+                .limit(limit))

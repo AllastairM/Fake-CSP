@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf_input with context %}
+{% block title %}{{ s.singular | capitalize }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>{% if s.name == 'tasks' %}{{ r.title }}{% elif s.name == 'activities' %}{{ activity_types.get(r.type, r.type) }}: {{ r.subject }}{% elif s.name == 'success_plans' %}Success plan{% else %}Survey preference{% endif %}
+    {% if r.archived %}<span class="badge"><span aria-hidden="true">▣</span> Archived</span>{% else %}<span class="badge good"><span aria-hidden="true">●</span> Active</span>{% endif %}</h1>
+    <p class="muted">{{ s.singular | capitalize }} <span class="mono">{{ r.id }}</span> · version {{ r.version }}{% if r.account_id %} · <a href="/accounts/{{ r.account_id }}">{{ labels.get(r.account_id, r.account_id) }}</a>{% endif %}{% if r.contact_id %} · contact {{ labels.get(r.contact_id, r.contact_id) }}{% endif %}</p></div>
+  <a class="btn secondary" href="/data/{{ s.name }}">All {{ s.label | lower }}</a>
+</div>
+{% if r.archived %}<p class="source stale">Archived {{ fdt(r.archived_at) }}. An archived {{ s.singular }} is kept with its history, left out of working lists, and cannot be changed until it is restored.</p>{% endif %}
+<div class="card">
+  <h2>Details</h2>
+  <dl class="kv">
+    {% for f in s.fields %}{% set v = r.get(f.name) %}
+    <dt>{{ f.label }}</dt><dd>{% if v is none or v == '' %}—{% elif f.kind == 'person' %}{{ names.get(v, v) }}{% elif f.kind == 'bool' %}{{ 'Yes' if v else 'No' }}{% elif f.name == 'reason' %}{{ reasons.get(v, v) }}{% elif f.kind == 'date' %}{{ fdate(v) }}{% elif f.kind in ('account', 'contact') %}{{ labels.get(v, v) }} <span class="mono small">{{ v }}</span>{% else %}{{ v }}{% endif %}</dd>
+    {% endfor %}
+    {% if s.name == 'tasks' %}<dt>Status</dt><dd>{{ r.status | capitalize }}</dd>{% endif %}
+    {% if s.name == 'success_plans' %}<dt>Progress</dt><dd>{{ r.progress_pct if r.progress_pct is not none else '—' }}% · {{ r.objectives }} objectives · {{ r.milestones }} milestones (edit them on the account's success plan tab)</dd>{% endif %}
+    <dt>Created</dt><dd>{{ fdt(r.created_at) if r.created_at else '—' }}</dd>
+    <dt>Updated</dt><dd>{{ fdt(r.updated_at) if r.updated_at else '—' }}</dd>
+  </dl>
+</div>
+{% if can_write %}
+<div class="card">
+  {% if not r.archived %}
+  <details><summary>Edit</summary>
+  <form method="post" action="/data/{{ s.name }}/{{ r.id }}" class="form-grid">{{ csrf_input() }}<input type="hidden" name="version" value="{{ r.version }}">
+    {% for f in s.fields if f.updatable and not (s.name == 'tasks' and f.name == 'status' and r.status != 'open') %}{% set v = r.get(f.name) %}
+    <div class="field{{ ' check' if f.kind == 'bool' }}">
+      {% if f.kind == 'bool' %}<input type="checkbox" id="e-{{ f.name }}" name="{{ f.name }}" value="1"{{ ' checked' if v }}><label for="e-{{ f.name }}">{{ f.label }}</label>
+      {% else %}<label for="e-{{ f.name }}">{{ f.label }}</label>
+      {% if f.kind == 'enum' %}<select id="e-{{ f.name }}" name="{{ f.name }}">{% for c in f.choices %}<option value="{{ c }}"{{ ' selected' if v == c }}>{{ (reasons.get(c) if f.name == 'reason' else (activity_types.get(c) if f.name == 'type' and s.name == 'activities' else c | replace('_', ' ') | capitalize)) }}</option>{% endfor %}</select>
+      {% elif f.kind == 'person' %}<select id="e-{{ f.name }}" name="{{ f.name }}"><option value="">—</option>{% for p in people %}<option value="{{ p._id }}"{{ ' selected' if v == p._id }}>{{ p.name }}</option>{% endfor %}</select>
+      {% elif f.kind == 'date' %}<input type="date" id="e-{{ f.name }}" name="{{ f.name }}" value="{{ v or '' }}">
+      {% elif f.kind == 'longtext' %}<textarea id="e-{{ f.name }}" name="{{ f.name }}" rows="3" maxlength="{{ f.limit }}">{{ v or '' }}</textarea>
+      {% else %}<input id="e-{{ f.name }}" name="{{ f.name }}" value="{{ v or '' }}" maxlength="{{ f.limit or 100 }}"{{ ' readonly' if f.name == 'external_id' and v }}>{% endif %}
+      {% endif %}{% if f.help %}<p class="small muted">{{ f.help }}</p>{% endif %}
+    </div>{% endfor %}
+    <div><button class="btn" type="submit">Save</button></div>
+  </form></details>
+  <form method="post" action="/data/{{ s.name }}/{{ r.id }}/archive">{{ csrf_input() }}<input type="hidden" name="version" value="{{ r.version }}"><button class="btn secondary" type="submit">Archive</button></form>
+  {% else %}
+  <form method="post" action="/data/{{ s.name }}/{{ r.id }}/restore">{{ csrf_input() }}<input type="hidden" name="version" value="{{ r.version }}"><button class="btn" type="submit">Restore</button></form>
+  {% endif %}
+</div>
+{% endif %}
+<div class="card">
+  <h2>History</h2>
+  {% if history %}<div class="table-wrap"><table>
+    <thead><tr><th scope="col">When</th><th scope="col">Who</th><th scope="col">Source</th><th scope="col">Change</th><th scope="col">Fields</th></tr></thead>
+    <tbody>{% for h in history %}<tr>
+      <td class="nowrap small">{{ fdt(h.at) }}</td><td class="small">{{ h.actor_name or 'System' }}</td>
+      <td class="small">{% set src = h.source or 'ui' %}{{ 'CSV import' if src.startswith('import') else {'ui': 'CSP pages', 'api': 'API', 'system': 'System'}.get(src, src) }}</td>
+      <td class="small">{{ h.action | replace('_', ' ') | capitalize }}</td>
+      <td class="small">{% for k, c in (h.changes or {}).items() %}<div><strong>{{ k | replace('_', ' ') }}</strong>: {{ c['from'] if c['from'] is not none else '—' }} → {{ c['to'] if c['to'] is not none else '—' }}</div>{% else %}—{% endfor %}</td>
+    </tr>{% endfor %}</tbody>
+  </table></div>{% else %}<p class="empty">No recorded changes.</p>{% endif %}
+  <p class="small muted">Long text (descriptions, notes, summaries) is recorded as changed without its words.</p>
+</div>
+{% endblock %}

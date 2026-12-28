@@ -296,7 +296,8 @@ def test_csql_text_bound_for_the_crm_is_screened(app, db, user):
 
 
 def test_csqls_only_on_active_customers_and_by_people_who_may_write(app, db, user):
-    u, grant, acc = _ctx(app, db, user, "csu_csm1", "acc_00142")  # Former Customer
+    # Former Customer: no CSM is assigned one (CSP-D-195), so a CS Leader, who writes on every account, tries
+    u, grant, acc = _ctx(app, db, user, "csu_vpcx", "acc_00142")
     with pytest.raises(Invalid, match="active customer"):
         expansion.create(db, u, grant, acc, _csql_form(db), {_product(db)})
     exe, grant, acc = _ctx(app, db, user, "csu_ceo", "acc_00112")

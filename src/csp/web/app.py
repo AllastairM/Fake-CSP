@@ -17,8 +17,10 @@ from ..db import utcnow
 from ..identity import link_crm_user
 from ..security import CurrentUser, Forbidden
 from ..services import Invalid
+from ..services.data_management import Conflict
 from ..tenancy.platform import Platform
 from ..tenancy.provider import TenantUnavailable
+from . import api_auth, data_api, data_routes
 from .deps import (
     CSRFError,
     LoginRequired,
@@ -34,7 +36,7 @@ from .deps import (
 
 NO_STORE_PREFIXES = ("/tenants", "/t/", "/accounts", "/assignments", "/products", "/health", "/intelligence", "/revenue", "/playbooks", "/automation",
                      "/surveys", "/reports", "/admin", "/audit", "/api", "/integration", "/s/", "/demo", "/views",
-                     "/tasks", "/success-plans")
+                     "/tasks", "/success-plans", "/data")
 NO_STORE_PATHS = ("/", "/readyz")  # the dashboard shows portfolio data (guide Phase 10)
 TOKEN_PATHS = ("/s/", "/t/")  # survey links (/s/<token>, /t/<tenant>/s/<token>): the token is a secret  # survey links: the token in the path is a secret and never logged
 logger = log.get_logger("web")
@@ -106,6 +108,25 @@ def create_app(settings: Settings | None = None, platform: Platform | None = Non
             response.headers.setdefault("Cache-Control", "no-store")
         return response
 
+    # Every API call made with a key is audited once its status is known (V2 Phase 11, CSP-D-192).
+    @app.middleware("http")
+    async def api_call_audit(request: Request, call_next):
+        if not request.url.path.startswith("/api/"):
+            return await call_next(request)
+        holder: dict = {}
+        token = api_auth.CALL.set(holder)
+        status = 500
+        try:
+            response = await call_next(request)
+            status = response.status_code
+            return response
+        finally:
+            api_auth.CALL.reset(token)
+            try:
+                api_auth.audit_api_call(request, holder, status)
+            except Exception:  # an audit failure is logged, never turned into a second error for the caller
+                logger.exception("api_call_audit_failed")
+
     # Registered last, so it runs first: every log line and audit entry of the request carries its id.
     @app.middleware("http")
     async def request_context(request: Request, call_next):
@@ -175,6 +196,18 @@ def create_app(settings: Settings | None = None, platform: Platform | None = Non
     @app.exception_handler(LookupError)
     async def _missing(request: Request, exc: LookupError):
         return error_page(request, 404, "Not found", "That record does not exist.")
+
+    @app.exception_handler(api_auth.KeyInvalid)
+    async def _key_invalid(request: Request, exc: api_auth.KeyInvalid):
+        return JSONResponse({"detail": "Invalid or revoked API key"}, status_code=401,
+                            headers={"WWW-Authenticate": "Bearer"})
+
+    @app.exception_handler(Conflict)
+    async def _conflict(request: Request, exc: Conflict):
+        if wants_json(request):
+            return data_api.conflict_response(exc)
+        flash(request, exc.message, "error")
+        return RedirectResponse(safe_back(request), status_code=303)
 
     @app.exception_handler(Invalid)
     async def _invalid(request: Request, exc: Invalid):
@@ -402,6 +435,8 @@ def create_app(settings: Settings | None = None, platform: Platform | None = Non
     app.include_router(survey_public.router)
     app.include_router(routes.router)
     app.include_router(api.router)
+    app.include_router(data_api.router)  # after api.router: its /{object} routes never shadow the older endpoints
+    app.include_router(data_routes.router)
     app.include_router(integration_routes.router)
     app.include_router(tenant_integration_routes.router)
     return app

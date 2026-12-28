@@ -19,6 +19,7 @@ from .. import residency
 from ..audit import audit
 from ..crm_client import CrmClient, integration
 from ..db import new_id, utcnow
+from ..integration.cache import KEPT_ACCOUNT_TYPES
 from ..security import CurrentUser, Forbidden, can
 from . import playbook_library, playbooks, sensitive, tasks, workflow
 
@@ -45,7 +46,8 @@ def import_from_crm(db: Database, crm: CrmClient, user: CurrentUser | None) -> d
     out = {"imported": 0, "already": 0, "open": 0}
     now = utcnow()
     while True:
-        page = crm.sync_page(acting, "risk_play", cursor=cursor, limit=200, region=residency.cell())
+        page = crm.sync_page(acting, "risk_play", cursor=cursor, limit=200, region=residency.cell(),
+                             account_types=KEPT_ACCOUNT_TYPES)
         for item in page["items"]:
             rec = item.get("record")
             if item.get("deleted") or not rec:

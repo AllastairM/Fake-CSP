@@ -161,9 +161,17 @@ def contact_name(db: Database, contact_id: str | None) -> str:
     return " ".join(x for x in (rec.get("first_name"), rec.get("last_name")) if x) or (contact_id or "—")
 
 
+def opted_out(db: Database, contact_id: str) -> bool:
+    """Whether the contact asked not to be surveyed: an active survey preference (V2 Phase 11, CSP-D-191)."""
+    return db.survey_contacts.find_one({"contact_id": contact_id, "do_not_survey": True, "archived_at": None},
+                                       {"_id": 1}) is not None
+
+
 def _skip_reason(db: Database, survey_id: str, contact: dict, now: datetime, quiet_days: int) -> str | None:
     if not contact.get("email"):
         return "no email address"
+    if opted_out(db, contact["id"]):
+        return "asked not to be surveyed"
     if db.survey_distributions.find_one({"survey_id": survey_id, "contact_id": contact["id"],
                                          "status": {"$in": list(OPEN)}, "expires_at": {"$gt": now}}, {"_id": 1}):
         return "already has an open invitation to this survey"

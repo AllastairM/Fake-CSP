@@ -159,7 +159,7 @@ def collect(db: Database, account_doc: dict, now: datetime) -> dict[str, Input]:
         out["usage_trend_pct"] = Input(u.get("trend_pct"), as_of, src, ref)
         out["docs_processed_30d"] = Input(u.get("docs_processed_30d"), as_of, src, ref)
 
-    acts = list(db.activities.find({"account_id": aid, "type": {"$in": list(TOUCH_TYPES)},
+    acts = list(db.activities.find({"account_id": aid, "archived_at": None, "type": {"$in": list(TOUCH_TYPES)},
                                     "occurred_at": {"$lte": now}}, {"occurred_at": 1, "type": 1})
                 .sort("occurred_at", -1))
     last = as_utc(acts[0]["occurred_at"]) if acts else None

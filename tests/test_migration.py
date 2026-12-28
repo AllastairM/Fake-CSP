@@ -279,7 +279,7 @@ def test_the_migration_job_keeps_no_business_data(plat, client):
     for account in src.crm_accounts.find().limit(20):
         assert account["record"]["display_name"] not in stored
     assert set(plat.control.db.list_collection_names()) <= {"tenants", "platform_users", "tenant_memberships",
-                                                            "platform_audit", "migration_jobs"}
+                                                            "platform_audit", "migration_jobs", "api_keys"}
 
 
 # ---- after the switch: V1 links, in-app apps and CRM idempotency ----------------------------------------------------

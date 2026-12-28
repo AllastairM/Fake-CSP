@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf_input with context %}
+{% block title %}API keys{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>API keys</h1>
+    <p class="muted">Keys let your own systems use the data management API for this workspace. Each key has only the access you give it, works on every account of this workspace in this region, and nothing else: no pages, no settings, no other workspace. Every call is recorded in the audit log.</p></div>
+  <a class="btn secondary" href="/data">Data management</a>
+</div>
+{% if new_key %}
+<div class="card" role="status">
+  <h2>Key “{{ values.issued }}” issued</h2>
+  <p><strong>Copy it now: it is shown only once.</strong> Send it as <code>Authorization: Bearer &lt;key&gt;</code>.</p>
+  <label for="new-key" class="skip">New API key</label>
+  <input id="new-key" class="mono" value="{{ new_key }}" readonly size="80" autocomplete="off">
+</div>
+{% endif %}
+<div class="card">
+  <h2>Keys</h2>
+  {% if items %}<div class="table-wrap"><table>
+    <thead><tr><th scope="col">Name</th><th scope="col">Access</th><th scope="col">Status</th><th scope="col">Issued</th><th scope="col">Last used</th><th scope="col"></th></tr></thead>
+    <tbody>{% for k in items %}<tr>
+      <td><strong>{{ k.name }}</strong><div class="small muted mono">{{ k._id }} · ends {{ k.hint }}</div></td>
+      <td class="small">{{ k.scope_label }}</td>
+      <td>{% if k.status == 'active' %}<span class="badge good"><span aria-hidden="true">●</span> Active</span>{% else %}<span class="badge"><span aria-hidden="true">⊘</span> Revoked</span><div class="small muted">{{ fdt(k.revoked_at) }} by {{ k.revoked_by_name }}</div>{% endif %}</td>
+      <td class="small">{{ fdt(k.created_at) }}<div class="muted">by {{ k.created_by_name }}</div></td>
+      <td class="small">{{ fdt(k.last_used_at) if k.last_used_at else 'Never' }}</td>
+      <td>{% if k.status == 'active' %}<form method="post" action="/admin/api-keys/{{ k._id }}/revoke">{{ csrf_input() }}<button class="btn small danger" type="submit">Revoke</button></form>{% endif %}</td>
+    </tr>{% endfor %}</tbody>
+  </table></div>{% else %}<p class="empty">No keys yet.</p>{% endif %}
+</div>
+<div class="card">
+  <h2>Issue a key</h2>
+  <form method="post" action="/admin/api-keys" class="form-grid" autocomplete="off">{{ csrf_input() }}
+    <div class="field"><label for="k-name">Name</label><input id="k-name" name="name" maxlength="80" required value="{{ values.name or '' }}"><p class="small muted">The integration that will use it, for example “Ticketing sync”.</p></div>
+    {% for o in scope_objects %}
+    <div class="field"><label for="k-{{ o }}">{{ labels[o] }}</label>
+      <select id="k-{{ o }}" name="scope_{{ o }}"><option value="none">No access</option><option value="read"{{ ' selected' if values.get('scope_' ~ o) == 'read' }}>Read</option><option value="write"{{ ' selected' if values.get('scope_' ~ o) == 'write' }}>Read and write</option></select></div>
+    {% endfor %}
+    <div><button class="btn" type="submit">Issue key</button></div>
+  </form>
+  <p class="small muted">Up to {{ max_keys }} active keys. The key itself is never stored: only a digest of it, in the secret store. Revoke a key you no longer use, or one that may have been seen by someone else.</p>
+</div>
+{% endblock %}

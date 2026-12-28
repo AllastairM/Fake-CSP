@@ -25,6 +25,7 @@ from ..access import Grant
 from ..audit import audit, diff
 from ..crm_client import CrmClient, integration
 from ..db import new_id, utcnow
+from ..integration.cache import KEPT_ACCOUNT_TYPES
 from ..security import CurrentUser, Forbidden, can
 from . import Invalid, workflow
 from .assignments import may_write, ownership
@@ -91,6 +92,8 @@ def _person(db: Database, value: str | None, fallback: str) -> str:
 def _commit(db: Database, user: CurrentUser | None, account_id: str, plan: dict | None, new: dict, action: str,
             expected: int | str | None, now: datetime) -> dict:
     """Save `new` (a whole plan) if `plan` is still the stored version; keep a snapshot."""
+    if plan is not None and plan.get("archived_at") and action != "restored":
+        raise Invalid("This success plan is archived. Restore it before changing it.")
     if plan is not None and expected not in (None, "") and int(expected) != plan["version"]:
         raise Invalid("Someone else changed this success plan while you were editing. Reload and try again.")
     new["version"] = (plan or {}).get("version", 0) + 1
@@ -270,7 +273,8 @@ def import_from_crm(db: Database, crm: CrmClient, user: CurrentUser | None) -> d
     acting, cursor, out = integration(getattr(user, "id", None)), None, {"imported": 0, "updated": 0, "kept": 0}
     now = utcnow()
     while True:
-        page = crm.sync_page(acting, "success_plan", cursor=cursor, limit=200, region=residency.cell())
+        page = crm.sync_page(acting, "success_plan", cursor=cursor, limit=200, region=residency.cell(),
+                             account_types=KEPT_ACCOUNT_TYPES)
         for item in page["items"]:
             if item.get("deleted") or not item.get("record"):
                 continue

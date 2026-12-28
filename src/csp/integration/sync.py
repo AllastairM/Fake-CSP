@@ -14,6 +14,12 @@ Reconciliation (per object) compares the CRM's full id/version list with the cac
 fetches what is missing or older, tombstones what the CRM no longer has, and raises
 an alert in `integration_alerts` if more than 1% of records drifted.
 
+Account types (contract 1.6.0, CSP-D-180): every call asks for customers and former customers
+only (`cache.KEPT_ACCOUNT_TYPES`), with their sites, so prospects never reach the CSP; an
+account whose type changes out of the list leaves the CRM's filtered id list and reconciliation
+tombstones it. A CRM cursor is bound to its filter too, so a cursor from before the filter is
+refused once and the pass restarts from the watermark.
+
 Regional cells (contract 1.4.0, CSP-D-125): in a cell (`residency.cell()`) every call asks
 the CRM for the cell's region only. The cache still discards another region's records
 (`residency.decide`) as a safety net. A CRM cursor is bound to its region, so a checkpoint
@@ -120,13 +126,15 @@ def sync_object(db: Database, crm: CrmClient, obj: str, worker: str = "worker", 
         since, cursor = (_iso(wm - OVERLAP) if wm else None), None
     run_id = _start_run(db, "sync", obj, now, resumed_from_cursor=resumed, updated_since=since, region=region)
     totals = {"pages": 0, "items": 0, "inserted": 0, "updated": 0, "stale": 0, "deleted": 0, "errors": 0,
-              "other_region": 0, "account_unknown": 0}  # guide Phase 10: records a regional cell does not store
+              "other_region": 0, "account_unknown": 0,  # guide Phase 10: records a regional cell does not store
+              cache.NOT_KEPT: 0}  # CSP-D-180: accounts of a type the CSP does not keep
     restarted = False
     acting = integration()
     try:
         while True:
             try:
-                page = crm.sync_page(acting, obj, updated_since=since, cursor=cursor, limit=PAGE_SIZE, region=region)
+                page = crm.sync_page(acting, obj, updated_since=since, cursor=cursor, limit=PAGE_SIZE, region=region,
+                                     account_types=cache.KEPT_ACCOUNT_TYPES)
             except (CrmCursorExpired, CrmRejected) as exc:
                 if restarted or not cursor or not _cursor_refused(exc):
                     raise
@@ -146,7 +154,7 @@ def sync_object(db: Database, crm: CrmClient, obj: str, worker: str = "worker", 
                                                "at": now_fn(), "expires_at": now_fn() + ERROR_TTL})
                     continue
                 totals[outcome] += 1
-                if item.get("deleted") and outcome not in ("stale", "other_region", "account_unknown"):
+                if item.get("deleted") and outcome not in ("stale", "other_region", "account_unknown", cache.NOT_KEPT):
                     totals["deleted"] += 1
             cursor = page.get("next_cursor")
             if cursor is None:
@@ -201,7 +209,7 @@ def reconcile_object(db: Database, crm: CrmClient, obj: str, worker: str = "work
         crm_versions: dict[str, int] = {}
         cursor = None
         while True:
-            page = crm.sync_ids(acting, obj, cursor=cursor, region=region)
+            page = crm.sync_ids(acting, obj, cursor=cursor, region=region, account_types=cache.KEPT_ACCOUNT_TYPES)
             crm_versions.update({i["id"]: int(i["version"]) for i in page["items"]})
             cursor = page.get("next_cursor")
             if not cursor:
@@ -215,10 +223,11 @@ def reconcile_object(db: Database, crm: CrmClient, obj: str, worker: str = "work
         db[cache.CACHE[obj]].delete_many({"_id": {"$in": missing}, "deleted": True})
         repaired = other_region = unknown = 0
         for start in range(0, len(missing), 100):
-            page = crm.sync_page(acting, obj, ids=missing[start:start + 100], region=region)
+            page = crm.sync_page(acting, obj, ids=missing[start:start + 100], region=region,
+                                 account_types=cache.KEPT_ACCOUNT_TYPES)
             for item in page["items"]:
                 outcome = cache.upsert(db, obj, item, "reconcile")
-                if outcome == "other_region":
+                if outcome in ("other_region", cache.NOT_KEPT):
                     other_region += 1  # belongs to another regional cell: not drift
                 elif outcome == "account_unknown":
                     unknown += 1  # its account is not in this cell yet: still drift, so a failed sync shows

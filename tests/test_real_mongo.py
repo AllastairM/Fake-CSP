@@ -105,6 +105,27 @@ def test_cache_upsert_is_idempotent_and_ignores_older_versions(rdb):
     assert cache.upsert(rdb, "account", {**item, "version": acc["version"]}, "event") == "stale"
 
 
+def test_external_ids_are_unique_only_where_given_on_the_server(rdb):
+    """V2 Phase 11 (CSP-D-190): the sparse unique index lets any number of records have no external id, refuses a
+    repeated one, and an edit with an empty external id never stores a null that would collide."""
+    from csp.access import Grant
+    from csp.security import CurrentUser
+    from csp.services import data_management as dm
+    user = CurrentUser.from_doc(rdb.users.find_one({"_id": "csu_ops1"}))
+    a = dm.Actor(rdb, user, Grant(user_id=user.id, scope="all", object_scopes={"account": "all", "contact": "all"}))
+    s = dm.spec("tasks")
+    acc = rdb.crm_accounts.find_one({"deleted": False, "record.account_type": "Customer"})["_id"]
+    one = dm.create(a, s, {"account_id": acc, "title": "Real one"})
+    two = dm.create(a, s, {"account_id": acc, "title": "Real two"})
+    for t in (one, two):
+        dm.update(a, s, t["_id"], {"title": t["title"] + " edited", "external_id": ""})
+    assert rdb.tasks.count_documents({"external_id": {"$exists": True}, "_id": {"$in": [one["_id"], two["_id"]]}}) == 0
+    dm.create(a, s, {"account_id": acc, "title": "Keyed", "external_id": "REAL-1"})
+    with pytest.raises(dm.Conflict) as dup:
+        dm.create(a, s, {"account_id": acc, "title": "Keyed again", "external_id": "REAL-1"})
+    assert dup.value.code == "duplicate"
+
+
 def test_residency_check_queries_work_on_the_server(rdb):
     result = residency.check(rdb, "eu-west-1")
     assert not result["ok"] and result["counts"]["crm_accounts"] > 0  # the dev database holds both regions

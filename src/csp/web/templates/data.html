@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf_input with context %}
+{% block title %}Data management{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Data management</h1>
+    <p class="muted">Tasks, activities, success plans and survey preferences: view, export, import and update by CSV, archive and restore, and the history of every change. Records are archived, never deleted. The same rules apply here, in the pages and through the API.</p></div>
+  {% if user.is_admin %}<a class="btn secondary" href="/admin/api-keys">API keys</a>{% endif %}
+</div>
+
+<div class="card">
+  <h2>Records</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Object</th><th scope="col">Your access</th><th scope="col">Records</th><th scope="col">CSV</th></tr></thead>
+    <tbody>{% for o in objects %}<tr>
+      <td><strong>{{ o.spec.label }}</strong></td>
+      <td>{% if o.write %}<span class="badge good"><span aria-hidden="true">✓</span> Change</span>{% elif o.read %}<span class="badge"><span aria-hidden="true">○</span> View</span>{% else %}<span class="badge"><span aria-hidden="true">–</span> None</span>{% endif %}</td>
+      <td>{% if o.read %}<a href="/data/{{ o.spec.name }}">View {{ o.spec.label | lower }}</a>{% else %}—{% endif %}</td>
+      <td class="small">{% if o.read %}<a href="/data/export/{{ o.spec.name }}.csv">Export</a> · <a href="/data/templates/{{ o.spec.name }}.csv">Import template</a>{% else %}—{% endif %}</td>
+    </tr>{% endfor %}</tbody>
+  </table></div>
+</div>
+
+{% if objects | selectattr('write') | list %}
+<div class="card">
+  <h2>Import or update by CSV</h2>
+  <p class="small muted">Start from the template or an export. A row with an <code>id</code>, or an <code>external_id</code> already stored, updates that record (empty cells leave a field as it is); any other row creates a record. You see a preview of every row before anything changes. Up to {{ max_rows }} rows and 1 MB a file.</p>
+  <form method="post" action="/data/imports" enctype="multipart/form-data" class="form-grid">{{ csrf_input() }}
+    <div class="field"><label for="imp-object">Object</label>
+      <select id="imp-object" name="object" required>{% for o in objects if o.write %}<option value="{{ o.spec.name }}">{{ o.spec.label }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="imp-file">CSV file</label><input type="file" id="imp-file" name="file" accept=".csv,text/csv" required></div>
+    <div class="field check"><input type="checkbox" id="imp-dup" name="allow_duplicates" value="1"><label for="imp-dup">Import likely duplicates too (an open task with the same title, an activity with the same type, subject and day)</label></div>
+    <div><button class="btn" type="submit">Preview the import</button></div>
+  </form>
+</div>
+{% endif %}
+
+<div class="card">
+  <h2>{{ 'Recent imports' if not user.is_admin else 'Recent imports in this workspace' }}</h2>
+  {% if imports %}<div class="table-wrap"><table>
+    <thead><tr><th scope="col">When</th><th scope="col">Object</th><th scope="col">File</th><th scope="col">By</th><th scope="col">Status</th><th scope="col">Rows</th></tr></thead>
+    <tbody>{% for i in imports %}<tr>
+      <td class="nowrap"><a href="/data/imports/{{ i._id }}">{{ fdt(i.created_at) }}</a></td>
+      <td>{{ i.object | replace('_', ' ') | capitalize }}</td><td class="small">{{ i.filename or '—' }}</td><td class="small">{{ i.created_by_name }}</td>
+      <td>{% if i.status == 'applied' %}<span class="badge good"><span aria-hidden="true">✓</span> Applied</span>{% else %}<span class="badge warn"><span aria-hidden="true">…</span> Preview</span>{% endif %}</td>
+      <td class="small">{% if i.applied_counts %}{{ i.applied_counts['created'] }} created · {{ i.applied_counts['updated'] }} updated · {{ i.applied_counts['skipped'] + i.applied_counts['failed'] }} not imported{% else %}{{ i.counts['create'] }} to create · {{ i.counts['update'] }} to update · {{ i.counts['error'] + i.counts['duplicate'] }} not importable{% endif %}</td>
+    </tr>{% endfor %}</tbody>
+  </table></div>{% else %}<p class="empty">No imports yet.</p>{% endif %}
+</div>
+{% endblock %}

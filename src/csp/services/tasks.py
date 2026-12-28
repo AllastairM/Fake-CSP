@@ -34,21 +34,23 @@ def get(db: Database, task_id: str) -> dict | None:
 def create(db: Database, account_id: str, title: str, owner_id: str | None, due: date | None, priority: str = "normal",
            description: str = "", source: str = "manual", source_ref: dict | None = None, source_key: str | None = None,
            created_by: str | None = None, depends_on: list[str] | None = None, now: datetime | None = None,
-           escalate_after_days: int | None = None) -> dict:
+           escalate_after_days: int | None = None, audit_user=None) -> dict:
     """Store a task. With `source_key`, a second call returns the task the first one made."""
     now = now or utcnow()
     doc = {"_id": new_id("tsk"), "account_id": account_id, "title": title[:120], "description": description or "",
            "owner_id": owner_id, "due_date": due.isoformat() if due else None, "priority": priority,
            "status": "open", "source": source, "source_ref": source_ref or {}, "depends_on": depends_on or [],
            "notes": [], "created_at": now, "created_by": created_by, "updated_at": now, "completed_at": None,
-           "completed_by": None, "escalated_at": None, "escalate_after_days": escalate_after_days, "data_region": workflow.data_region(db, account_id)}
+           "completed_by": None, "escalated_at": None, "escalate_after_days": escalate_after_days, "data_region": workflow.data_region(db, account_id),
+           "version": 1}
     if source_key:
         doc["source_key"] = source_key
     try:
         db.tasks.insert_one(doc)
     except DuplicateKeyError:
         return db.tasks.find_one({"source_key": source_key})
-    audit(db, workflow.actor(db, created_by), "task_created", "task", doc["_id"], detail={"account_id": account_id, "source": source})
+    audit(db, audit_user or workflow.actor(db, created_by), "task_created", "task", doc["_id"],
+          detail={"account_id": account_id, "source": source})
     return doc
 
 
@@ -123,7 +125,7 @@ def complete(db: Database, user: CurrentUser | None, grant: Grant | None, task_i
         raise Invalid("Finish these first: " + ", ".join(t["title"] for t in blocking) + ".")
     text = workflow.clean_text(note, "note", 1000)
     update: dict = {"$set": {"status": "done", "completed_at": now, "completed_by": getattr(user, "id", None),
-                             "updated_at": now}}
+                             "updated_at": now}, "$inc": {"version": 1}}
     if text:
         update["$push"] = {"notes": {"at": now, "by": getattr(user, "id", None), "text": text}}
     res = db.tasks.update_one({"_id": task_id, "status": "open"}, update)
@@ -142,7 +144,7 @@ def reassign(db: Database, user: CurrentUser, grant: Grant, task_id: str, owner_
     _not_imported(db, task)
     if owner_id not in {p["_id"] for p in workflow.people(db)}:
         raise Invalid("Choose who owns the task.")
-    db.tasks.update_one({"_id": task_id}, {"$set": {"owner_id": owner_id, "updated_at": utcnow()}})
+    db.tasks.update_one({"_id": task_id}, {"$set": {"owner_id": owner_id, "updated_at": utcnow()}, "$inc": {"version": 1}})
     audit(db, user, "task_reassigned", "task", task_id,
           changes={"owner_id": {"from": task.get("owner_id"), "to": owner_id}})
     workflow.notify(db, [owner_id], "task", f"Task assigned to you: {task['title']}", None,
@@ -153,19 +155,20 @@ def add_note(db: Database, user: CurrentUser, grant: Grant, task_id: str, text: 
     _check(db, user, grant, get(db, task_id), "note")
     text = workflow.clean_text(text, "note", 1000, required=True)
     db.tasks.update_one({"_id": task_id}, {"$push": {"notes": {"at": utcnow(), "by": user.id, "text": text}},
-                                           "$set": {"updated_at": utcnow()}})
+                                           "$set": {"updated_at": utcnow()}, "$inc": {"version": 1}})
     audit(db, user, "task_note_added", "task", task_id)
 
 
 def cancel_for_execution(db: Database, execution_id: str, now: datetime) -> int:
     return db.tasks.update_many({"source_ref.execution_id": execution_id, "status": "open"},
-                                {"$set": {"status": "cancelled", "updated_at": now}}).modified_count
+                                {"$set": {"status": "cancelled", "updated_at": now}, "$inc": {"version": 1}}).modified_count
 
 
 # ---- lists ----------------------------------------------------------------------------------------
 
 def for_account(db: Database, account_id: str, status: str = "open") -> list[dict]:
-    q: dict = {"account_id": account_id}
+    """The account's tasks; archived ones (V2 Phase 11) are left out of every working list."""
+    q: dict = {"account_id": account_id, "archived_at": None}
     if status in STATUSES:
         q["status"] = status
     return list(db.tasks.find(q).sort([("status", 1), ("due_date", 1)]))
@@ -176,7 +179,7 @@ def mine(db: Database, grant: Grant, user: CurrentUser, status: str = "open", te
     owners = [user.id]
     if team:
         owners += sorted(team_member_ids(db, user))
-    q: dict = {"owner_id": {"$in": owners}}
+    q: dict = {"owner_id": {"$in": owners}, "archived_at": None}
     if status in STATUSES:
         q["status"] = status
     flt = grant.account_filter()
@@ -199,7 +202,7 @@ def escalate_overdue(db: Database, default_days: int, now: datetime | None = Non
     now = now or utcnow()
     today = now.date()
     n = 0
-    for t in db.tasks.find({"status": "open", "escalated_at": None, "due_date": {"$ne": None}}):
+    for t in db.tasks.find({"status": "open", "escalated_at": None, "archived_at": None, "due_date": {"$ne": None}}):
         limit = t.get("escalate_after_days") or (default_days if t.get("source") == "playbook" else None)
         if not limit or overdue(t, today) < limit:
             continue
