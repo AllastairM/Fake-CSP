@@ -12,7 +12,7 @@ httpx==0.29.0
 # Guide Phase 3: Ed25519 assertions, and checking CRM responses and events against contracts/
 cryptography==51.0.1
 jsonschema==4.26.0
-PyYAML==6.0.4
+PyYAML==6.0.5
 tzdata==2026.6  # IANA time zones for zoneinfo; Windows has no system database
 # Guide Phase 10: Excel export of reports
 openpyxl==3.1.5
