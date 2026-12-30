@@ -1,6 +1,6 @@
 -r requirements.txt
 pytest==9.2.0
-ruff==0.17.7
+ruff==0.17.8
 pip-audit==2.10.1
 # Guide Phase 10: checks the AWS CloudFormation templates offline (deploy/cloudformation)
 cfn-lint==1.64.0
